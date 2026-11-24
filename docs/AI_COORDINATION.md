@@ -75,8 +75,8 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Tenant identity and database foundation | ChatGPT | `feature/tenant-foundation` / PR #1 | SQLAlchemy identity models, initial Alembic migration, membership/query helpers, CI | Open; CI must be verified before merge |
-| Independent architecture and PR review | Claude | Not yet assigned | Review PR #1 and relevant architecture/security docs; report findings without editing overlapping files | Available after Claude is onboarded |
+| Tenant identity and database foundation | ChatGPT | `main` / PR #1 | SQLAlchemy identity models, initial Alembic migration, membership/query helpers, CI | Merged 2026-11-24 at `6bafb865`; CI green |
+| Pricing engine and immutable snapshots design | Claude | `design/pricing-engine` / PR #3 | Proposed ADR-0005 and pricing design; owner decisions D1–D7 pending | Open; design-only, no implementation |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
@@ -94,3 +94,12 @@ When pausing or finishing a task, record:
 ## Decision authority
 
 The project owner has final authority. Assistants may recommend architecture changes, but must record material decisions in `docs/DECISIONS/` and update the relevant specifications after approval.
+
+
+## Current active work (2026-11-24)
+
+| Work item | Owner | Branch / PR | Scope | Status |
+|---|---|---|---|---|
+| Browser authentication/session design and implementation | ChatGPT | `feature/auth-session-design` | ADR-0006; after owner approval, password hashing, server-side sessions, CSRF, tenant resolution, tests | Design proposed; awaiting owner decisions and Claude review |
+| Pricing engine design | Claude | `design/pricing-engine` / PR #3 | ADR-0005, pricing hierarchy, immutable snapshots | Design-only PR open; owner decisions D1–D7 pending |
+| Coordination documentation | Shared | PR #2 | Claude's PR #1 review log and shared BBS | Open; re-check mergeability after PR #1 base update |
