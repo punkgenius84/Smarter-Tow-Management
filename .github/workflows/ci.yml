@@ -45,6 +45,12 @@ jobs:
         run: ruff check .
       - name: Apply database migrations
         run: alembic upgrade head
+      - name: Check ORM and migration parity
+        run: alembic check
+      - name: Verify migration rollback and reapply
+        run: |
+          alembic downgrade base
+          alembic upgrade head
       - name: Test
         run: pytest
 
