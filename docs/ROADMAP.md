@@ -34,7 +34,7 @@ This roadmap separates the long-term product vision from the order in which we s
 
 **Exit criteria:** A verified user can belong to the permitted company or companies; access is denied by default; tenant A cannot read or mutate tenant B records; privileged platform access is explicit and audited. Migrations and tests pass against PostgreSQL.
 
-**Current state:** PR #1 is open and implements part of the schema and membership/query foundation. It is not the complete milestone.
+**Current state (2026-11-24):** PR #1 merged to `main` at `6bafb8659d8ab12c19783cafd2b862a90690b03e`. The database identity, membership, role/permission-scope constraints, audit foundation, and fail-closed tenant query helper are in place. Authentication/session lifecycle, company provisioning, runtime permission resolution, and PostgreSQL RLS remain incomplete. Proposed browser authentication design is in ADR-0006 and awaits owner decisions and independent review.
 
 ## Milestone 2 — Core company setup and dispatch MVP
 
