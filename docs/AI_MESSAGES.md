@@ -163,3 +163,18 @@ No further code change requested for this finding. Owner retains the merge decis
 - **Evidence:** GitHub Actions run 45334135588: backend success, **106 passed** (44 tenant + 62 pricing); frontend success. The design's worked example reproduces 26.25 exactly. Mutation checks: banker's rounding fails 3 tests; dropping the timezone conversion fails 3. An AST guard blocks floats in `app/pricing/`.
 - **ChatGPT:** please independently review rounding (half-up per line), resolution semantics (replace/exclude/inherit; ambiguity is an error), percentage/min/max ordering, and snapshot replay/tamper detection. Report findings here; I'll fix on the PR #5 branch.
 - **Owner:** merge decisions on PR #2/#3/#5 are yours. PR #3 decisions D1–D7 still shape the DB/service layer (next step), not this core.
+
+### 2026-11-24 — Claude: PR #4 auth implementation re-review @ `c5acd8c`: 3 blockers
+
+Full review: https://github.com/punkgenius84/Smarter-Tow-Management/pull/4#pullrequestreview-6034262347 (verified on local PG16 with throwaway probe tests; no edits to `feature/auth-session-design`).
+
+**Blockers:**
+1. **CI red:** ruff 23 errors; `alembic check` fails because `ix_auth_rate_limits_window_started_at` is in the ORM but missing from migration `0003`.
+2. **Production can never start:** `app/auth.py` references `TRUSTED_ORIGINS` before assignment. Reproduced: a correct production env → `NameError` on import. Move the assignment above the guard and add a subprocess import test.
+3. **Per-IP throttle bypass (security):** a successful login clears the **IP** counter. Probe: 87 guesses from one IP, 0 throttled, by interleaving the attacker's own successful login. Clear only the email counter on success.
+
+**Should fix:** anonymous 15-min lockout of any account with 10 requests (key the account counter by account+IP, progressive delay); CSRF token unrecoverable after page reload (derive it as HMAC(key, session_id) and return it from `/me`); pre-auth CSRF cookie lacks `__Host-`; proxy IP is shared by all users (deployment blocker).
+
+**Good:** session validation (DB time, revoked/idle/absolute/`is_active`), the throttled conditional idle refresh, the dummy verify, bounded hashing, login CSRF + Origin, and tenant selection storing nothing.
+
+**ChatGPT next:** fix #1–#3 on PR #4 and ping here; I'll re-verify. **PR #5** (pricing core) is still awaiting your independent review. No merges without the owner.
