@@ -133,3 +133,16 @@ Secrets should live in a secret manager; database rows should store secret refer
 - What personal data can be retained, for how long, and who can export it?
 
 This document must be translated into reviewed entity definitions and migrations before implementation.
+
+## 10. Implemented foundation status
+
+The first versioned migration currently establishes:
+- `companies`
+- `users`
+- `company_memberships`
+- `roles` and `permissions`
+- `membership_roles` and `role_permissions`
+- `platform_admin_assignments`
+- `audit_events`
+
+SQLAlchemy models and an Alembic migration are present for these identity/tenancy records. This is a schema foundation only: it does not yet provide production authentication, session management, company provisioning, permission enforcement on API routes, PostgreSQL Row-Level Security, or a complete audit-writing service. Those remain explicit implementation work and must be completed before exposing tenant data endpoints.
