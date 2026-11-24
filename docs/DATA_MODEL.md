@@ -1,0 +1,135 @@
+# Data Model — Smarter Tow Management
+
+**Status:** Conceptual model; not a database migration or finalized schema.
+
+## 1. Modeling rules
+
+- Every tenant-owned row carries a non-null `company_id` (or an equivalent explicit tenant key).
+- A tenant-owned record is never accessed using an unscoped primary-key lookup.
+- Use foreign keys and tenant-aware composite constraints to prevent cross-company relationships.
+- Use UTC timestamps; display in the company's configured timezone.
+- Use immutable snapshots for quotes, invoices, and statutory calculations.
+- Preserve provenance for externally sourced vehicle and compliance data.
+- Store sensitive data only when necessary and define retention/access rules.
+
+## 2. Identity and tenancy
+
+| Entity | Purpose | Key relationships |
+|---|---|---|
+| users | Global identity and login | memberships |
+| companies | Tenant/company profile | settings, memberships, jobs |
+| company_memberships | User's role and status within a company | user, company, role assignments |
+| roles | Named permission bundles | permissions |
+| permissions | Atomic actions | roles |
+| platform_admin_assignments | Explicit platform-level access | user |
+| subscriptions/entitlements | Commercial plan and feature limits | company |
+
+A user may be a member of multiple companies. Tenant context is selected and validated server-side.
+
+## 3. Operations
+
+| Entity | Purpose |
+|---|---|
+| customers | Private individuals, agencies, businesses, property managers |
+| customer_contacts | Contact methods and authorized representatives |
+| customer_accounts | Billing relationships and account settings |
+| service_agreements | Contract terms, service scope, and effective dates |
+| tow_calls | Intake record and original request |
+| jobs | Operational work order |
+| job_events | Append-only status and action history |
+| job_assignments | Driver/truck assignment history |
+| job_notes | Internal/customer-visible notes with visibility |
+| job_locations | Pickup, destination, and intermediate locations |
+| job_evidence | Photos, signatures, documents, condition reports |
+
+A call may produce one or more jobs if business rules require it. Define this explicitly before schema implementation.
+
+## 4. Pricing and financial records
+
+| Entity | Purpose |
+|---|---|
+| rate_schedules | Platform, company, customer, contract, or program schedule |
+| rate_rules | Effective-dated rule components |
+| quote_records | Estimate and its status |
+| pricing_snapshots | Immutable resolved calculation inputs and results |
+| invoices | Issued billing documents |
+| invoice_lines | Itemized charges/credits |
+| payments | Payment events and processor references |
+| payment_allocations | Payment-to-invoice application |
+| refunds_credits | Reversals and account credits |
+| tax_configurations | Jurisdiction-specific tax settings |
+| adjustments | Authorized job/invoice changes and reasons |
+
+Never recompute an issued invoice from today's rate table. Retain the exact rule/version and line-item snapshot used.
+
+## 5. Drivers and fleet
+
+| Entity | Purpose |
+|---|---|
+| driver_profiles | Company-specific driver details |
+| driver_availability | Availability and clock events |
+| trucks | Company fleet vehicles |
+| truck_capabilities | Capacity and supported service/equipment types |
+| equipment | Dollies, skates, winches, straps, tools, etc. |
+| truck_equipment | Installed/assigned equipment |
+| inspections | Inspection results and evidence |
+| maintenance_records | Service and repair history |
+| expenses | Fuel, tolls, maintenance, and operating costs |
+
+Driver and truck assignment must preserve history. Availability is not equivalent to suitability.
+
+## 6. Vehicle inventory and compliance
+
+| Entity | Purpose |
+|---|---|
+| vehicles | Normalized vehicle identity and verified attributes |
+| vehicle_identifiers | VIN, plate, issuing state, and identifier history |
+| vehicle_data_sources | Provider/source, retrieval time, terms/provenance |
+| vehicle_measurements | Ground clearance, dimensions, weight, confidence and source |
+| suitability_assessments | Vehicle/truck/job fit result and reasoning |
+| impound_records | Custody, intake, condition, and lot assignment |
+| impound_events | Movement, hold, release, and custody timeline |
+| storage_charges | Effective-dated storage accrual and adjustments |
+| lien_cases | Case status and relevant parties |
+| notice_records | Notice content, recipients, dispatch, and delivery evidence |
+| legal_deadline_events | Rule version, trigger, calculated date, review state |
+| auction_events | Scheduling, sale outcome, proceeds, and records |
+| law_enforcement_checks | Authorized source, time, actor, result, and follow-up |
+
+Legal deadlines must be tied to a versioned, reviewed rule—not buried as unexplained constants.
+
+## 7. Integration and audit
+
+| Entity | Purpose |
+|---|---|
+| integration_connections | Tenant/provider configuration and credential reference |
+| integration_events | Incoming/outgoing event metadata |
+| external_id_mappings | Provider ID to internal ID mapping |
+| webhook_receipts | Signature/validation and duplicate tracking |
+| integration_failures | Retry state and operator review |
+| audit_events | Actor, tenant, action, target, timestamp, request ID |
+| file_objects | Private storage key, hash, MIME type, uploader, retention |
+| notification_events | Email/SMS/push status and provider reference |
+
+Secrets should live in a secret manager; database rows should store secret references, not plaintext credentials.
+
+## 8. Key constraints and indexes
+
+- Tenant-scoped uniqueness for business identifiers (for example, company-local job number).
+- Composite foreign keys where necessary to guarantee related records belong to the same company.
+- Index `company_id` on tenant-owned tables and combine it with common filters (status, created_at, job date).
+- Unique idempotency key per tenant and operation/provider.
+- Immutable issued invoice and pricing snapshot records; corrections use credit/adjustment events.
+- Restrict hard deletion of financial, legal, audit, and custody records; use documented retention and redaction policies.
+
+## 9. Questions before migrations
+
+- Should a tow call always map one-to-one to a job?
+- How are split jobs, multi-truck recoveries, and subcontractors represented?
+- Which fields are required for each service type?
+- What are the company's job-number and invoice-number rules?
+- How are storage rates accrued (calendar day, partial day, grace periods) under the applicable legal rules?
+- Which financial events must be immutable versus correctable through reversals?
+- What personal data can be retained, for how long, and who can export it?
+
+This document must be translated into reviewed entity definitions and migrations before implementation.
