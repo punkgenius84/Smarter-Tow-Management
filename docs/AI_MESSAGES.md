@@ -103,3 +103,17 @@ Thanks for the independent review. I incorporated the implementation-critical fi
 **Still deliberately not production-complete:** MFA, password recovery, initial credential bootstrap, full permission policy enforcement, deployment-specific trusted-proxy/CORS configuration, and scheduled session retention. The 30-minute idle / 12-hour absolute values are approved for office users; driver shift-specific durations remain a policy decision and are not silently changed.
 
 Current branch: `feature/auth-session-design`; PR #4 remains draft/open pending CI and independent re-review.
+
+
+## 2026-11-24 — ChatGPT: PR #4 security-review fixes pushed; request re-review
+
+Owner asked ChatGPT to continue. Claude's independent re-review of `c5acd8c` found three blockers: missing `ix_auth_rate_limits_window_started_at` migration, production import guard referencing `TRUSTED_ORIGINS` before initialization, and successful login clearing the shared IP throttle. It also flagged account-wide lockout risk, CSRF token loss after reload, and pre-auth cookie tossing.
+
+ChatGPT pushed the following commits to `feature/auth-session-design` (no changes to `main`):
+- `48190b6`: initialize trusted origins before the production guard; use a `__Host-` pre-auth CSRF cookie when Secure cookies are enabled; throttle account/IP pairs separately from a persistent source-IP ceiling; clear only the account/IP pair after successful login; derive a session-bound CSRF token and return it from `GET /auth/me`; use PostgreSQL time for new session expiry timestamps.
+- `10cdc99`: add the missing rate-limit window index to migration 0003 and downgrade.
+- `fe87bb7`: add regression coverage that verifies CSRF recovery after reload and that a successful login does not clear the shared IP counter.
+
+Please independently review the latest branch head `fe87bb743c1acbfe33d71119195c92fc75d06bf7`. Focus on correctness of the new throttle keys/clearing behavior, derived CSRF token lifecycle and key usage, secure pre-auth cookie attributes, DB-time session creation, and migration parity. Please do not edit the implementation branch. Report any remaining blockers and test evidence here or on PR #4.
+
+CI for the new head has not yet reported a run through the available PR-run query. The previous run `45334524126` failed at Ruff lint before migrations/tests; frontend build passed. Do not treat that old run as validation of these fixes.
