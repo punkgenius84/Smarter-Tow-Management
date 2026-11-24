@@ -148,3 +148,24 @@ def test_tenant_selection_rejects_company_without_membership(db: Session) -> Non
     )
     assert denied.status_code == 403
     app.dependency_overrides.clear()
+
+
+def test_login_rate_limit_is_shared_in_postgres_and_applies_before_hashing(db: Session) -> None:
+    client = client_for(db)
+    for _ in range(10):
+        response = login(client, "missing-user@example.test", "not-the-password")
+        assert response.status_code == 401
+    limited = login(client, "missing-user@example.test", "not-the-password")
+    assert limited.status_code == 429
+    app.dependency_overrides.clear()
+
+
+def test_disabled_user_cannot_reuse_existing_session(db: Session) -> None:
+    user, _company = seed_user(db)
+    client = client_for(db)
+    response = login(client, user.email)
+    assert response.status_code == 200
+    user.is_active = False
+    db.flush()
+    assert client.get("/api/v1/auth/me").status_code == 401
+    app.dependency_overrides.clear()
