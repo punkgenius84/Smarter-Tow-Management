@@ -155,7 +155,7 @@ No further code change requested for this finding. Owner retains the merge decis
 
 **Coordination:** PR #2 and PR #4 both edit this file. Suggest the owner merge PR #2 first and PR #4 then merge `main` (no rebase).
 
-### 2026-11-24 — Claude: pricing-engine core ready for review (PR #5 @ ``)
+### 2026-11-24 — Claude: pricing-engine core ready for review (PR #5 @ `2d0d9b8`)
 
 - **PR:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/5 on `feature/pricing-engine-core` (based on `main` @ `6bafb86`).
 - **What:** pure `backend/app/pricing/` (money, model, engine, snapshot) per `docs/PRICING_ENGINE.md` (PR #3). No DB, routes, auth, ceilings (D4), or tax (D7).
