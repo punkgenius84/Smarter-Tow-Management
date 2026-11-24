@@ -30,29 +30,42 @@ def seed_user(db: Session) -> tuple[User, Company]:
     company = Company(name="Test Towing", slug="test-towing")
     db.add_all([user, company])
     db.flush()
-    db.add(CompanyMembership(
-        company_id=company.id, user_id=user.id, status=MembershipStatus.ACTIVE.value
-    ))
+    db.add(
+        CompanyMembership(
+            company_id=company.id,
+            user_id=user.id,
+            status=MembershipStatus.ACTIVE.value,
+        )
+    )
     db.flush()
     return user, company
+
+
+def login(client: TestClient, email: str, password: str = "correct horse battery staple"):
+    preauth = client.get("/api/v1/auth/csrf")
+    return client.post(
+        "/api/v1/auth/login",
+        headers={
+            "Origin": "https://testserver",
+            "X-Pre-Auth-CSRF": preauth.json()["csrf_token"],
+        },
+        json={"email": email, "password": password},
+    )
 
 
 def test_login_issues_secure_opaque_session_and_csrf_token(db: Session) -> None:
     user, _company = seed_user(db)
     client = client_for(db)
-    response = client.post(
-        "/api/v1/auth/login",
-        headers={"Origin": "https://testserver"},
-        json={"email": user.email, "password": "correct horse battery staple"},
-    )
+    response = login(client, user.email)
     assert response.status_code == 200
     assert response.json()["user_id"] == str(user.id)
     assert response.json()["csrf_token"]
     cookie = response.cookies.get("__Host-stm_session")
     assert cookie
-    assert "HttpOnly" in response.headers.get("set-cookie", "")
-    assert "Secure" in response.headers.get("set-cookie", "")
-    assert "SameSite=lax" in response.headers.get("set-cookie", "")
+    set_cookie = response.headers.get("set-cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "Secure" in set_cookie
+    assert "SameSite=lax" in set_cookie
     session = db.query(UserSession).one()
     assert session.secret_hash != cookie
     assert len(session.secret_hash) == 64
@@ -60,33 +73,38 @@ def test_login_issues_secure_opaque_session_and_csrf_token(db: Session) -> None:
     app.dependency_overrides.clear()
 
 
-def test_login_rejects_bad_credentials_and_untrusted_origin(db: Session) -> None:
+def test_login_rejects_bad_credentials_and_untrusted_or_missing_origin(db: Session) -> None:
     user, _company = seed_user(db)
     client = client_for(db)
-    bad = client.post(
-        "/api/v1/auth/login",
-        headers={"Origin": "https://testserver"},
-        json={"email": user.email, "password": "wrong password"},
-    )
+    bad = login(client, user.email, "wrong password")
     assert bad.status_code == 401
+
+    preauth = client.get("/api/v1/auth/csrf")
     origin = client.post(
         "/api/v1/auth/login",
-        headers={"Origin": "https://attacker.example"},
+        headers={
+            "Origin": "https://attacker.example",
+            "X-Pre-Auth-CSRF": preauth.json()["csrf_token"],
+        },
         json={"email": user.email, "password": "correct horse battery staple"},
     )
     assert origin.status_code == 403
+
+    preauth = client.get("/api/v1/auth/csrf")
+    missing_origin = client.post(
+        "/api/v1/auth/login",
+        headers={"X-Pre-Auth-CSRF": preauth.json()["csrf_token"]},
+        json={"email": user.email, "password": "correct horse battery staple"},
+    )
+    assert missing_origin.status_code == 403
     app.dependency_overrides.clear()
 
 
 def test_session_requires_csrf_for_tenant_selection_and_revokes_on_logout(db: Session) -> None:
     user, company = seed_user(db)
     client = client_for(db)
-    login = client.post(
-        "/api/v1/auth/login",
-        headers={"Origin": "https://testserver"},
-        json={"email": user.email, "password": "correct horse battery staple"},
-    )
-    csrf = login.json()["csrf_token"]
+    login_response = login(client, user.email)
+    csrf = login_response.json()["csrf_token"]
     assert client.get("/api/v1/auth/me").status_code == 200
 
     denied = client.post(
@@ -119,14 +137,13 @@ def test_tenant_selection_rejects_company_without_membership(db: Session) -> Non
     db.add(other)
     db.flush()
     client = client_for(db)
-    login = client.post(
-        "/api/v1/auth/login",
-        headers={"Origin": "https://testserver"},
-        json={"email": user.email, "password": "correct horse battery staple"},
-    )
+    login_response = login(client, user.email)
     denied = client.post(
         "/api/v1/auth/tenant",
-        headers={"Origin": "https://testserver", "X-CSRF-Token": login.json()["csrf_token"]},
+        headers={
+            "Origin": "https://testserver",
+            "X-CSRF-Token": login_response.json()["csrf_token"],
+        },
         json={"company_id": str(other.id)},
     )
     assert denied.status_code == 403
