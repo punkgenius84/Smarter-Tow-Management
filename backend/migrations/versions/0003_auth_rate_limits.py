@@ -18,7 +18,15 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("key_hash", name="pk_auth_rate_limits"),
         sa.CheckConstraint("attempts > 0", name="ck_auth_rate_limits_attempts_positive"),
     )
+    op.create_index(
+        "ix_auth_rate_limits_window_started_at",
+        "auth_rate_limits",
+        ["window_started_at"],
+    )
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "ix_auth_rate_limits_window_started_at", table_name="auth_rate_limits"
+    )
     op.drop_table("auth_rate_limits")
