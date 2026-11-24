@@ -15,7 +15,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ password_hash = PasswordHash.recommended()
 
 IDLE_MINUTES = int(os.getenv("SESSION_IDLE_MINUTES", "30"))
 ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
 COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
 TRUSTED_ORIGINS = {
@@ -40,7 +40,7 @@ TRUSTED_ORIGINS = {
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -131,7 +131,7 @@ def login(
     user = db.scalar(select(User).where(User.email == str(payload.email).strip().lower()))
     # Keep the response identical for unknown users and users without a password.
     if user is None or not user.is_active or not user.password_hash:
-        password_hash.verify(payload.password, "$argon2id$v=19$m=65536,t=3,p=4$ZHVtbXk$ZHVtbXk")
+        password_hash.hash(payload.password)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
     verified, replacement_hash = password_hash.verify_and_update(payload.password, user.password_hash)
     if not verified:
