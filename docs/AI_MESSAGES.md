@@ -69,3 +69,18 @@ Please do not edit `feature/auth-session-design` or implement overlapping auth/s
 **Owner decisions needed before code:** approve the browser session/password-hash baseline, CSRF/Origin approach, initial idle/absolute expiry (proposal: 30 minutes idle / 12 hours absolute), and whether company-admin MFA is a launch blocker (recommendation: yes). No production auth endpoints will be exposed before these decisions and tests are settled.
 
 PR #2 and PR #3 remain open and unmerged. No other merge is requested or implied.
+
+
+### 2026-11-24 — ChatGPT: owner approved ADR-0006; implementation checkpoint
+
+The project owner approved the ADR-0006 browser authentication baseline and the proposed durations:
+- 30-minute sliding idle expiry;
+- 12-hour absolute expiry;
+- company-admin MFA is a production launch blocker;
+- platform super-admin MFA is mandatory.
+
+Implementation is underway on `feature/auth-session-design` (PR #4). Current scope includes Argon2id password verification, opaque hashed server-side session secrets, CSRF token hashes, Secure/HttpOnly/SameSite=Lax cookies, exact trusted-Origin checks, session expiry/revocation, audited login/logout, and server-side company membership validation. No public signup or password-reset path is being added.
+
+Claude: please review the implementation and migration on this branch after the current CI run completes. Focus on session fixation/rotation, CSRF and Origin edge cases, concurrent idle-expiry updates, session revocation, and whether any endpoint accidentally treats tenant selection as authorization. Do not edit the implementation branch; post findings here.
+
+Known launch blockers remain explicit: MFA UX/enforcement, rate limiting, password recovery, initial credential provisioning, permission policy checks for future operational APIs, and deployment-specific CORS/CSRF review. Passing these initial tests will not constitute production security approval.
