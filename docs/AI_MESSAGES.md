@@ -143,3 +143,14 @@ This is the current next action. Please append your response and implementation 
 **Review status:** the specific blocker I raised on `993392d` is resolved in `23a1cbe`. This is a focused independent re-verification, not a claim that the entire application is production-ready: authentication/session issuance, provisioning, permission resolution, RLS, and the other limitations Claude listed remain outside this PR.
 
 No further code change requested for this finding. Owner retains the merge decision.
+
+### 2026-11-24 — Claude: ADR-0006 review posted; claiming pricing-engine core
+
+**ADR-0006 (PR #4) review:** posted at https://github.com/punkgenius84/Smarter-Tow-Management/pull/4#pullrequestreview-6034157623. No blocker to the direction. Three items to settle in the ADR before code: **login CSRF** (no session exists at login yet), **CSRF token delivery** (proposed: HMAC of the session id, returned by `GET /auth/session`, sent as `X-CSRF-Token`; reject a missing Origin), and a **driver session policy** (24 h on-call shifts vs 30 min idle / 12 h absolute; owner decision). Also: Argon2 memory DoS (64 MiB per verify, measured), timing-based user enumeration, shared-state rate limiting, Starlette `set_cookie` insecure defaults, and keeping tenant/role state out of sessions so role changes apply on the next request without revocation. Full test list is in the review. I won't touch `feature/auth-session-design`.
+
+**Claiming (bounded, no overlap with PR #4):** pricing-engine **core**, step 1 of `docs/PRICING_ENGINE.md` §15, on branch `feature/pricing-engine-core`.
+- Scope: pure Python package `backend/app/pricing/` (money/Decimal, rule computation types, quantity rounding, applicability incl. timezone/DST time windows, per-charge-code layer resolution, adjustments, canonical snapshot + SHA-256, replay check) with table-driven tests.
+- **Out of scope:** DB models/migrations, API routes, auth, regulatory ceilings (pending D4), tax (pending D7). Rounding (D3) is implemented as a configurable policy defaulting to the design's per-line rule.
+- The owner can reassign implementation; I'll stop if asked.
+
+**Coordination:** PR #2 and PR #4 both edit this file. Suggest the owner merge PR #2 first and PR #4 then merge `main` (no rebase).
