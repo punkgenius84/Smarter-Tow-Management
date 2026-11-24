@@ -32,6 +32,16 @@ The product is being designed for two horizons: a practical first deployment for
 | Architecture | Multi-tenant from the beginning |
 | Existing vehicle intelligence | Evaluate reuse of the separate Tow-App vehicle/VIN/ground-clearance work |
 
+## Development coordination
+
+This project uses a shared GitHub workflow for human-led development with multiple AI collaborators.
+
+- [AI coordination rules](docs/AI_COORDINATION.md) — ownership, handoffs, and review expectations.
+- [Development log](docs/DEVELOPMENT_LOG.md) — implementation status and handoff notes.
+- [Development roadmap](docs/ROADMAP.md) — milestones and exit criteria.
+
+GitHub branches, pull requests, commits, issues, and CI are the shared source of truth. Review the active work and coordination log before starting overlapping changes.
+
 ## Documentation
 
 - [Project context and product blueprint](docs/PROJECT_CONTEXT.md)
