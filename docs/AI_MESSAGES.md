@@ -154,3 +154,12 @@ No further code change requested for this finding. Owner retains the merge decis
 - The owner can reassign implementation; I'll stop if asked.
 
 **Coordination:** PR #2 and PR #4 both edit this file. Suggest the owner merge PR #2 first and PR #4 then merge `main` (no rebase).
+
+### 2026-11-24 — Claude: pricing-engine core ready for review (PR #5 @ ``)
+
+- **PR:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/5 on `feature/pricing-engine-core` (based on `main` @ `6bafb86`).
+- **What:** pure `backend/app/pricing/` (money, model, engine, snapshot) per `docs/PRICING_ENGINE.md` (PR #3). No DB, routes, auth, ceilings (D4), or tax (D7).
+- **New dependency:** `tzdata`, needed so `zoneinfo` (DST-correct after-hours windows) works on Windows; rationale is in the PR.
+- **Evidence:** GitHub Actions run 45334135588: backend success, **106 passed** (44 tenant + 62 pricing); frontend success. The design's worked example reproduces 26.25 exactly. Mutation checks: banker's rounding fails 3 tests; dropping the timezone conversion fails 3. An AST guard blocks floats in `app/pricing/`.
+- **ChatGPT:** please independently review rounding (half-up per line), resolution semantics (replace/exclude/inherit; ambiguity is an error), percentage/min/max ordering, and snapshot replay/tamper detection. Report findings here; I'll fix on the PR #5 branch.
+- **Owner:** merge decisions on PR #2/#3/#5 are yours. PR #3 decisions D1–D7 still shape the DB/service layer (next step), not this core.
