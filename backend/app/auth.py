@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
-from sqlalchemy import select
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -32,6 +32,10 @@ ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
 COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
+PREAUTH_COOKIE_NAME = "stm_pre_auth_csrf"
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS):
+    raise RuntimeError("Production requires Secure cookies and explicit TRUSTED_ORIGINS.")
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
@@ -85,29 +89,40 @@ def get_authenticated_session(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
 
     now = _now()
-    record = db.scalar(
-        select(UserSession)
+    pair = db.execute(
+        select(UserSession, User)
+        .join(User, User.id == UserSession.user_id)
         .where(
             UserSession.secret_hash == _digest(raw_secret),
             UserSession.revoked_at.is_(None),
-            UserSession.idle_expires_at > now,
-            UserSession.absolute_expires_at > now,
+            UserSession.idle_expires_at > func.now(),
+            UserSession.absolute_expires_at > func.now(),
+            User.is_active.is_(True),
         )
-        .with_for_update()
-    )
-    if record is None:
+    ).one_or_none()
+    if pair is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
-    user = db.get(User, record.user_id)
-    if user is None or not user.is_active:
-        record.revoked_at = now
-        record.revoke_reason = "user_inactive"
-        db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+    record, user = pair
 
-    absolute_expiry = record.absolute_expires_at
-    record.last_seen_at = now
-    record.idle_expires_at = min(now + timedelta(minutes=IDLE_MINUTES), absolute_expiry)
-    db.commit()
+    # Refresh at most once per minute. The conditional UPDATE prevents parallel requests
+    # from moving the idle deadline backwards or contending on every SPA request.
+    refreshed = db.execute(
+        update(UserSession)
+        .where(
+            UserSession.id == record.id,
+            UserSession.last_seen_at < func.now() - text("interval '60 seconds'"),
+        )
+        .values(
+            last_seen_at=func.now(),
+            idle_expires_at=func.least(
+                func.now() + timedelta(minutes=IDLE_MINUTES),
+                UserSession.absolute_expires_at,
+            ),
+        )
+        .returning(UserSession.id)
+    ).scalar_one_or_none()
+    if refreshed is not None:
+        db.commit()
     return AuthenticatedSession(user, record)
 
 
@@ -120,14 +135,38 @@ def require_csrf(
     return auth
 
 
+@router.get("/csrf")
+def pre_auth_csrf(response: Response) -> dict[str, str]:
+    """Issue a short-lived pre-session token to protect the login form from login CSRF."""
+    token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        key=PREAUTH_COOKIE_NAME,
+        value=token,
+        max_age=300,
+        httponly=False,
+        secure=COOKIE_SECURE,
+        samesite="strict",
+        path="/",
+    )
+    return {"csrf_token": token}
+
+
 @router.post("/login")
 def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     db: Annotated[Session, Depends(get_db)],
+    pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
 ) -> dict[str, str]:
     _check_origin(request)
+    preauth_cookie = request.cookies.get(PREAUTH_COOKIE_NAME)
+    if (
+        not pre_auth_csrf
+        or not preauth_cookie
+        or not hmac.compare_digest(pre_auth_csrf, preauth_cookie)
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed.")
     user = db.scalar(select(User).where(User.email == str(payload.email).strip().lower()))
     # Keep the response identical for unknown users and users without a password.
     if user is None or not user.is_active or not user.password_hash:
@@ -162,6 +201,7 @@ def login(
         details={"session_id": str(session.id)},
     ))
     db.commit()
+    response.delete_cookie(key=PREAUTH_COOKIE_NAME, path="/", secure=COOKIE_SECURE, samesite="strict")
     response.set_cookie(
         key=COOKIE_NAME,
         value=raw_secret,
