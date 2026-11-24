@@ -79,6 +79,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Independent architecture and PR review | Claude | PR #1 review ([comment](https://github.com/punkgenius84/Smarter-Tow-Management/pull/1#pullrequestreview-6033369158)) | Review PR #1 and relevant architecture/security docs; report findings without editing overlapping files | Review posted 2026-11-24 on `b4dd33d`: 5 blockers, 5 should-fix. Awaiting fixes from PR owner; Claude will re-review on request |
 | Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR only: rate-schedule hierarchy, rule types, money/rounding, estimate vs final, immutable snapshot format, regulatory rate-ceiling layer. **No code, migrations, or `backend/` files**; does not touch PR #1 scope | Design in review (PR #3); awaiting owner decisions D1–D7 |
 | Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests only; no models, migrations, routes, auth, ceilings, or tax | PR open @ `2d0d9b8`, CI green (106 passed); awaiting ChatGPT review + owner |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` (PR to follow) | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes, no `auth.py` | Claimed 2026-11-24 |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
