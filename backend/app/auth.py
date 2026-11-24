@@ -35,17 +35,17 @@ ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
 COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
-PREAUTH_COOKIE_NAME = "stm_pre_auth_csrf"
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
+PREAUTH_COOKIE_NAME = "__Host-stm_pre_auth_csrf" if COOKIE_SECURE else "stm_pre_auth_csrf"
 HASH_SEMAPHORE = threading.BoundedSemaphore(4)
-if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32):
-    raise RuntimeError("Production requires Secure cookies, explicit TRUSTED_ORIGINS, and a 32+ character AUTH_RATE_LIMIT_KEY.")
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 }
+if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32):
+    raise RuntimeError("Production requires Secure cookies, explicit TRUSTED_ORIGINS, and a 32+ character AUTH_RATE_LIMIT_KEY.")
 
 
 class LoginRequest(BaseModel):
@@ -104,8 +104,11 @@ def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
             AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
         )
     )
+    # Per-account-and-IP throttling avoids letting one hostile source lock out an
+    # employee across the whole company. The independent IP ceiling still bounds
+    # password spraying across many accounts from the same source.
     keys = [
-        (_rate_limit_key(f"email:{email}"), 10),
+        (_rate_limit_key(f"account-ip:{email}:{client_ip}"), 10),
         (_rate_limit_key(f"ip:{client_ip}"), 30),
     ]
     exceeded = False
@@ -136,12 +139,18 @@ def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
 
 
 def _clear_login_attempts(db: Session, *, email: str, client_ip: str) -> None:
-    hashes = [
-        _rate_limit_key(f"email:{email}"),
-        _rate_limit_key(f"ip:{client_ip}"),
-    ]
-    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash.in_(hashes)))
+    # A successful login may clear only this account/IP pair. Never clear the
+    # shared IP counter: otherwise a valid account becomes a password-spray bypass.
+    pair_hash = _rate_limit_key(f"account-ip:{email}:{client_ip}")
+    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash == pair_hash))
     db.commit()
+
+
+def _csrf_token_for_session(session_id: UUID) -> str:
+    """Derive a recoverable, session-bound CSRF token without storing plaintext."""
+    return hmac.new(
+        RATE_LIMIT_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
+    ).hexdigest()
 
 
 def get_authenticated_session(
@@ -251,11 +260,14 @@ def login(
         user.password_hash = replacement_hash
     _clear_login_attempts(db, email=normalized_email, client_ip=client_ip)
 
-    now = _now()
+    # Use PostgreSQL time for both persisted expiry timestamps and later validation.
+    now = db.scalar(select(func.now()))
     raw_secret = secrets.token_urlsafe(32)
-    csrf_token = secrets.token_urlsafe(32)
+    session_id = UUID(bytes=secrets.token_bytes(16), version=4)
+    csrf_token = _csrf_token_for_session(session_id)
     expires = now + timedelta(hours=ABSOLUTE_HOURS)
     session = UserSession(
+        id=session_id,
         user_id=user.id,
         secret_hash=_digest(raw_secret),
         csrf_hash=_digest(csrf_token),
@@ -289,7 +301,11 @@ def login(
 
 @router.get("/me")
 def me(auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)]) -> dict[str, str]:
-    return {"user_id": str(auth.user.id), "email": auth.user.email}
+    return {
+        "user_id": str(auth.user.id),
+        "email": auth.user.email,
+        "csrf_token": _csrf_token_for_session(auth.session.id),
+    }
 
 
 @router.post("/tenant")
