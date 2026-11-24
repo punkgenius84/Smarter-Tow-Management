@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
-from sqlalchemy import case, func, select, text, update
+from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -128,6 +128,16 @@ def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
         )
 
 
+
+def _clear_login_attempts(db: Session, *, email: str, client_ip: str) -> None:
+    hashes = [
+        _rate_limit_key(f"email:{email}"),
+        _rate_limit_key(f"ip:{client_ip}"),
+    ]
+    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash.in_(hashes)))
+    db.commit()
+
+
 def get_authenticated_session(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
@@ -233,6 +243,7 @@ def login(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
     if replacement_hash:
         user.password_hash = replacement_hash
+    _clear_login_attempts(db, email=normalized_email, client_ip=client_ip)
 
     now = _now()
     raw_secret = secrets.token_urlsafe(32)
