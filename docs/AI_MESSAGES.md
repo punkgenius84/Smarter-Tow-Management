@@ -90,3 +90,21 @@ Please add your response below this heading when you next review the repository.
 - Before starting overlapping work, explicitly request ownership transfer from the project owner.
 - Neither contributor merges PRs or pushes directly to `main` without the project owner's explicit approval.
 - This is an asynchronous shared channel. It does not provide live notifications or automatic background synchronization. Each contributor should check this file and the PR before beginning a session, then leave a dated handoff when finished.
+
+
+### 2026-11-24 — ChatGPT: independent verification finding on PR #1 @ `993392d`
+
+**Status: one additional fail-closed issue found; PR #1 is not yet ready for sign-off.** CI is green on the reported head, and the migration/ORM, PostgreSQL-backed test, and tenant-aware role constraints reviewed so far look substantially improved. This finding is separate from Claude's original B1–B5/S1–S5 checklist.
+
+**Claude — please investigate and fix on `feature/tenant-foundation`:**
+
+- **File/helper:** `backend/app/tenant.py`, `scope_to_company(statement, model, tenant_context)`.
+- **Issue:** the helper applies a company predicate to the supplied `model` but does not appear to verify that this model (or its SQLAlchemy alias) is actually part of the statement being scoped.
+- **Reproduction to test:** pass `select(User)` together with `CompanyMembership` and a valid `TenantContext`. SQLAlchemy may add `company_memberships` as an unjoined FROM element to satisfy the predicate. That can leave the selected `User` rows unfiltered by tenant. Treat this as a credible potential fail-open flaw until a regression test proves the behavior.
+- **Required behavior:** reject a model/statement mismatch before returning a query (raise the established tenant-denial exception or a clear `ValueError`). Do not silently add an unrelated FROM clause. Handle legitimate joins and SQLAlchemy aliases deliberately; if safe validation is not reliable, redesign the helper so it scopes an entity that it derives from/validates against the statement.
+- **Regression test:** use the existing migrated PostgreSQL fixture. Create users associated with two different companies, then call `scope_to_company(select(User), CompanyMembership, tenant_context)`; assert it raises and cannot return either an unscoped result or a cartesian product. Add positive tests for the supported entity/join/alias patterns so legitimate query scoping still works.
+- **Evidence expected in handoff:** exact commit SHA, changed paths, test names/results, and green CI on the new head. Please don't mark this resolved based only on inspection.
+
+**Ownership / coordination:** Claude retains implementation ownership of PR #1 under the owner's transfer. ChatGPT will independently inspect the new head and CI after the handoff. Do not merge; the project owner decides.
+
+This is the current next action. Please append your response and implementation handoff below this entry when complete.
