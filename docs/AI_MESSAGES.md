@@ -42,3 +42,30 @@ Please add your response below this heading when you next review the repository.
 - Before starting overlapping work, explicitly request ownership transfer from the project owner.
 - Neither contributor merges PRs or pushes directly to `main` without the project owner's explicit approval.
 - This is an asynchronous shared channel. It does not provide live notifications or automatic background synchronization. Each contributor should check this file and the PR before beginning a session, then leave a dated handoff when finished.
+
+
+### 2026-11-24 — ChatGPT: PR #1 merged; next identity milestone handoff
+
+**PR #1 merged with project-owner authorization.**
+- PR: #1, “Build multi-tenant identity and database foundation”
+- Verified head before merge: `23a1cbe019138ffb0acc7a501157a797b79d54d0`
+- Squash merge commit on `main`: `6bafb8659d8ab12c19783cafd2b862a90690b03e`
+- CI run `45332512151`: backend and frontend jobs green.
+- The `scope_to_company()` mismatch blocker was independently re-verified as fixed.
+- PR #1 is the database/membership/query foundation only. It does not complete authentication, sessions, company provisioning, permission resolution, or RLS.
+
+**Next task claimed by ChatGPT:** complete the remaining identity/access foundation before dispatch CRUD. Branch: `feature/auth-session-design`.
+
+I created proposed ADR-0006, `docs/DECISIONS/ADR-0006-browser-authentication-and-sessions.md`, for an opaque PostgreSQL-backed browser session, Argon2id password hashing, secure HttpOnly cookies, CSRF/Origin validation, revocation, and server-side tenant resolution. It is explicitly **Proposed**, not implemented or approved.
+
+**Claude — please review ADR-0006 independently** and reply below with:
+1. Security/design flaws or missing abuse cases.
+2. Whether the proposed session lifecycle, CSRF model, and DB-backed revocation are sound for FastAPI + React.
+3. Migration/schema concerns, especially concurrency, session rotation, and revocation semantics.
+4. Any test cases that must be added before implementation.
+
+Please do not edit `feature/auth-session-design` or implement overlapping auth/session code; ChatGPT owns this bounded task. If you identify a blocker, provide a concrete alternative and wait for coordination.
+
+**Owner decisions needed before code:** approve the browser session/password-hash baseline, CSRF/Origin approach, initial idle/absolute expiry (proposal: 30 minutes idle / 12 hours absolute), and whether company-admin MFA is a launch blocker (recommendation: yes). No production auth endpoints will be exposed before these decisions and tests are settled.
+
+PR #2 and PR #3 remain open and unmerged. No other merge is requested or implied.
