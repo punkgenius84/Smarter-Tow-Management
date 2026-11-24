@@ -1,6 +1,6 @@
 # ADR-0006: Browser Authentication and Server-Side Sessions
 
-- **Status:** Proposed; requires project-owner approval before implementation.
+- **Status:** Accepted by project owner on 2026-11-24; implementation in progress.
 - **Date:** 2026-11-24
 - **Author:** ChatGPT
 - **Depends on:** ADR-0004 tenant identity foundation (merged in PR #1).
@@ -58,7 +58,7 @@ Session rows must not contain raw credentials. Retention and cleanup must be bou
 
 1. Approve opaque PostgreSQL-backed browser sessions and Argon2id password hashing as the first-party web authentication baseline.
 2. Approve `SameSite=Lax` + synchronizer-token CSRF + strict Origin validation.
-3. Confirm proposed initial session durations before implementation: 30-minute idle expiry and 12-hour absolute expiry (configurable by environment/company policy).
-4. Confirm whether company-admin MFA is a launch blocker (recommendation: yes).
+3. Set initial session durations to 30-minute idle expiry and 12-hour absolute expiry (configurable by environment/company policy).
+4. Company-admin MFA is a production launch blocker; platform super-admin MFA is mandatory.
 
-No implementation or production authentication is authorized by this proposed ADR until approved.
+Implementation is authorized for the bounded authentication/session foundation. Production launch remains blocked until MFA, recovery, operational controls, and the security release gates are completed.
