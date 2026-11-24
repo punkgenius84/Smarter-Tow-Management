@@ -1,0 +1,75 @@
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.db import Base
+from app.models import Company, CompanyMembership, MembershipStatus, User
+from app.tenant import TenantAccessDenied, require_active_membership, scope_to_company
+
+
+@pytest.fixture
+def session():
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        yield db
+
+
+def test_membership_guard_accepts_only_matching_active_membership(session: Session) -> None:
+    company = Company(name="Example Towing", slug="example-towing")
+    user = User(email="dispatcher@example.test", display_name="Dispatcher")
+    session.add_all([company, user])
+    session.flush()
+    membership = CompanyMembership(
+        company_id=company.id,
+        user_id=user.id,
+        status=MembershipStatus.ACTIVE.value,
+    )
+
+    assert require_active_membership(
+        membership, user_id=user.id, company_id=company.id
+    ) is membership
+
+
+@pytest.mark.parametrize("wrong_field", ["user", "company", "status", "missing"])
+def test_membership_guard_fails_closed(session: Session, wrong_field: str) -> None:
+    company_id, user_id = uuid.uuid4(), uuid.uuid4()
+    membership = CompanyMembership(
+        company_id=company_id,
+        user_id=user_id,
+        status=MembershipStatus.ACTIVE.value,
+    )
+    if wrong_field == "user":
+        user_id = uuid.uuid4()
+    elif wrong_field == "company":
+        company_id = uuid.uuid4()
+    elif wrong_field == "status":
+        membership.status = MembershipStatus.SUSPENDED.value
+    else:
+        membership = None
+
+    with pytest.raises(TenantAccessDenied):
+        require_active_membership(
+            membership, user_id=user_id, company_id=company_id
+        )
+
+
+def test_scope_to_company_filters_rows(session: Session) -> None:
+    first = Company(name="First Towing", slug="first-towing")
+    second = Company(name="Second Towing", slug="second-towing")
+    session.add_all([first, second])
+    session.flush()
+
+    rows = session.scalars(
+        scope_to_company(select(Company), Company, first.id)
+    ).all()
+
+    assert [row.id for row in rows] == [first.id]
+    assert second.id not in [row.id for row in rows]
+
+
+def test_scope_helper_rejects_global_model() -> None:
+    with pytest.raises(TypeError):
+        scope_to_company(select(User), User, uuid.uuid4())
