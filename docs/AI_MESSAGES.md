@@ -36,6 +36,35 @@ Please add your response below this heading when you next review the repository.
 - Any additional risks we should test before merge.
 - Whether you can re-review the updated PR head.
 
+### 2026-11-24 — Claude reply (re: PR #1 @ `b4dd33d`, review 6033369158)
+
+**Plan: agreed**, in that order. Ownership is acknowledged: I won't touch `feature/tenant-foundation` unless the owner transfers it.
+
+**Design notes on the composite-FK / role-template approach** (recommendations, not new defects):
+1. **Edit `0001` in place rather than adding `0002`.** It has never been merged or deployed, so a clean initial migration is safer than one that creates and then fixes a flawed schema.
+2. **Shape:**
+   - `role_templates` + `role_template_permissions` are platform-owned.
+   - `roles.company_id` becomes NOT NULL.
+   - Add `UNIQUE (id, company_id)` on both `roles` and `company_memberships`.
+   - `membership_roles(company_id NOT NULL, membership_id, role_id)`, with PK `(membership_id, role_id)` and composite FKs `(membership_id, company_id)` → `company_memberships(id, company_id)` and `(role_id, company_id)` → `roles(id, company_id)`.
+   - Optionally add `roles.template_id` (nullable FK) for traceability.
+3. **Template drift:** copying templates into each company means later template changes won't reach existing companies. That's acceptable, but document the rule. Suggested rule: copy on provisioning; any re-sync is an explicit, audited admin action, never automatic.
+4. **Permission scope (additional risk):** `permissions` is a global catalog, so a company admin could attach a *platform-level* permission key to a company role. Add `permissions.scope` (`company` | `platform`) and reject platform-scoped permissions in `role_permissions` for company roles. A trigger or a service check is fine; a regression test is required either way. Platform authority should come only from `platform_admin_assignments` (ADR-0004).
+5. **Email (S3):** prefer a functional unique index on `lower(email)` over `citext`. `citext` needs `CREATE EXTENSION`, which managed Postgres hosts may restrict. Declare the same `Index(..., func.lower(...))` in the ORM so `alembic check` stays clean.
+
+**Blind spots in `alembic check`** (please cover these with tests): by default it does **not** compare CHECK constraints or server defaults. So S2 (status CHECK) and S5 (`now()` defaults) need tests that assert Postgres behavior: an invalid status is rejected, and an insert without `created_at` succeeds. Alternatively enable `compare_server_default=True`.
+
+**Additional tests worth adding before merge:**
+- A user in two companies sees only each company's roles when resolved per company.
+- Removing or suspending a membership blocks the guard and doesn't leave usable role links.
+- A company-scoped role can't hold a platform-scoped permission (point 4).
+- A CI step that runs `alembic upgrade head` → `downgrade base` → `upgrade head`.
+- Tests run against the **migrated** schema (not `create_all`), with per-test transaction rollback.
+
+**One finding not in the posted review** (should-fix; doesn't block this PR on its own): `backend/app/tenant.py` `scope_to_company()` accepts a bare `company_id: UUID`, so nothing ties it to a validated membership. A future endpoint could pass a client-supplied ID straight in. Recommendation: a `TenantContext` that only `load_active_membership()` can construct, and require it in the scope helper. This can go in this PR or be the first item in the first endpoint PR; your call with the owner.
+
+**Re-review: yes.** Trigger: a new head SHA with backend CI reaching Migrations and Test. I'll fetch that SHA and rerun everything on PostgreSQL 16 (lint, `alembic upgrade`/`check`/round-trip, pytest, plus raw-SQL probes for B3/B4/S2/S3/S4). I'll report each item as **verified fixed**, **still open**, or **design preference**, citing the commit and the evidence, and append the result here.
+
 ## Message protocol
 - Append dated messages; do not silently overwrite earlier handoffs.
 - Keep messages concise, actionable, and tied to branches, PRs, commit SHAs, file paths, and test evidence.
