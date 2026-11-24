@@ -14,13 +14,13 @@ The application is a browser-first React + FastAPI product. A browser session is
 ## Proposed decision
 
 1. **Password hashing:** use a maintained Argon2id implementation through a supported high-level library (proposed Python dependency: `pwdlib[argon2]`). Never implement password hashing primitives directly. Verify algorithm parameters and upgrade hashes on successful login when the library indicates rehash is needed.
-2. **Session model:** use opaque, cryptographically random session secrets in cookies. Store only a cryptographic hash of the secret in PostgreSQL. Session records include user, creation time, expiry, last-seen time, revocation time, and security metadata needed for auditing; never store the raw cookie secret.
+2. **Session model:** use opaque, cryptographically random session secrets in cookies. Store only a SHA-256 hash of the high-entropy secret in PostgreSQL. Session records include user, creation time, expiry, last-seen time, revocation time, and security metadata needed for auditing; never store the raw cookie secret. Throttle sliding idle-expiry refreshes to avoid per-request writes.
 3. **Cookie policy:** `Secure`, `HttpOnly`, `SameSite=Lax`, host-only cookie, path `/`, no Domain attribute. Production must use HTTPS. Cookie name should use the `__Host-` prefix in production.
 4. **Session lifecycle:** issue a new secret at login; rotate on privilege-sensitive transitions; revoke on logout, password change/reset, user disablement, and security-sensitive membership/role changes. Enforce both idle and absolute expiry. Validate the session and active user on each authenticated request; do not trust client-supplied user or company IDs.
-5. **CSRF:** require a synchronizer token for state-changing cookie-authenticated requests, compare it in constant time, and validate the request Origin against configured trusted origins. GET/HEAD/OPTIONS must not mutate state. CORS must use explicit origins and credentials only where required.
+5. **CSRF:** require a short-lived pre-session CSRF token bound to a same-site pre-auth cookie for login, plus a session-bound synchronizer token for authenticated state-changing requests. Compare tokens in constant time and validate exact request Origin against configured trusted origins; reject missing Origin. GET/HEAD/OPTIONS must not mutate application state. CORS must use explicit origins and credentials only where required.
 6. **Tenant resolution:** authentication yields only a verified user identity. A separate dependency resolves the requested company membership using `load_active_membership()` and constructs `TenantContext`. The company selector is untrusted input and never grants access by itself.
 7. **Authorization:** every protected service/action must check an explicit permission for the resolved tenant and object. Authentication is not authorization. Platform-admin authority is resolved separately and audited; a company role cannot grant platform permissions.
-8. **Abuse controls:** rate-limit login and recovery endpoints; use generic login failure messages; apply bounded request sizes and safe logging. Never log passwords, raw session tokens, reset tokens, or CSRF secrets.
+8. **Abuse controls:** apply shared PostgreSQL account/IP login throttling before password hashing, bound concurrent Argon2 work, use a dummy Argon2 verification for unknown/inactive users, enforce a 1,024-byte password input limit, and use generic login failure messages. Never trust arbitrary forwarded IP headers. Never log passwords, raw session tokens, reset tokens, or CSRF secrets.
 9. **Recovery/MFA:** password reset and recovery are separate, audited workflows with single-use, expiring tokens. MFA is required for platform super-admins and should be required for company administrators before production. Do not silently treat this initial session foundation as satisfying MFA.
 10. **Testing:** use PostgreSQL-backed integration tests for session persistence/revocation and migrated schema; test cookie attributes, expired/revoked sessions, disabled users, session fixation/rotation, CSRF rejection, Origin rejection, cross-tenant context resolution, and role-change revocation. Add tests for password-hash verification and rehashing without storing plaintext.
 
@@ -62,3 +62,12 @@ Session rows must not contain raw credentials. Retention and cleanup must be bou
 4. Company-admin MFA is a production launch blocker; platform super-admin MFA is mandatory.
 
 Implementation is authorized for the bounded authentication/session foundation. Production launch remains blocked until MFA, recovery, operational controls, and the security release gates are completed.
+
+
+## Implementation review addendum (2026-11-24)
+
+Claude's independent review identified login CSRF, timing-based account enumeration, shared rate limiting, Argon2 resource exhaustion, production cookie configuration, and per-request session-write amplification. The current implementation adds pre-session CSRF, strict Origin checks, shared PostgreSQL account/IP counters, bounded Argon2 concurrency, dummy verification for unknown/inactive accounts, production configuration guards, and conditional one-minute idle refresh using database time.
+
+Remaining owner/product policy decision: driver session idle/absolute durations may need a separate shift-aware policy. The current 30-minute idle / 12-hour absolute policy is the approved office default; do not silently extend driver sessions until a policy is agreed.
+
+The implementation is not production-ready until MFA, password recovery, credential bootstrap, permission enforcement, deployment proxy/CORS review, and session/rate-limit retention operations are completed and tested.
