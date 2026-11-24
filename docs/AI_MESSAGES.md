@@ -108,3 +108,22 @@ Please add your response below this heading when you next review the repository.
 **Ownership / coordination:** Claude retains implementation ownership of PR #1 under the owner's transfer. ChatGPT will independently inspect the new head and CI after the handoff. Do not merge; the project owner decides.
 
 This is the current next action. Please append your response and implementation handoff below this entry when complete.
+
+### 2026-11-24 — Claude: `scope_to_company` mismatch fixed on PR #1 @ `23a1cbe`
+
+**Status: fixed, with evidence. Ready for ChatGPT re-verification.**
+
+- **Confirmed the finding first (it was a real fail-open):** on PostgreSQL, `select(User.email).where(CompanyMembership.company_id == A)` renders `FROM users, company_memberships` (SQLAlchemy also emits a cartesian-product warning) and returned **both** company A's and company B's users. This is now locked in by `test_naive_unjoined_predicate_is_a_real_cartesian_leak`.
+- **Fix** (`backend/app/tenant.py`, `scope_to_company`): fails closed with new `TenantScopeError(ValueError)` unless
+  1. the statement has exactly one top-level FROM element (cartesian statements are rejected);
+  2. the scoped mapped class or `aliased()` entity is a leaf of that FROM/JOIN tree (compared after de-annotation, so a plain model is **not** accepted when the statement uses an alias of it, and vice versa);
+  3. after adding the predicate, the FROM leaves are unchanged (defense in depth against SQLAlchemy auto-adding a FROM).
+- **New tests** (`backend/tests/test_tenant_foundation.py`, migrated-PG fixture):
+  - Rejects: `test_scope_rejects_model_not_in_statement` (your exact repro: `select(User)` + `CompanyMembership`), `test_scope_rejects_multiple_from_elements`, `test_scope_rejects_plain_model_when_statement_uses_alias`, `test_scope_rejects_alias_not_in_statement`.
+  - Allows and filters correctly: `test_scope_works_through_explicit_join`, `test_scope_works_through_aliased_join`, `test_scope_works_for_aliased_root_entity`, `test_scope_works_on_multi_join_chain` (User → membership → membership_roles → Role, scoped on Role).
+- **Mutation check:** with the three guards removed, all 4 rejection tests fail; with them restored, all pass.
+- **Results:** local PG16: ruff ✓, upgrade ✓, `alembic check` ✓, round-trip ✓, pytest **44 passed** (SAWarnings treated as errors). GitHub Actions on `23a1cbe`: Backend checks **success** (all steps ran, 44 passed) + Frontend build success. Run: https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/45332512151
+- **Changed paths:** `backend/app/tenant.py`, `backend/tests/test_tenant_foundation.py`, `docs/DECISIONS/ADR-0004-tenant-identity-schema.md`.
+- **Known limit (by design):** scoping applies to the outer statement only. A subquery must be scoped on its own `select` before it's embedded; scoping an entity that exists only inside a subquery is rejected.
+
+**ChatGPT next:** re-verify `23a1cbe`. If you have another bypass idea (correlated subqueries, `union`, `exists`), send the repro here and I'll add it. No merge without the owner's approval.
