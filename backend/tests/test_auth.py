@@ -1,6 +1,7 @@
 """Browser authentication integration tests against migrated PostgreSQL."""
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import auth
@@ -105,7 +106,9 @@ def test_session_requires_csrf_for_tenant_selection_and_revokes_on_logout(db: Se
     client = client_for(db)
     login_response = login(client, user.email)
     csrf = login_response.json()["csrf_token"]
-    assert client.get("/api/v1/auth/me").status_code == 200
+    me_response = client.get("/api/v1/auth/me")
+    assert me_response.status_code == 200
+    assert me_response.json()["csrf_token"] == csrf
 
     denied = client.post(
         "/api/v1/auth/tenant",
@@ -157,6 +160,22 @@ def test_login_rate_limit_is_shared_in_postgres_and_applies_before_hashing(db: S
         assert response.status_code == 401
     limited = login(client, "missing-user@example.test", "not-the-password")
     assert limited.status_code == 429
+    app.dependency_overrides.clear()
+
+
+def test_successful_login_does_not_clear_shared_ip_rate_limit(db: Session) -> None:
+    user, _company = seed_user(db)
+    client = client_for(db)
+    # Failed attempts against different accounts increment the same source-IP row.
+    for index in range(3):
+        response = login(client, f"unknown-{index}@example.test", "bad-password")
+        assert response.status_code == 401
+    ip_hash = auth._rate_limit_key("ip:testclient")
+    before = db.scalar(select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash))
+    assert before == 3
+    assert login(client, user.email).status_code == 200
+    after = db.scalar(select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash))
+    assert after == 4
     app.dependency_overrides.clear()
 
 
