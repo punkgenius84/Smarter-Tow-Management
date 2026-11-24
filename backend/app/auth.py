@@ -107,7 +107,7 @@ def get_authenticated_session(
     absolute_expiry = record.absolute_expires_at
     record.last_seen_at = now
     record.idle_expires_at = min(now + timedelta(minutes=IDLE_MINUTES), absolute_expiry)
-    db.flush()
+    db.commit()
     return AuthenticatedSession(user, record)
 
 
@@ -152,6 +152,7 @@ def login(
         absolute_expires_at=expires,
     )
     db.add(session)
+    db.flush()
     db.add(AuditEvent(
         company_id=None,
         actor_user_id=user.id,
