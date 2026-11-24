@@ -11,3 +11,8 @@ app = FastAPI(
 def health_check() -> dict[str, str]:
     """Return process health; this endpoint does not imply database readiness."""
     return {"status": "ok", "service": "smarter-tow-management-api"}
+
+
+from app.auth import router as auth_router
+
+app.include_router(auth_router)
