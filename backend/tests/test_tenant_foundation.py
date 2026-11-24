@@ -73,3 +73,31 @@ def test_scope_to_company_filters_rows(session: Session) -> None:
 def test_scope_helper_rejects_global_model() -> None:
     with pytest.raises(TypeError):
         scope_to_company(select(User), User, uuid.uuid4())
+
+
+
+def test_company_membership_is_unique_per_user_and_company(session: Session) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    company = Company(name="Unique Towing", slug="unique-towing")
+    user = User(email="owner@example.test", display_name="Owner")
+    session.add_all([company, user])
+    session.flush()
+    session.add(
+        CompanyMembership(
+            company_id=company.id,
+            user_id=user.id,
+            status=MembershipStatus.ACTIVE.value,
+        )
+    )
+    session.commit()
+
+    session.add(
+        CompanyMembership(
+            company_id=company.id,
+            user_id=user.id,
+            status=MembershipStatus.ACTIVE.value,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        session.commit()
