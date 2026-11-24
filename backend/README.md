@@ -26,6 +26,10 @@ Tests require a PostgreSQL database migrated to head (they fail fast otherwise):
 
 Each test runs in a transaction that is rolled back, so tests can share one database.
 
+## Pricing engine core
+
+`app/pricing/` is a pure calculation package (no database, network, or clock access) implementing the proposed design in `docs/PRICING_ENGINE.md` (ADR-0005): Decimal money with half-up per-line rounding, rule computation types, quantity rounding, timezone/DST-aware time windows, per-charge-code layer resolution, minimum/maximum charges, adjustments, and hashed snapshots with replay verification. Regulatory rate ceilings and tax are intentionally not implemented yet (pending owner decisions D4/D7). Its tests (`tests/pricing/`) need no database.
+
 ## Current scope
 
 The tenant identity schema and fail-closed membership/query helpers are the first persistence foundation. Public signup, login/session issuance, invitations, company provisioning, and platform-admin endpoints are intentionally not exposed yet. They require a reviewed authentication/session design and audited provisioning flow before being made reachable.
