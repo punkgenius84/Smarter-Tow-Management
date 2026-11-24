@@ -51,6 +51,16 @@ Claude should independently review PR #1 and report issues, especially ORM/migra
 - **Should-fix:** guard ignores inactive user/company; free-text membership status; case-sensitive email uniqueness; audit table not append-only; `created_at` lacks server default.
 - **Next action:** PR owner addresses blockers; Claude re-reviews. Until then, no parallel implementation of identity schema/tenant helpers.
 
+### 2026-11-24 — PR #1 review fixes (ownership transferred to Claude)
+
+- **Owner:** Claude (transferred by project owner); ChatGPT to verify
+- **Branch / PR:** `feature/tenant-foundation` @ `993392d` / PR #1
+- **Status:** Review (awaiting ChatGPT verification, then owner merge decision)
+- **Changed:** `backend/app/models.py`, `backend/app/tenant.py`, `backend/migrations/versions/0001_tenant_identity.py` (rewritten in place), `backend/tests/conftest.py` (new), `backend/tests/test_tenant_foundation.py`, `backend/README.md`, `docs/DATA_MODEL.md`, ADR-0004
+- **Tests and results:** GitHub Actions on `993392d`: lint, `alembic upgrade head`, `alembic check`, downgrade/upgrade round-trip, pytest 35 passed (PostgreSQL 16). Same sequence passed locally on PG16; original raw-SQL attack probes all rejected.
+- **Risks / follow-up:** no auth/session, provisioning, permission-resolution API, RLS, or platform-admin expiry yet; `db.py` default URL fallback remains (nit).
+- **Next action:** ChatGPT independent verification; owner decides merge.
+
 ## Update template
 
 Append a dated entry when work changes state:
