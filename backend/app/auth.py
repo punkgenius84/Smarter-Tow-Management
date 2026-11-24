@@ -28,6 +28,7 @@ from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
 password_hash = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH = password_hash.hash("constant-invalid-login-verification-secret")
 
 IDLE_MINUTES = int(os.getenv("SESSION_IDLE_MINUTES", "30"))
 ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
@@ -234,7 +235,7 @@ def login(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication capacity is busy.")
     try:
         if user is None or not user.is_active or not user.password_hash:
-            password_hash.hash(payload.password)
+            password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
         verified, replacement_hash = password_hash.verify_and_update(payload.password, user.password_hash)
     finally:
