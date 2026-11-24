@@ -1,7 +1,7 @@
 """Initial tenant identity and access schema."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0001_tenant_identity"
 down_revision = None
