@@ -361,6 +361,10 @@ class UserSession(Base):
 
     __tablename__ = "user_sessions"
     __table_args__ = (
+        CheckConstraint(
+            "idle_expires_at <= absolute_expires_at",
+            name="ck_user_sessions_idle_before_absolute",
+        ),
         Index("ix_user_sessions_user_id", "user_id"),
         Index("ix_user_sessions_active_expiry", "idle_expires_at", "absolute_expires_at"),
     )
