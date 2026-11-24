@@ -383,3 +383,15 @@ class UserSession(Base):
     revoke_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     user: Mapped[User] = relationship()
+
+
+class AuthRateLimit(Base):
+    """Short-lived, privacy-preserving shared login rate-limit counters."""
+
+    __tablename__ = "auth_rate_limits"
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(nullable=False)
