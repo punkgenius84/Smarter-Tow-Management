@@ -10,18 +10,20 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
-from sqlalchemy import func, select, text, update
+from sqlalchemy import case, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AuditEvent, User, UserSession
+from app.models import AuditEvent, AuthRateLimit, User, UserSession
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -34,8 +36,10 @@ COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
 PREAUTH_COOKIE_NAME = "stm_pre_auth_csrf"
 APP_ENV = os.getenv("APP_ENV", "development").lower()
-if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS):
-    raise RuntimeError("Production requires Secure cookies and explicit TRUSTED_ORIGINS.")
+RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
+HASH_SEMAPHORE = threading.BoundedSemaphore(4)
+if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32):
+    raise RuntimeError("Production requires Secure cookies, explicit TRUSTED_ORIGINS, and a 32+ character AUTH_RATE_LIMIT_KEY.")
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
@@ -46,6 +50,13 @@ TRUSTED_ORIGINS = {
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("password")
+    @classmethod
+    def password_byte_limit(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 1024:
+            raise ValueError("Password must be at most 1024 UTF-8 bytes.")
+        return value
 
 
 class TenantSelection(BaseModel):
@@ -78,6 +89,43 @@ def _check_csrf(request: Request, session: UserSession, csrf_token: str | None) 
     _check_origin(request)
     if not csrf_token or not hmac.compare_digest(_digest(csrf_token), session.csrf_hash):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed.")
+
+
+
+def _rate_limit_key(value: str) -> str:
+    return hmac.new(RATE_LIMIT_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
+    """Atomically count account and source-IP attempts in a shared PostgreSQL window."""
+    keys = [
+        (_rate_limit_key(f"email:{email}"), 10),
+        (_rate_limit_key(f"ip:{client_ip}"), 30),
+    ]
+    exceeded = False
+    for key_hash, limit in keys:
+        expired = AuthRateLimit.window_started_at < func.now() - text("interval '15 minutes'")
+        statement = (
+            pg_insert(AuthRateLimit)
+            .values(key_hash=key_hash, window_started_at=func.now(), attempts=1)
+            .on_conflict_do_update(
+                index_elements=[AuthRateLimit.key_hash],
+                set_={
+                    "window_started_at": case((expired, func.now()), else_=AuthRateLimit.window_started_at),
+                    "attempts": case((expired, 1), else_=AuthRateLimit.attempts + 1),
+                },
+            )
+            .returning(AuthRateLimit.attempts)
+        )
+        attempts = db.execute(statement).scalar_one()
+        exceeded = exceeded or attempts > limit
+    db.commit()
+    if exceeded:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Try again later.",
+            headers={"Retry-After": "900"},
+        )
 
 
 def get_authenticated_session(
@@ -167,12 +215,20 @@ def login(
         or not hmac.compare_digest(pre_auth_csrf, preauth_cookie)
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed.")
-    user = db.scalar(select(User).where(User.email == str(payload.email).strip().lower()))
+    normalized_email = str(payload.email).strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    _record_login_attempt(db, email=normalized_email, client_ip=client_ip)
+    user = db.scalar(select(User).where(User.email == normalized_email))
     # Keep the response identical for unknown users and users without a password.
-    if user is None or not user.is_active or not user.password_hash:
-        password_hash.hash(payload.password)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
-    verified, replacement_hash = password_hash.verify_and_update(payload.password, user.password_hash)
+    if not HASH_SEMAPHORE.acquire(timeout=2):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication capacity is busy.")
+    try:
+        if user is None or not user.is_active or not user.password_hash:
+            password_hash.hash(payload.password)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+        verified, replacement_hash = password_hash.verify_and_update(payload.password, user.password_hash)
+    finally:
+        HASH_SEMAPHORE.release()
     if not verified:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
     if replacement_hash:
