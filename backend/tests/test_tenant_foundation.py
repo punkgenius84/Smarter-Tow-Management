@@ -59,15 +59,29 @@ def test_membership_guard_fails_closed(session: Session, wrong_field: str) -> No
 def test_scope_to_company_filters_rows(session: Session) -> None:
     first = Company(name="First Towing", slug="first-towing")
     second = Company(name="Second Towing", slug="second-towing")
-    session.add_all([first, second])
+    first_user = User(email="first@example.test", display_name="First")
+    second_user = User(email="second@example.test", display_name="Second")
+    session.add_all([first, second, first_user, second_user])
+    session.flush()
+    first_membership = CompanyMembership(
+        company_id=first.id,
+        user_id=first_user.id,
+        status=MembershipStatus.ACTIVE.value,
+    )
+    second_membership = CompanyMembership(
+        company_id=second.id,
+        user_id=second_user.id,
+        status=MembershipStatus.ACTIVE.value,
+    )
+    session.add_all([first_membership, second_membership])
     session.flush()
 
     rows = session.scalars(
-        scope_to_company(select(Company), Company, first.id)
+        scope_to_company(select(CompanyMembership), CompanyMembership, first.id)
     ).all()
 
-    assert [row.id for row in rows] == [first.id]
-    assert second.id not in [row.id for row in rows]
+    assert [row.id for row in rows] == [first_membership.id]
+    assert second_membership.id not in [row.id for row in rows]
 
 
 def test_scope_helper_rejects_global_model() -> None:
