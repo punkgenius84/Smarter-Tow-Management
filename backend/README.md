@@ -1,5 +1,24 @@
-# Backend
+# Backend API
 
-Reserved for the Python/FastAPI application proposed in `docs/ARCHITECTURE.md`.
+Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, and PostgreSQL.
 
-Do not add endpoints until identity, tenant resolution, authorization dependencies, configuration, error handling, database sessions, and test fixtures have a reviewed baseline. The first backend milestone is tenant-aware identity and company membership—not dispatch endpoints that bypass authorization.
+## Local setup
+
+From `backend/`:
+
+    python -m venv .venv
+    # Activate the virtual environment, then:
+    python -m pip install -e ".[dev]"
+    alembic upgrade head
+    uvicorn app.main:app --reload
+
+Set `DATABASE_URL` for a non-default database. The repository Compose file provides a local PostgreSQL instance; its fallback password is for local development only.
+
+## Checks
+
+    ruff check .
+    pytest
+
+## Current scope
+
+The tenant identity schema and fail-closed membership/query helpers are the first persistence foundation. Public signup, login/session issuance, invitations, company provisioning, and platform-admin endpoints are intentionally not exposed yet. They require a reviewed authentication/session design and audited provisioning flow before being made reachable.
