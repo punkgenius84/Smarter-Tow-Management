@@ -33,8 +33,18 @@ def upgrade() -> None:
     op.create_table(
         "company_memberships",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("company_id", sa.Uuid(), sa.ForeignKey("companies.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "company_id",
+            sa.Uuid(),
+            sa.ForeignKey("companies.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column(
+            "user_id",
+            sa.Uuid(),
+            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column("status", sa.String(20), nullable=False, server_default="invited"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("company_id", "user_id", name="uq_membership_company_user"),
@@ -59,18 +69,39 @@ def upgrade() -> None:
     )
     op.create_table(
         "membership_roles",
-        sa.Column("membership_id", sa.Uuid(), sa.ForeignKey("company_memberships.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("role_id", sa.Uuid(), sa.ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column(
+            "membership_id",
+            sa.Uuid(),
+            sa.ForeignKey("company_memberships.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column(
+            "role_id",
+            sa.Uuid(),
+            sa.ForeignKey("roles.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
     )
     op.create_table(
         "role_permissions",
         sa.Column("role_id", sa.Uuid(), sa.ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
-        sa.Column("permission_id", sa.Uuid(), sa.ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column(
+            "permission_id",
+            sa.Uuid(),
+            sa.ForeignKey("permissions.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
     )
     op.create_table(
         "platform_admin_assignments",
         sa.Column("id", sa.Uuid(), primary_key=True),
-        sa.Column("user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, unique=True),
+        sa.Column(
+            "user_id",
+            sa.Uuid(),
+            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            nullable=False,
+            unique=True,
+        ),
         sa.Column("role_key", sa.String(80), nullable=False),
         sa.Column("granted_by_user_id", sa.Uuid(), sa.ForeignKey("users.id", ondelete="RESTRICT")),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
