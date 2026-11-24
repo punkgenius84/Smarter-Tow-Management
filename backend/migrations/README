@@ -1,0 +1,9 @@
+Run migrations from the backend directory:
+
+    alembic upgrade head
+
+Create a reviewed migration after changing models:
+
+    alembic revision --autogenerate -m "describe schema change"
+
+Inspect every generated migration before applying it. Never edit an already-applied migration; create a follow-up migration. Back up production data and plan a recovery path before destructive schema changes.
