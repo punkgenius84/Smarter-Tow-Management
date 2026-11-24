@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: smarter-tow-management-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smarter_tow
+      POSTGRES_USER: smarter_tow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - smarter_tow_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smarter_tow -d smarter_tow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  smarter_tow_postgres:
