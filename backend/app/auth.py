@@ -99,6 +99,11 @@ def _rate_limit_key(value: str) -> str:
 
 def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
     """Atomically count account and source-IP attempts in a shared PostgreSQL window."""
+    db.execute(
+        delete(AuthRateLimit).where(
+            AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
+        )
+    )
     keys = [
         (_rate_limit_key(f"email:{email}"), 10),
         (_rate_limit_key(f"ip:{client_ip}"), 30),
