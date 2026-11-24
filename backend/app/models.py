@@ -389,6 +389,10 @@ class AuthRateLimit(Base):
     """Short-lived, privacy-preserving shared login rate-limit counters."""
 
     __tablename__ = "auth_rate_limits"
+    __table_args__ = (
+        CheckConstraint("attempts > 0", name="ck_auth_rate_limits_attempts_positive"),
+        Index("ix_auth_rate_limits_window_started_at", "window_started_at"),
+    )
 
     key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     window_started_at: Mapped[datetime] = mapped_column(
