@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
+    Column,
     DateTime,
     ForeignKey,
     Index,
@@ -26,15 +27,15 @@ def utc_now() -> datetime:
 membership_roles = Table(
     "membership_roles",
     Base.metadata,
-    mapped_column("membership_id", Uuid(as_uuid=True), ForeignKey("company_memberships.id", ondelete="CASCADE"), primary_key=True),
-    mapped_column("role_id", Uuid(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+    Column("membership_id", Uuid(as_uuid=True), ForeignKey("company_memberships.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", Uuid(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
 )
 
 role_permissions = Table(
     "role_permissions",
     Base.metadata,
-    mapped_column("role_id", Uuid(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
-    mapped_column("permission_id", Uuid(as_uuid=True), ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
+    Column("role_id", Uuid(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+    Column("permission_id", Uuid(as_uuid=True), ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
 )
 
 
@@ -78,7 +79,7 @@ class CompanyMembership(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     company_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"), nullable=False, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
-    status: Mapped[MembershipStatus] = mapped_column(String(20), default=MembershipStatus.INVITED.value, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default=MembershipStatus.INVITED.value, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     company: Mapped[Company] = relationship(back_populates="memberships")
