@@ -16,8 +16,15 @@ Set `DATABASE_URL` for a non-default database. The repository Compose file provi
 
 ## Checks
 
+Tests require a PostgreSQL database migrated to head (they fail fast otherwise):
+
+    export DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/DBNAME
     ruff check .
+    alembic upgrade head
+    alembic check          # ORM/migration parity, including server defaults
     pytest
+
+Each test runs in a transaction that is rolled back, so tests can share one database.
 
 ## Current scope
 
