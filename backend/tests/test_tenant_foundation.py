@@ -9,8 +9,8 @@ from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import DBAPIError, IntegrityError, SAWarning
+from sqlalchemy.orm import Session, aliased
 
 from app.models import (
     AuditEvent,
@@ -29,6 +29,7 @@ from app.models import (
 from app.tenant import (
     TenantAccessDenied,
     TenantContext,
+    TenantScopeError,
     load_active_membership,
     require_active_membership,
     scope_to_company,
@@ -176,6 +177,101 @@ def test_scope_to_company_rejects_global_model(db: Session) -> None:
     membership(db, a, alice)
     with pytest.raises(TypeError, match="not a tenant-owned"):
         scope_to_company(select(User), User, ctx(db, alice, a))
+
+
+# --------------------- scope_to_company: model/statement mismatch (ChatGPT finding)
+
+
+def two_company_users(db: Session):
+    a, b = company(db, "a-towing"), company(db, "b-towing")
+    alice, bob = user(db, "alice@a.test"), user(db, "bob@b.test")
+    membership(db, a, alice)
+    membership(db, b, bob)
+    return a, b, alice, bob
+
+
+def test_naive_unjoined_predicate_is_a_real_cartesian_leak(db: Session) -> None:
+    """Documents the threat: filtering on an unjoined table returns other tenants' rows."""
+    a, _b, alice, bob = two_company_users(db)
+    with pytest.warns(SAWarning, match="cartesian product"):
+        leaked = db.scalars(
+            select(User.email).where(CompanyMembership.company_id == a.id)
+        ).all()
+    assert set(leaked) == {alice.email, bob.email}  # B's user leaks into A's "scoped" query
+
+
+def test_scope_rejects_model_not_in_statement(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    t = ctx(db, alice, a)
+    with pytest.raises(TenantScopeError, match="not part of the statement"):
+        scope_to_company(select(User), CompanyMembership, t)
+
+
+def test_scope_rejects_multiple_from_elements(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    t = ctx(db, alice, a)
+    with pytest.raises(TenantScopeError, match="exactly one FROM"):
+        scope_to_company(select(User, CompanyMembership), CompanyMembership, t)
+
+
+def test_scope_rejects_plain_model_when_statement_uses_alias(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    t = ctx(db, alice, a)
+    m = aliased(CompanyMembership)
+    stmt = select(User).join(m, m.user_id == User.id)
+    with pytest.raises(TenantScopeError):
+        scope_to_company(stmt, CompanyMembership, t)  # would add an unjoined FROM
+
+
+def test_scope_rejects_alias_not_in_statement(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    t = ctx(db, alice, a)
+    stmt = select(User).join(CompanyMembership, CompanyMembership.user_id == User.id)
+    with pytest.raises(TenantScopeError):
+        scope_to_company(stmt, aliased(CompanyMembership), t)
+
+
+def test_scope_works_through_explicit_join(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    stmt = select(User.email).join(CompanyMembership, CompanyMembership.user_id == User.id)
+    rows = db.scalars(scope_to_company(stmt, CompanyMembership, ctx(db, alice, a))).all()
+    assert rows == [alice.email]
+
+
+def test_scope_works_through_aliased_join(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    m = aliased(CompanyMembership)
+    stmt = select(User.email).join(m, m.user_id == User.id)
+    rows = db.scalars(scope_to_company(stmt, m, ctx(db, alice, a))).all()
+    assert rows == [alice.email]
+
+
+def test_scope_works_for_aliased_root_entity(db: Session) -> None:
+    a, _b, alice, _bob = two_company_users(db)
+    m = aliased(CompanyMembership)
+    rows = db.scalars(scope_to_company(select(m), m, ctx(db, alice, a))).all()
+    assert [r.user_id for r in rows] == [alice.id]
+
+
+def test_scope_works_on_multi_join_chain(db: Session) -> None:
+    a, b, alice, bob = two_company_users(db)
+    ra, rb = role(db, a, "dispatcher"), role(db, b, "dispatcher")
+    ma = db.scalar(select(CompanyMembership).where(CompanyMembership.user_id == alice.id))
+    mb = db.scalar(select(CompanyMembership).where(CompanyMembership.user_id == bob.id))
+    db.add_all([
+        MembershipRole(company_id=a.id, membership_id=ma.id, role_id=ra.id),
+        MembershipRole(company_id=b.id, membership_id=mb.id, role_id=rb.id),
+    ])
+    db.flush()
+    stmt = (
+        select(User.email)
+        .join(CompanyMembership, CompanyMembership.user_id == User.id)
+        .join(MembershipRole, MembershipRole.membership_id == CompanyMembership.id)
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(Role.key == "dispatcher")
+    )
+    rows = db.scalars(scope_to_company(stmt, Role, ctx(db, alice, a))).all()
+    assert rows == [alice.email]
 
 
 # ------------------------------------------- B3: cross-tenant role links

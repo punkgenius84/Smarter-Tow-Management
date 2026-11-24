@@ -18,6 +18,7 @@ Use SQLAlchemy 2 ORM models and Alembic-managed PostgreSQL migrations. Company m
 ## Application helpers
 - `load_active_membership(db, user_id=..., company_id=...)` validates membership status, user `is_active`, and company `is_active` in one SQL query, and returns a `TenantContext`.
 - `TenantContext` can only be created by that function. `scope_to_company()` requires a `TenantContext`, never a raw company UUID. This is a guard against accidental misuse inside trusted code, not a sandbox against hostile code.
+- `scope_to_company()` fails closed (`TenantScopeError`) unless the scoped model or `aliased()` entity is already part of the statement's single FROM/JOIN tree, and verifies the tenant predicate did not add a FROM element. This prevents an unjoined filter from producing a cartesian product that leaks other tenants' rows.
 
 ## Security boundary
 These helpers are building blocks, not a complete authentication or authorization system. They must only receive an actor ID derived from a verified server-side identity. No public signup, login, session issuance, invitation, or platform-admin API is enabled by this change. Production endpoints require a reviewed authentication/session mechanism, permission checks, tenant-scoped repositories, and audit coverage.

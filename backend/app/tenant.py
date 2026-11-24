@@ -7,16 +7,22 @@ authenticated session), never from a request body, query string, or header.
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, inspect, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.selectable import FromClause, Join
 
 from app.models import Company, CompanyMembership, MembershipStatus, User
 
 
 class TenantAccessDenied(Exception):
     """Raised when an actor has no usable active membership in the requested company."""
+
+
+class TenantScopeError(ValueError):
+    """Raised when a statement cannot be safely scoped to a tenant (programming error)."""
 
 
 _CONSTRUCTION_TOKEN = object()
@@ -121,10 +127,47 @@ def require_active_membership(
     return membership
 
 
-def scope_to_company(statement: Select, model: type, tenant: TenantContext) -> Select:
-    """Apply the validated tenant's company predicate to a tenant-owned ORM select."""
+def _from_leaves(from_clause: FromClause) -> list[FromClause]:
+    """Flatten a (possibly nested) JOIN into its table/alias/subquery leaves."""
+    if isinstance(from_clause, Join):
+        return _from_leaves(from_clause.left) + _from_leaves(from_clause.right)
+    return [from_clause]
+
+
+def scope_to_company(statement: Select, model: Any, tenant: TenantContext) -> Select:
+    """Apply the validated tenant's company predicate to a tenant-owned entity in ``statement``.
+
+    ``model`` may be a mapped class or an ``aliased()`` entity, and must be one of the
+    tables/aliases the statement already selects FROM (directly or via JOIN). Fails closed
+    with ``TenantScopeError`` instead of letting SQLAlchemy add an unjoined FROM element,
+    which would yield a cartesian product that leaves the selected rows unscoped.
+    """
     if not isinstance(tenant, TenantContext):
         raise TypeError("scope_to_company requires a TenantContext, not a raw company ID.")
     if not hasattr(model, "company_id"):
-        raise TypeError(f"{model.__name__} is not a tenant-owned model.")
-    return statement.where(model.company_id == tenant.company_id)
+        name = getattr(model, "__name__", repr(model))
+        raise TypeError(f"{name} is not a tenant-owned model.")
+
+    froms = statement.get_final_froms()
+    if len(froms) != 1:
+        raise TenantScopeError(
+            "scope_to_company requires a statement with exactly one FROM element "
+            f"(join related tables explicitly); found {len(froms)}."
+        )
+    target = inspect(model).selectable._deannotate()
+    leaves = [leaf._deannotate() for leaf in _from_leaves(froms[0])]
+    if not any(leaf is target for leaf in leaves):
+        raise TenantScopeError(
+            "The scoped model/alias is not part of the statement's FROM/JOIN clause."
+        )
+
+    scoped = statement.where(model.company_id == tenant.company_id)
+    after = scoped.get_final_froms()
+    after_leaves = (
+        [leaf._deannotate() for leaf in _from_leaves(after[0])] if len(after) == 1 else []
+    )
+    if len(after_leaves) != len(leaves) or any(
+        x is not y for x, y in zip(after_leaves, leaves, strict=True)
+    ):
+        raise TenantScopeError("Tenant predicate would change the statement's FROM clause.")
+    return scoped
