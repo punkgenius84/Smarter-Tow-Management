@@ -1,6 +1,6 @@
 # ADR-0007: PostgreSQL Row-Level Security as Tenant-Isolation Defense in Depth
 
-- **Status:** Proposed (needs project-owner approval before any implementation)
+- **Status:** Proposed. **Phase 1 approved by the owner 2026-11-25 and implemented in PR #12** (separate `stm_migrator` / `stm_app` roles; CI runs the suite as `stm_app`). Phases 2–3 still need approval.
 - **Date:** 2026-11-25
 - **Author:** Claude
 - **Related:** ADR-0002 (multi-tenant isolation), ADR-0004 (tenant identity schema), `docs/SECURITY.md` ("RLS may be used … after connection-pool and transaction-context behavior is carefully designed and tested")
@@ -38,7 +38,7 @@ Reproducible with `docs/spikes/rls_setup.sql` + `docs/spikes/rls_spike.py`. **13
 
 Adopt RLS in **three phases**, each a separate owner-approved PR with tests.
 
-### Phase 1: separate database roles (do this regardless of RLS)
+### Phase 1: separate database roles (do this regardless of RLS) — *approved; PR #12*
 - `stm_migrator`: owns the schema; used only by Alembic and controlled maintenance.
 - `stm_app`: the runtime role; `NOSUPERUSER NOBYPASSRLS`, not an owner; DML grants only (`SELECT/INSERT/UPDATE/DELETE`), and **no** `UPDATE/DELETE/TRUNCATE` on `audit_events` (also strengthens the existing append-only trigger).
 - CI creates both roles; migrations run as `stm_migrator`; pytest connects as `stm_app`. Without this, every RLS test passes vacuously (rows 1–2).
