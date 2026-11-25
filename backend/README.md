@@ -56,4 +56,4 @@ Production deployments must configure two independent random secrets, each at le
 - `AUTH_RATE_LIMIT_KEY` — HMAC key for privacy-preserving login throttle identifiers.
 - `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens.
 
-Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key will require active clients to reload their CSRF token from `GET /api/v1/auth/me` (existing sessions remain valid, but previously cached CSRF tokens do not).
+Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
