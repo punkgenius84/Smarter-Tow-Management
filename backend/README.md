@@ -46,3 +46,13 @@ Each test runs in a transaction that is rolled back, so tests can share one data
 ## Pricing engine core
 
 `app/pricing/` is a pure calculation package (no database, network, or clock access) implementing the proposed design in `docs/PRICING_ENGINE.md` (ADR-0005): Decimal money with half-up per-line rounding, rule computation types, quantity rounding, timezone/DST-aware time windows, per-charge-code layer resolution, minimum/maximum charges, adjustments, and hashed snapshots with replay verification. Regulatory rate ceilings and tax are intentionally not implemented yet (pending owner decisions D4/D7). Its tests (`tests/pricing/`) need no database.
+
+
+### Authentication throttling secrets
+
+Production deployments must configure two independent random secrets, each at least 32 characters:
+
+- `AUTH_RATE_LIMIT_KEY` — HMAC key for privacy-preserving login throttle identifiers.
+- `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens.
+
+Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key will require active clients to reload their CSRF token from `GET /api/v1/auth/me` (existing sessions remain valid, but previously cached CSRF tokens do not).
