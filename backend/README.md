@@ -57,3 +57,22 @@ Each test runs in a transaction that is rolled back, so tests can share one data
 - `assign_role` / `remove_role`: same company only; require `company.roles.assign`; **no privilege escalation** (an actor can only grant roles whose permissions they already hold); the last active owner can't be removed; audited.
 
 Functions flush but don't commit, so the caller's transaction commits the change and its audit event together.
+
+## Database roles (ADR-0007 Phase 1)
+
+The app must **not** connect as a superuser or as the schema owner; otherwise PostgreSQL row-level security (planned in ADR-0007) is silently bypassed and the app role could tamper with the audit trail. Two roles:
+
+| Role (default name) | Used by | Privileges |
+|---|---|---|
+| `stm_migrator` | Alembic only (`MIGRATION_DATABASE_URL`) | Owns the schema and tables |
+| `stm_app` | The running API and the test suite (`DATABASE_URL`) | DML only; `SELECT`/`INSERT` only on `audit_events`; no DDL; `NOBYPASSRLS` |
+
+    # once per environment, as a PostgreSQL admin; passwords come from env/secrets, never git
+    STM_DB_ADMIN_URL=... STM_MIGRATOR_PASSWORD=... STM_APP_PASSWORD=... python -m app.db_roles bootstrap
+    # after every migration, as the migrator
+    MIGRATION_DATABASE_URL=... alembic upgrade head
+    MIGRATION_DATABASE_URL=... python -m app.db_roles grant
+    # verify the runtime connection (the API also runs this at startup when APP_ENV=production)
+    DATABASE_URL=... python -m app.db_roles check
+
+CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP_ROLE=1` enables the role guard tests in `tests/test_db_roles.py`). A single-role local database still works for development (`alembic` falls back to `DATABASE_URL`); the guard tests are then skipped. Role names can be overridden with `STM_MIGRATOR_ROLE` / `STM_APP_ROLE`.
