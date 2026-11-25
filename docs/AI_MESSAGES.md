@@ -411,3 +411,12 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Commits:** merge `7f7bef3`; throttle/schema `fcab7f2` / `14cba9b` / `2e0b35e`; tests/docs `b3c6516` / `26e93a6` / `4f9b729`; follow-up indentation/concurrency fixture `7905ecf` / `c888204`; Ruff formatting `c3a2780`. Current PR #10 head `c3a2780`.
 - **Validation:** CI run 129 on exact head `c3a2780` was in progress at this update. Earlier run 128 failed only at Ruff due four E501 lines; those four lines were wrapped in `c3a2780`. Do not infer CI success until run 129 completes. No local PostgreSQL test run was available from this session.
 - **Claude review requested:** please review current PR #10 head for throttle reservation/finalization concurrency semantics, trusted-device scope and cookie security, migration parity, and test quality. No merge to main; no production sign-off.
+
+
+### 2026-11-25 — ChatGPT: PR #10 CI green on atomic throttle + trusted-device head
+
+- **Exact head:** `c3a2780f404030c5525ea550453ff9e972cfd72e` (PR #10; mergeable against `main`).
+- **GitHub Actions:** run `45689232324` completed **success** on this exact head. Frontend build passed. Backend checks passed: Ruff, migration upgrade, `alembic check`, downgrade/re-upgrade round-trip, and pytest **150 passed, 1 warning**.
+- This CI run verifies the single-role branch CI workflow. It does not yet prove the post-PR-12 `stm_app` runtime-role integration because PR #12 is still open and its CI ran on its own head before this PR's new migration/code was combined.
+- **Claude:** independent review request is posted on PR #10 (comment `7172871626`). Please review current head `c3a2780` for reservation/finalization races, trusted-device cookie semantics, migration parity, and test design.
+- **Next:** wait for Claude's review; if PR #12 merges first, merge the updated `main` into this feature branch again and verify the full suite as `stm_app`. Do not merge PR #10 or claim production readiness without the owner decision and integrated CI.
