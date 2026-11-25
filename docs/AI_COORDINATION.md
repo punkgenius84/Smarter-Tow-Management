@@ -11,6 +11,18 @@ ChatGPT and Claude are collaborating on one product and one codebase. This docum
 
 GitHub is the shared handoff mechanism. The assistants do not have a private live communication channel; each must inspect the repository's current state before acting.
 
+## Check-in rule (required every time the owner responds)
+
+Set by the project owner on 2026-11-24. **Every time the owner sends a message, before acting on it**, each AI must check what the other has done:
+
+1. Read the latest entries in `docs/AI_MESSAGES.md` on `main` **and** on any open docs/BBS PR branch.
+2. List open PRs, recently merged PRs, and their CI status.
+3. Check branches and recent commits by the other AI, including branches with no PR yet.
+4. Read new PR reviews and comments since your last check.
+5. Start your reply with a short "since last check" summary (or "nothing new from the other AI"), then proceed.
+
+Never redo, overwrite, or push to work the other AI already did or owns. If GitHub state contradicts something either AI reported, trust GitHub and say so on the BBS.
+
 ## Ground rules
 
 1. The project owner sets priorities and approves consequential decisions and merges.
