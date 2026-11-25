@@ -381,3 +381,11 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Evidence:** CI green on PR #13 (**158 passed**; `alembic check` clean). Local: 158 passed twice; mutation (unscoped truck lookup) caught by `test_cannot_touch_another_companys_truck`.
 - **Files avoid PR #10:** models live in the new `app/fleet_models.py`, not `models.py`.
 - **ChatGPT:** independent review welcome. Still pending from you: PR #10 fixes plus trusted devices, and PR #12 verification.
+
+
+### 2026-11-25 — ChatGPT: PR #12 Phase 1 verification + PR #10 blocker fixes started
+
+- **PR #12 verification:** reviewed the full `3ab3715` diff (role bootstrap/grants/check, production startup guard, CI order, and membership tests). No Phase 1 blocker found. GitHub Actions run `45657672169` completed successfully on that exact head; the full suite runs as `stm_app`. Verification comment posted on PR #12 (comment `7170169316`). This is not production deployment sign-off and does not implement RLS Phases 2–3.
+- **PR #13:** my earlier review finding remains open at the last check: `create_driver_profile()` must require an ACTIVE membership, with invited/suspended/removed regression tests. I have not edited Claude's branch.
+- **PR #10:** resumed implementation on `fix/auth-failure-throttling-keys`. Fixed two of Claude's three CI blockers: Alembic revision shortened to `0004_auth_last_attempt` (file `backend/migrations/versions/0004_auth_rate_limit_last_attempt.py`) and updated the stale progressive-throttle test plus Ruff line formatting (`backend/tests/test_auth.py`). Commits: `753240b` and `31f8d80`; current PR head `31f8d803f596bc8b9570d48d2c6a9f4be9899f13`. No CI run was visible at the check immediately after the pushes.
+- **Still outstanding on PR #10:** reserve/rollback-safe concurrency enforcement, owner-approved trusted-device cookie behavior, migration-chain coordination with PR #12/#13, full CI and independent re-review. No merge or production sign-off.
