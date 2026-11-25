@@ -184,6 +184,31 @@ The same row of numbers, with every rule ID and version, appears in the snapshot
 
 ---
 
+### First company's standard tow schedule (owner input for D5, 2026-11-25)
+
+Source: the project owner's comment on PR #3. These are **real rates for the first company only**. This is its **company base schedule** (§3), copied in at onboarding. It is **not** a platform-wide default, **not** a Florida regulatory ceiling (§7), and separate from any motor-club/program or customer-contract schedule (§3.2, D2).
+
+| Charge code | Rule | Definition |
+|---|---|---|
+| `hookup` | `flat` | $125.00, standard customer-pay tow (includes the first 5 loaded miles) |
+| `loaded_mile` | `per_unit_with_included` | $7.00 per loaded mile beyond the first 5 (`included_qty = 5`) |
+
+Formula: **$125.00 + $7.00 × (billable loaded miles − 5, minimum 0)**.
+
+Verified with the merged pricing engine (`main` @ `5ea0d0e`), whole-mile inputs: **5 mi = $125.00 · 6 mi = $132.00 · 10 mi = $160.00 · 15 mi = $195.00**, matching the owner's examples.
+
+**Fractional loaded miles are not yet decided (D8).** The schedule must not be published live until the owner chooses. The engine supports each option explicitly through the rule's `quantity` policy, so nothing is chosen silently. Engine output for the same rate sheet:
+
+| Policy (`QuantityRule`) | 6.3 mi | 14.5 mi | 4.2 mi |
+|---|---|---|---|
+| Round **up** to whole mile (`UP`, 1) | $139.00 | $195.00 | $125.00 |
+| Round to **nearest** mile, .5 up (`NEAREST`, 1) | $132.00 | $195.00 | $125.00 |
+| Round **down** (`DOWN`, 1) | $132.00 | $188.00 | $125.00 |
+| **Exact** / prorate (`NONE`) | $134.10 | $191.50 | $125.00 |
+| Round up to **0.1 mi** (`UP`, 0.1) | $134.10 | $191.50 | $125.00 |
+
+Whatever the owner picks, each quote/invoice snapshot records the raw miles, the mileage source (odometer, routing estimate, dispatcher-entered), the rounding policy, the billable quantity, and the $7.00 rate applied (§10).
+
 ## 7. Regulatory rate-ceiling layer (Florida first)
 
 **Why separate:** a company's schedule says what it *wants* to charge. A ceiling says what it *may not exceed* for certain tows in a certain place. Mixing them would let a pricing edit silently break a legal limit, or make a legal limit look like a business choice.
@@ -344,9 +369,10 @@ These become reviewed entity definitions and migrations only after the open deci
 | D2 | One account-level schedule per job (contract **or** program)? | Yes |
 | D3 | Rounding convention and tax rounding | Per-line cents; per-document tax |
 | D4 | Ceiling enforcement (block on counsel-approved) and platform ownership of ceiling data | Yes |
-| D5 | Which service types and charge codes are in the MVP catalog? | Get from your first company's current rate sheet |
+| D5 | Which service types and charge codes are in the MVP catalog? | **Partly answered (2026-11-25):** first company's standard tow = $125 hookup incl. 5 loaded miles + $7.00/mile after (§6). Other service types (jump, lockout, winch, etc.) still needed |
 | D6 | Second-approver threshold for adjustments | Company-configurable, default off |
 | D7 | Florida sales-tax treatment of towing charges | CPA/DOR confirmation before enabling any tax rule |
+| D8 | How are fractional loaded miles billed (round up, nearest, down, exact, 0.1-mile)? | **Owner to decide before the live schedule is published.** See the comparison table in §6; no default is assumed |
 
 ---
 
