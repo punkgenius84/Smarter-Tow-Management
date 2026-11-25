@@ -37,6 +37,7 @@ COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
+CSRF_KEY = os.getenv("AUTH_CSRF_KEY", "local-development-csrf-signing-key")
 PREAUTH_COOKIE_NAME = "__Host-stm_pre_auth_csrf" if COOKIE_SECURE else "stm_pre_auth_csrf"
 HASH_SEMAPHORE = threading.BoundedSemaphore(4)
 TRUSTED_ORIGINS = {
@@ -45,11 +46,14 @@ TRUSTED_ORIGINS = {
     if origin.strip()
 }
 if APP_ENV == "production" and (
-    not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32
+    not COOKIE_SECURE
+    or not TRUSTED_ORIGINS
+    or len(RATE_LIMIT_KEY) < 32
+    or len(CSRF_KEY) < 32
 ):
     raise RuntimeError(
         "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
-        "and a 32+ character AUTH_RATE_LIMIT_KEY."
+        "and separate 32+ character AUTH_RATE_LIMIT_KEY and AUTH_CSRF_KEY values."
     )
 
 
@@ -105,62 +109,99 @@ def _rate_limit_key(value: str) -> str:
     return hmac.new(RATE_LIMIT_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
-def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
-    """Atomically count account and source-IP attempts in a shared PostgreSQL window."""
+def _csrf_token_for_session(session_id: UUID) -> str:
+    """Derive a recoverable, session-bound CSRF token with its own signing key."""
+    return hmac.new(
+        CSRF_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def _throttle_error(retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many login attempts. Try again later.",
+        headers={"Retry-After": str(max(1, retry_after))},
+    )
+
+
+def _check_login_throttles(db: Session, *, email: str, client_ip: str) -> None:
+    """Check existing failed-attempt state before spending resources on Argon2."""
+    now = db.scalar(select(func.now()))
+    keys = {
+        "account_ip": _rate_limit_key(f"account-ip:{email}:{client_ip}"),
+        "ip": _rate_limit_key(f"ip:{client_ip}"),
+        "account": _rate_limit_key(f"account:{email}"),
+    }
+    rows = {
+        row.key_hash: row
+        for row in db.scalars(
+            select(AuthRateLimit).where(AuthRateLimit.key_hash.in_(keys.values()))
+        )
+    }
+    for label, limit in (("account_ip", 10), ("ip", 30)):
+        row = rows.get(keys[label])
+        if row is None or row.window_started_at < now - timedelta(minutes=15):
+            continue
+        if row.attempts >= limit:
+            remaining = int(
+                (row.window_started_at + timedelta(minutes=15) - now).total_seconds()
+            )
+            raise _throttle_error(remaining)
+
+    account_row = rows.get(keys["account"])
+    if account_row is not None and account_row.window_started_at >= now - timedelta(minutes=15):
+        if account_row.attempts >= 5:
+            delay = min(2 ** min(account_row.attempts - 4, 8), 300)
+            retry_at = account_row.last_attempt_at + timedelta(seconds=delay)
+            if retry_at > now:
+                raise _throttle_error(int((retry_at - now).total_seconds() + 0.999))
+
+
+def _record_failed_login(db: Session, *, email: str, client_ip: str) -> None:
+    """Atomically count failed credentials by account, account/IP, and source IP."""
     db.execute(
         delete(AuthRateLimit).where(
             AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
         )
     )
-    # Per-account-and-IP throttling avoids letting one hostile source lock out an
-    # employee across the whole company. The independent IP ceiling still bounds
-    # password spraying across many accounts from the same source.
-    keys = [
-        (_rate_limit_key(f"account-ip:{email}:{client_ip}"), 10),
-        (_rate_limit_key(f"ip:{client_ip}"), 30),
-    ]
-    exceeded = False
-    for key_hash, limit in keys:
+    keys = (
+        _rate_limit_key(f"account-ip:{email}:{client_ip}"),
+        _rate_limit_key(f"ip:{client_ip}"),
+        _rate_limit_key(f"account:{email}"),
+    )
+    for key_hash in keys:
         expired = AuthRateLimit.window_started_at < func.now() - text("interval '15 minutes'")
         statement = (
             pg_insert(AuthRateLimit)
-            .values(key_hash=key_hash, window_started_at=func.now(), attempts=1)
+            .values(
+                key_hash=key_hash,
+                window_started_at=func.now(),
+                last_attempt_at=func.now(),
+                attempts=1,
+            )
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key_hash],
                 set_={
                     "window_started_at": case(
                         (expired, func.now()), else_=AuthRateLimit.window_started_at
                     ),
+                    "last_attempt_at": func.now(),
                     "attempts": case((expired, 1), else_=AuthRateLimit.attempts + 1),
                 },
             )
-            .returning(AuthRateLimit.attempts)
         )
-        attempts = db.execute(statement).scalar_one()
-        exceeded = exceeded or attempts > limit
+        db.execute(statement)
     db.commit()
-    if exceeded:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        )
-
 
 
 def _clear_login_attempts(db: Session, *, email: str, client_ip: str) -> None:
-    # A successful login may clear only this account/IP pair. Never clear the
-    # shared IP counter: otherwise a valid account becomes a password-spray bypass.
-    pair_hash = _rate_limit_key(f"account-ip:{email}:{client_ip}")
-    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash == pair_hash))
+    """Clear account guessing state after proof of control; retain the shared IP budget."""
+    hashes = (
+        _rate_limit_key(f"account-ip:{email}:{client_ip}"),
+        _rate_limit_key(f"account:{email}"),
+    )
+    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash.in_(hashes)))
     db.commit()
-
-
-def _csrf_token_for_session(session_id: UUID) -> str:
-    """Derive a recoverable, session-bound CSRF token without storing plaintext."""
-    return hmac.new(
-        RATE_LIMIT_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
-    ).hexdigest()
 
 
 def get_authenticated_session(
@@ -257,7 +298,7 @@ def login(
         )
     normalized_email = str(payload.email).strip().lower()
     client_ip = request.client.host if request.client else "unknown"
-    _record_login_attempt(db, email=normalized_email, client_ip=client_ip)
+    _check_login_throttles(db, email=normalized_email, client_ip=client_ip)
     user = db.scalar(select(User).where(User.email == normalized_email))
     # Keep the response identical for unknown users and users without a password.
     if not HASH_SEMAPHORE.acquire(timeout=2):
@@ -268,6 +309,7 @@ def login(
     try:
         if user is None or not user.is_active or not user.password_hash:
             password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
+            _record_failed_login(db, email=normalized_email, client_ip=client_ip)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password.",
@@ -278,6 +320,7 @@ def login(
     finally:
         HASH_SEMAPHORE.release()
     if not verified:
+        _record_failed_login(db, email=normalized_email, client_ip=client_ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
