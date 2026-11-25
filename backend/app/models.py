@@ -353,3 +353,51 @@ class AuditEvent(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     created_at: Mapped[datetime] = _created_at()
+
+
+
+class UserSession(Base):
+    """Opaque server-side browser session; only secret/CSRF hashes are persisted."""
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "idle_expires_at <= absolute_expires_at",
+            name="ck_user_sessions_idle_before_absolute",
+        ),
+        Index("ix_user_sessions_user_id", "user_id"),
+        Index("ix_user_sessions_active_expiry", "idle_expires_at", "absolute_expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    secret_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=NOW, nullable=False
+    )
+    idle_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    absolute_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    user: Mapped[User] = relationship()
+
+
+class AuthRateLimit(Base):
+    """Short-lived, privacy-preserving shared login rate-limit counters."""
+
+    __tablename__ = "auth_rate_limits"
+    __table_args__ = (
+        CheckConstraint("attempts > 0", name="ck_auth_rate_limits_attempts_positive"),
+        Index("ix_auth_rate_limits_window_started_at", "window_started_at"),
+    )
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(nullable=False)
