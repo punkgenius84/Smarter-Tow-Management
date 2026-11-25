@@ -236,8 +236,8 @@ def test_trusted_device_skips_only_account_wide_delay(db: Session) -> None:
     app.dependency_overrides.clear()
 
 
-def test_concurrent_login_reservations_cannot_overshoot_account_ip_limit(db: Session) -> None:
-    factory = sessionmaker(bind=db.get_bind())
+def test_concurrent_login_reservations_cannot_overshoot_account_ip_limit(pg_engine) -> None:
+    factory = sessionmaker(bind=pg_engine)
     email = f"race-{uuid4()}@example.test"
     client_ip = "192.0.2.250"
 
