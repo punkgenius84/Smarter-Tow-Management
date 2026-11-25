@@ -151,7 +151,7 @@ def _check_login_throttles(db: Session, *, email: str, client_ip: str) -> None:
     account_row = rows.get(keys["account"])
     if account_row is not None and account_row.window_started_at >= now - timedelta(minutes=15):
         if account_row.attempts >= 5:
-            delay = min(2 ** min(account_row.attempts - 4, 8), 300)
+            delay = min(2 ** min(account_row.attempts - 4, 9), 300)
             retry_at = account_row.last_attempt_at + timedelta(seconds=delay)
             if retry_at > now:
                 raise _throttle_error(int((retry_at - now).total_seconds() + 0.999))
@@ -371,11 +371,21 @@ def login(
 
 
 @router.get("/me")
-def me(auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)]) -> dict[str, str]:
+def me(
+    auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str]:
+    # Refresh the stored CSRF verifier from the current key. This makes key rotation
+    # independent of session validity while invalidating previously cached CSRF tokens.
+    csrf_token = _csrf_token_for_session(auth.session.id)
+    csrf_hash = _digest(csrf_token)
+    if not hmac.compare_digest(auth.session.csrf_hash, csrf_hash):
+        auth.session.csrf_hash = csrf_hash
+        db.commit()
     return {
         "user_id": str(auth.user.id),
         "email": auth.user.email,
-        "csrf_token": _csrf_token_for_session(auth.session.id),
+        "csrf_token": csrf_token,
     }
 
 
