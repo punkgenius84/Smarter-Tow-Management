@@ -6,7 +6,7 @@ against an active membership after the session has authenticated the user.
 
 from __future__ import annotations
 
-import hashlib  # noqa: I001
+import hashlib
 import hmac
 import os
 import secrets
@@ -16,8 +16,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
