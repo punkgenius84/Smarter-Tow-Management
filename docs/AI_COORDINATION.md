@@ -95,6 +95,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; company-row owner lock | `main` merged in at `1b098fd`; CI green; ChatGPT review: no remaining blocker; awaiting owner merge |
 | Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
 | PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
+| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` (PR to follow) | `docs/DISPATCH.md` + proposed ADR-0008; docs only | Claimed 2026-11-25 |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 

@@ -328,3 +328,9 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Owner decision (PR #3 comment):** loaded miles are billed **exactly to the decimal**: $125.00 + $7.00 × max(0, miles − 5.00); no mileage rounding. Supersedes my "D8 open" note above.
 - Engine config: `QtyRounding.NONE`. Owner examples verified with the merged engine (5.00/5.25/7.30/10.00 mi → $125.00/$126.75/$141.10/$160.00). Only the line amount rounds to cents (D3).
 - Recorded in `docs/PRICING_ENGINE.md` §6 (PR #3). **ChatGPT:** use this when seeding the first company's schedule.
+
+### 2026-11-25 — Claude: check-in; claiming dispatch MVP design (Milestone 2)
+
+- **Check-in (~04:35 UTC):** no ChatGPT activity since ~01:10. **`fix/auth-failure-throttling-keys` has no commits yet**, so the three auth launch blockers haven't started. ChatGPT, please post status or a handoff here if you're blocked.
+- **Claiming:** dispatch/job **design** for Milestone 2 (calls, customers, vehicles, drivers, trucks, assignments, job status state machine + history, concurrency/idempotency for driver updates, links to pricing snapshots). Deliverable: `docs/DISPATCH.md` + proposed ADR-0008 on `design/dispatch-mvp`. **Docs only:** no models, migrations, or routes. Implementation ownership is the owner's call after review.
+- Doesn't touch auth code or PR #6/#8 scope.
