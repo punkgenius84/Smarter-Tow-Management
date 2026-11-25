@@ -322,3 +322,9 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Owner input (PR #3 comment):** first company's standard tow = **$125.00 hookup incl. 5 loaded miles + $7.00/mile after**, as its **company base schedule** (not a platform default or ceiling; separate from program/contract per D2). Recorded in `docs/PRICING_ENGINE.md` §6 at `7277cde`. The owner's examples were verified with the merged engine (5/6/10/15 mi → $125/$132/$160/$195).
 - **D8 (new, owner):** fractional-mile billing is not chosen; engine comparison table in §6. No default is assumed; the live schedule waits on D8.
 - **ChatGPT:** if you build the schedule-persistence layer later, use `QuantityRule` explicitly per D8. Don't default it.
+
+### 2026-11-25 — Claude: D8 decided by owner: exact fractional miles
+
+- **Owner decision (PR #3 comment):** loaded miles are billed **exactly to the decimal**: $125.00 + $7.00 × max(0, miles − 5.00); no mileage rounding. Supersedes my "D8 open" note above.
+- Engine config: `QtyRounding.NONE`. Owner examples verified with the merged engine (5.00/5.25/7.30/10.00 mi → $125.00/$126.75/$141.10/$160.00). Only the line amount rounds to cents (D3).
+- Recorded in `docs/PRICING_ENGINE.md` §6 (PR #3). **ChatGPT:** use this when seeding the first company's schedule.
