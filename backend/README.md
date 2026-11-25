@@ -18,7 +18,8 @@ Authentication configuration:
 - `TRUSTED_ORIGINS`: comma-separated exact origins, including scheme and port where applicable (required for login and state-changing authenticated requests).
 - `COOKIE_SECURE=true`: production default; requires HTTPS. For local HTTP-only development, explicitly set false (the cookie name then changes and is not production-safe).
 - `SESSION_IDLE_MINUTES=30` and `SESSION_ABSOLUTE_HOURS=12`: bounded sliding idle and absolute session lifetimes.
-- `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving shared PostgreSQL login counters.
+- `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving login throttle identifiers.
+- `AUTH_CSRF_KEY`: a separate, independent 32+ character random secret in production; HMAC key for session-bound CSRF tokens.
 - Do not put secrets in source control. Use deployment secret/configuration management.
 
 The authentication foundation exposes:
@@ -29,7 +30,7 @@ The authentication foundation exposes:
 
 There is deliberately no public signup, password-reset, invitation, or initial administrator bootstrap endpoint. User credentials must be provisioned through a separately reviewed administrative process. Authentication does not imply authorization: operational endpoints must resolve a server-side `TenantContext` and enforce explicit permissions. Do not treat the tenant-selection response as a durable authorization grant.
 
-**Production launch blockers:** MFA for company administrators and platform super-admins, password recovery, deployment-specific CSRF/CORS review, cleanup/retention for expired sessions and rate-limit counters, and a full authorization policy layer are not implemented by this foundation. Shared PostgreSQL account/IP throttling and bounded per-process Argon2 concurrency are included, but production proxy/IP handling and operational thresholds still need review. The API uses the direct ASGI client address and intentionally does not trust arbitrary `X-Forwarded-For`; configure trusted proxy handling at the deployment boundary before relying on per-IP limits. Do not expose production tenant data until these controls and the security release gates in `docs/SECURITY.md` are satisfied.
+**Production launch blockers:** MFA for company administrators and platform super-admins, password recovery, deployment-specific CSRF/CORS review, cleanup/retention for expired sessions and rate-limit counters, and a full authorization policy layer are not implemented by this foundation. Shared PostgreSQL failed-attempt throttling is included: successful logins do not consume the source-IP failure budget, and account-wide progressive delays apply across source IPs without a permanent account lockout. The rate-limit and CSRF HMAC keys are independent. Bounded per-process Argon2 concurrency is also included, but production proxy/IP handling and operational thresholds still need review. The API uses the direct ASGI client address and intentionally does not trust arbitrary `X-Forwarded-For`; configure trusted proxy handling at the deployment boundary before relying on per-IP limits. Do not expose production tenant data until these controls and the security release gates in `docs/SECURITY.md` are satisfied.
 
 ## Checks
 
