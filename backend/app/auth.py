@@ -6,7 +6,7 @@ against an active membership after the session has authenticated the user.
 
 from __future__ import annotations
 
-import hashlib
+import hashlib  # noqa: I001
 import hmac
 import os
 import secrets
@@ -185,7 +185,9 @@ def get_authenticated_session(
         )
     ).one_or_none()
     if pair is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
+        )
     record, user = pair
 
     # Refresh at most once per minute. The conditional UPDATE prevents parallel requests
@@ -250,14 +252,19 @@ def login(
         or not preauth_cookie
         or not hmac.compare_digest(pre_auth_csrf, preauth_cookie)
     ):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed."
+        )
     normalized_email = str(payload.email).strip().lower()
     client_ip = request.client.host if request.client else "unknown"
     _record_login_attempt(db, email=normalized_email, client_ip=client_ip)
     user = db.scalar(select(User).where(User.email == normalized_email))
     # Keep the response identical for unknown users and users without a password.
     if not HASH_SEMAPHORE.acquire(timeout=2):
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication capacity is busy.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication capacity is busy.",
+        )
     try:
         if user is None or not user.is_active or not user.password_hash:
             password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
