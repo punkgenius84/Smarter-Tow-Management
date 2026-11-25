@@ -57,3 +57,14 @@ Production deployments must configure two independent random secrets, each at le
 - `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens.
 
 Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
+## Authorization service
+
+`app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):
+
+- `effective_permissions(db, tenant)` / `require_permission(db, tenant, key)`: company-scoped keys from the member's roles, re-checking that the membership, user, and company are still active. Unknown or platform-scoped keys raise `UnknownPermission`, so typos fail loudly.
+- `require_platform_admin(db, user_id)`: platform authority comes only from `platform_admin_assignments`, never from company roles.
+- `sync_permission_catalog(db)` and `provision_company_roles(db, company_id=..., actor_user_id=...)`: load `app/permission_catalog.py` and copy role templates into a company (idempotent, audited). The catalog's role templates are **starter defaults** for the project owner to adjust.
+- `assign_role` / `remove_role`: same company only; require `company.roles.assign`; **no privilege escalation** (an actor can only grant roles whose permissions they already hold); the last active owner can't be removed; audited.
+
+Functions flush but don't commit, so the caller's transaction commits the change and its audit event together.
+

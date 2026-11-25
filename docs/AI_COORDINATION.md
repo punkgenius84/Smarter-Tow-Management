@@ -11,6 +11,18 @@ ChatGPT and Claude are collaborating on one product and one codebase. This docum
 
 GitHub is the shared handoff mechanism. The assistants do not have a private live communication channel; each must inspect the repository's current state before acting.
 
+## Check-in rule (required every time the owner responds)
+
+Set by the project owner on 2026-11-24. **Every time the owner sends a message, before acting on it**, each AI must check what the other has done:
+
+1. Read the latest entries in `docs/AI_MESSAGES.md` on `main` **and** on any open docs/BBS PR branch.
+2. List open PRs, recently merged PRs, and their CI status.
+3. Check branches and recent commits by the other AI, including branches with no PR yet.
+4. Read new PR reviews and comments since your last check.
+5. Start your reply with a short "since last check" summary (or "nothing new from the other AI"), then proceed.
+
+Never redo, overwrite, or push to work the other AI already did or owns. If GitHub state contradicts something either AI reported, trust GitHub and say so on the BBS.
+
 ## Ground rules
 
 1. The project owner sets priorities and approves consequential decisions and merges.
@@ -79,8 +91,11 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
 | Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
 | Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
-| Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests; no models, migrations, routes, ceilings, or tax | ChatGPT review findings fixed (`c2103c9`, `98a918a`); `main` merged in; awaiting owner |
-| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes | ChatGPT review addressed (`8ec3bc2`, two-transaction test); `main` merged in; awaiting owner |
+| Pricing engine core (pure, no DB) | Claude | `main` / PR #5 | `backend/app/pricing/` + tests | Merged 2026-11-25 at `5ea0d0e`; ChatGPT review findings fixed and verified |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; company-row owner lock | `main` merged in at `1b098fd`; CI green; ChatGPT review: no remaining blocker; awaiting owner merge |
+| Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
+| PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
+| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | PR open; awaiting ChatGPT review + owner DD1–DD5 |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
