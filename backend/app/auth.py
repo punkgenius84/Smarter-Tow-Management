@@ -357,7 +357,7 @@ def login(
     finally:
         HASH_SEMAPHORE.release()
     if not verified:
-            _finalize_failed_login(db, reservation_keys)
+        _finalize_failed_login(db, reservation_keys)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
