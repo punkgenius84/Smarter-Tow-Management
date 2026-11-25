@@ -1,8 +1,12 @@
 """Browser authentication integration tests against migrated PostgreSQL."""
 
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app import auth
 from app.auth import password_hash
@@ -181,6 +185,81 @@ def test_successful_login_does_not_increment_shared_ip_failure_count(db: Session
         select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash)
     )
     assert after == 3
+    app.dependency_overrides.clear()
+
+
+def test_trusted_device_cookie_is_signed_user_bound_and_http_only(db: Session) -> None:
+    user, _company = seed_user(db)
+    client = client_for(db)
+    response = login(client, user.email)
+    assert response.status_code == 200
+    cookie = response.cookies.get(auth.TRUSTED_DEVICE_COOKIE_NAME)
+    assert cookie
+    set_cookie = response.headers.get("set-cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "Secure" in set_cookie
+    assert "SameSite=strict" in set_cookie
+    assert auth._has_trusted_device(cookie, user.id)
+    assert not auth._has_trusted_device(cookie + "tampered", user.id)
+    assert not auth._has_trusted_device(cookie, uuid4())
+    app.dependency_overrides.clear()
+
+
+def test_trusted_device_skips_only_account_wide_delay(db: Session) -> None:
+    user, _company = seed_user(db)
+    trusted_client = client_for(db)
+    first_login = login(trusted_client, user.email)
+    assert first_login.status_code == 200
+    trusted_cookie = first_login.cookies.get(auth.TRUSTED_DEVICE_COOKIE_NAME)
+    assert trusted_cookie
+
+    for index in range(5):
+        client = TestClient(
+            app, base_url="https://testserver", client=(f"198.51.100.{index + 10}", 1234)
+        )
+        client.cookies.set(auth.TRUSTED_DEVICE_COOKIE_NAME, trusted_cookie)
+        auth.TRUSTED_ORIGINS = {"https://testserver"}
+        assert login(client, user.email, "wrong password").status_code == 401
+
+    trusted = TestClient(
+        app, base_url="https://testserver", client=("203.0.113.90", 1234)
+    )
+    trusted.cookies.set(auth.TRUSTED_DEVICE_COOKIE_NAME, trusted_cookie)
+    auth.TRUSTED_ORIGINS = {"https://testserver"}
+    assert login(trusted, user.email, "wrong password").status_code == 401
+
+    untrusted = TestClient(
+        app, base_url="https://testserver", client=("203.0.113.91", 1234)
+    )
+    auth.TRUSTED_ORIGINS = {"https://testserver"}
+    assert login(untrusted, user.email, "wrong password").status_code == 429
+    app.dependency_overrides.clear()
+
+
+def test_concurrent_login_reservations_cannot_overshoot_account_ip_limit(db: Session) -> None:
+    factory = sessionmaker(bind=db.get_bind())
+    email = f"race-{uuid4()}@example.test"
+    client_ip = "192.0.2.250"
+
+    def reserve():
+        with factory() as session:
+            try:
+                keys = auth._reserve_login_attempt(
+                    session, email=email, client_ip=client_ip, trusted_device=True
+                )
+                return keys
+            except HTTPException as exc:
+                assert exc.status_code == 429
+                return None
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(lambda _index: reserve(), range(12)))
+
+    accepted = [keys for keys in results if keys is not None]
+    assert len(accepted) == 10
+    for keys in accepted:
+        with factory() as session:
+            auth._release_login_reservation(session, keys)
     app.dependency_overrides.clear()
 
 
