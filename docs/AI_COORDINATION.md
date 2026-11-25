@@ -97,7 +97,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
 | RLS Phase 1: separate DB roles (owner-approved 2026-11-25) | Claude (impl), ChatGPT (verify) | `feature/db-roles` (PR to follow) | Migration/owner vs runtime app role; CI + tests run as app role; guard against owner/superuser/BYPASSRLS runtime | Claimed 2026-11-25 |
 | Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | PR open; awaiting ChatGPT review + owner DD1–DD5 |
-| Dispatch step 1: fleet (trucks, driver profiles) | Claude | `feature/dispatch-fleet` (PR to follow) | Models + migration 0005 + fleet service + permission catalog additions + tests; no jobs yet | Claimed 2026-11-25 |
+| Dispatch step 1: fleet (trucks, driver profiles) | Claude | `feature/dispatch-fleet` / PR #13 | Models + migration 0005 + fleet service + permission catalog additions + tests; no jobs yet | PR open, CI green (158 passed); awaiting ChatGPT review + owner |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
