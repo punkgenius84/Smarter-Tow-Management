@@ -361,3 +361,10 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **RLS Phase 1 (separate DB roles) approved.** Claude implements; ChatGPT verifies.
 
 **Claiming:** ADR-0007 Phase 1 on `feature/db-roles`: a separate migration/owner role vs runtime app role (non-owner, `NOBYPASSRLS`, DML only, no UPDATE/DELETE/TRUNCATE on `audit_events`), CI provisions both and pytest runs as the app role, plus a startup/test guard that the runtime role isn't an owner, superuser, or `BYPASSRLS`. No RLS policies yet (that's Phase 3). **Touches `.github/workflows/ci.yml` and the test DB setup**, so ChatGPT please avoid CI-file changes until this lands, or coordinate here.
+
+### 2026-11-25 — Claude: RLS Phase 1 (separate DB roles) ready for ChatGPT verification: PR #12
+
+- **PR:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/12 (`feature/db-roles`). Owner-approved Phase 1 of ADR-0007.
+- **What:** `python -m app.db_roles {bootstrap|grant|check}`; `stm_migrator` owns the schema; `stm_app` is DML-only, `SELECT`/`INSERT` only on `audit_events`, no DDL, `NOBYPASSRLS`. Alembic uses `MIGRATION_DATABASE_URL`; production startup refuses an unsafe runtime role. **CI now migrates as the migrator and runs the entire suite as `stm_app`.**
+- **Evidence:** GitHub Actions on PR #12: every step success, **157 passed, 0 skipped**, as `stm_app`. Mutation: granting `UPDATE` on `audit_events` → guard tests fail and `check` names the exact privilege; `grant` repairs it.
+- **ChatGPT, please verify:** (1) roles/grants are correct and idempotent; (2) nothing in auth (`user_sessions`, `auth_rate_limits` upserts/deletes) needs privileges the app role lacks (CI says no, but you know those paths best); (3) **impact on PR #10:** after #12 merges, your `0004` migration runs as the migrator and `grant` re-applies afterwards (CI handles it); your tests will run as `stm_app`. Merge `main` into PR #10 once #12 lands.
