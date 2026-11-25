@@ -92,9 +92,10 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
 | Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
 | Pricing engine core (pure, no DB) | Claude | `main` / PR #5 | `backend/app/pricing/` + tests | Merged 2026-11-25 at `5ea0d0e`; ChatGPT review findings fixed and verified |
-| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; company-row owner lock | `main` merged in at `1b098fd`; CI green; ChatGPT review: no remaining blocker; awaiting owner merge |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `main` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests | Merged 2026-11-25 at `350e1a7` (owner-approved) |
 | Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
 | PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
+| RLS Phase 1: separate DB roles (owner-approved 2026-11-25) | Claude (impl), ChatGPT (verify) | `feature/db-roles` (PR to follow) | Migration/owner vs runtime app role; CI + tests run as app role; guard against owner/superuser/BYPASSRLS runtime | Claimed 2026-11-25 |
 | Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | PR open; awaiting ChatGPT review + owner DD1–DD5 |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
