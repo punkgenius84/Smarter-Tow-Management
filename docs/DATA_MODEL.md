@@ -133,3 +133,20 @@ Secrets should live in a secret manager; database rows should store secret refer
 - What personal data can be retained, for how long, and who can export it?
 
 This document must be translated into reviewed entity definitions and migrations before implementation.
+
+## 10. Implemented foundation status
+
+The first versioned migration (`0001_tenant_identity`) establishes:
+- `companies`, `users` (email stored trimmed/lower-cased; enforced by a CHECK constraint)
+- `company_memberships` (status limited by a CHECK constraint to invited/active/suspended/removed)
+- `role_templates` + `role_template_permissions`: platform-owned built-in role definitions, copied into a company when it is provisioned
+- `roles`: every role belongs to exactly one company (`company_id NOT NULL`)
+- `permissions` with a `scope` of `company` or `platform`
+- `role_permissions`: company roles may hold only `company`-scoped permissions (composite FK to `permissions(id, scope)`)
+- `membership_roles` with `company_id` and composite FKs to `company_memberships(id, company_id)` and `roles(id, company_id)`, so PostgreSQL rejects cross-company role assignments
+- `platform_admin_assignments`: platform authority, separate from company roles
+- `audit_events` (`details` is JSONB; append-only: a trigger rejects UPDATE, DELETE and TRUNCATE)
+
+All `created_at` columns default to `now()` in the database.
+
+SQLAlchemy models and an Alembic migration are present for these identity/tenancy records. This is a schema foundation only: it does not yet provide production authentication, session management, company provisioning, permission enforcement on API routes, PostgreSQL Row-Level Security, or a complete audit-writing service. Those remain explicit implementation work and must be completed before exposing tenant data endpoints.

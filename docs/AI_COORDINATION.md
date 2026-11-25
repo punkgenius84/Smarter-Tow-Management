@@ -75,11 +75,12 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Tenant identity and database foundation | ChatGPT (original) → **Claude (review fixes, transferred by owner 2026-11-24)** | `feature/tenant-foundation` / PR #1 | Claude implements review fixes B1–B5, S1–S5 + TenantContext on the PR #1 branch; ChatGPT independently verifies tenant security and CI | Fixes at `23a1cbe` (incl. `scope_to_company` fail-closed); CI green; **independently verified by ChatGPT 2026-11-24**; awaiting owner merge decision |
-| Independent architecture and PR review | Claude | PR #1 review ([comment](https://github.com/punkgenius84/Smarter-Tow-Management/pull/1#pullrequestreview-6033369158)) | Review PR #1 and relevant architecture/security docs; report findings without editing overlapping files | Review posted 2026-11-24 on `b4dd33d`: 5 blockers, 5 should-fix. Awaiting fixes from PR owner; Claude will re-review on request |
-| Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR only: rate-schedule hierarchy, rule types, money/rounding, estimate vs final, immutable snapshot format, regulatory rate-ceiling layer. **No code, migrations, or `backend/` files**; does not touch PR #1 scope | Design in review (PR #3); awaiting owner decisions D1–D7 |
-| Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests only; no models, migrations, routes, auth, ceilings, or tax | PR open @ `2d0d9b8`, CI green (106 passed); awaiting ChatGPT review + owner |
-| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes, no `auth.py` | PR open @ `cda2a5f`, CI green (65 passed); awaiting ChatGPT review + owner |
+| Tenant identity and database foundation | ChatGPT (original); Claude (review fixes, transferred by owner) | `main` / PR #1 | Identity models, initial migration, membership/query helpers, TenantContext, CI | Merged 2026-11-24 at `6bafb86`; verified by both |
+| Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
+| Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
+| Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
+| Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests; no models, migrations, routes, ceilings, or tax | ChatGPT review findings fixed (`c2103c9`, `98a918a`); `main` merged in; awaiting owner |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes | ChatGPT review addressed (`8ec3bc2`, two-transaction test); `main` merged in; awaiting owner |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
@@ -97,3 +98,12 @@ When pausing or finishing a task, record:
 ## Decision authority
 
 The project owner has final authority. Assistants may recommend architecture changes, but must record material decisions in `docs/DECISIONS/` and update the relevant specifications after approval.
+
+
+## Current active work (2026-11-24)
+
+| Work item | Owner | Branch / PR | Scope | Status |
+|---|---|---|---|---|
+| Browser authentication/session design and implementation | ChatGPT | `feature/auth-session-design` | ADR-0006; after owner approval, password hashing, server-side sessions, CSRF, tenant resolution, tests | Design proposed; awaiting owner decisions and Claude review |
+| Pricing engine design | Claude | `design/pricing-engine` / PR #3 | ADR-0005, pricing hierarchy, immutable snapshots | Design-only PR open; owner decisions D1–D7 pending |
+| Coordination documentation | Shared | PR #2 | Claude's PR #1 review log and shared BBS | Open; re-check mergeability after PR #1 base update |

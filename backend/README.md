@@ -1,5 +1,44 @@
-# Backend
+# Backend API
 
-Reserved for the Python/FastAPI application proposed in `docs/ARCHITECTURE.md`.
+Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, and PostgreSQL.
 
-Do not add endpoints until identity, tenant resolution, authorization dependencies, configuration, error handling, database sessions, and test fixtures have a reviewed baseline. The first backend milestone is tenant-aware identity and company membership—not dispatch endpoints that bypass authorization.
+## Local setup
+
+From `backend/`:
+
+    python -m venv .venv
+    # Activate the virtual environment, then:
+    python -m pip install -e ".[dev]"
+    alembic upgrade head
+    uvicorn app.main:app --reload
+
+Set `DATABASE_URL` for a non-default database. The repository Compose file provides a local PostgreSQL instance; its fallback password is for local development only.
+
+Authentication configuration:
+- `TRUSTED_ORIGINS`: comma-separated exact origins, including scheme and port where applicable (required for login and state-changing authenticated requests).
+- `COOKIE_SECURE=true`: production default; requires HTTPS. For local HTTP-only development, explicitly set false (the cookie name then changes and is not production-safe).
+- `SESSION_IDLE_MINUTES=30` and `SESSION_ABSOLUTE_HOURS=12`: bounded sliding idle and absolute session lifetimes.
+- `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving shared PostgreSQL login counters.
+- Do not put secrets in source control. Use deployment secret/configuration management.
+
+The authentication foundation exposes:
+- `POST /api/v1/auth/login` — verifies an existing user's Argon2id password hash, issues an opaque HttpOnly cookie, and returns a CSRF token.
+- `GET /api/v1/auth/me` — returns the authenticated user's basic identity.
+- `POST /api/v1/auth/tenant` — validates active membership for the requested company; requires `X-CSRF-Token`.
+- `POST /api/v1/auth/logout` — revokes the server-side session; requires `X-CSRF-Token`.
+
+There is deliberately no public signup, password-reset, invitation, or initial administrator bootstrap endpoint. User credentials must be provisioned through a separately reviewed administrative process. Authentication does not imply authorization: operational endpoints must resolve a server-side `TenantContext` and enforce explicit permissions. Do not treat the tenant-selection response as a durable authorization grant.
+
+**Production launch blockers:** MFA for company administrators and platform super-admins, password recovery, deployment-specific CSRF/CORS review, cleanup/retention for expired sessions and rate-limit counters, and a full authorization policy layer are not implemented by this foundation. Shared PostgreSQL account/IP throttling and bounded per-process Argon2 concurrency are included, but production proxy/IP handling and operational thresholds still need review. The API uses the direct ASGI client address and intentionally does not trust arbitrary `X-Forwarded-For`; configure trusted proxy handling at the deployment boundary before relying on per-IP limits. Do not expose production tenant data until these controls and the security release gates in `docs/SECURITY.md` are satisfied.
+
+## Checks
+
+Tests require a PostgreSQL database migrated to head (they fail fast otherwise):
+
+    export DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/DBNAME
+    ruff check .
+    alembic upgrade head
+    alembic check
+    pytest
+
+Each test runs in a transaction that is rolled back, so tests can share one database.
