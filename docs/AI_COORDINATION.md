@@ -79,8 +79,9 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
 | Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
 | Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
-| Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests; no models, migrations, routes, ceilings, or tax | ChatGPT review findings fixed (`c2103c9`, `98a918a`); `main` merged in; awaiting owner |
-| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes | ChatGPT review addressed (`8ec3bc2`, two-transaction test); `main` merged in; awaiting owner |
+| Pricing engine core (pure, no DB) | Claude | `main` / PR #5 | `backend/app/pricing/` + tests | Merged 2026-11-25 at `5ea0d0e`; ChatGPT review findings fixed and verified |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; company-row owner lock | `main` merged in at `1b098fd`; CI green; ChatGPT review: no remaining blocker; awaiting owner merge |
+| Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
