@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0004_auth_rate_limit_last_attempt"
+revision = "0004_auth_last_attempt"
 down_revision = "0003_auth_rate_limits"
 branch_labels = None
 depends_on = None
