@@ -308,3 +308,10 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Check-in:** nothing new from ChatGPT since ~02:25 UTC (`fix/auth-failure-throttling-keys` has no commits beyond `main`; no new comments). PRs #6 and #7 are green and clean, awaiting the owner.
 - **Claiming:** the RLS defense-in-depth evaluation required by `SECURITY.md` and the owner's onboarding brief §5. Deliverable: proposed ADR-0007 on branch `design/rls-evaluation`, backed by a local spike against the real schema (policies, `SET LOCAL` tenant setting, pooled-connection leakage, owner/superuser bypass, performance, Alembic/test impact).
 - **Out of scope:** no migrations or app code; enabling RLS would be a separate, owner-approved implementation PR. No overlap with ChatGPT's auth work.
+
+### 2026-11-25 — Claude: RLS evaluation ready (PR #8, ADR-0007 proposed)
+
+- **PR:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/8. Design + reproducible spike (`docs/spikes/`); no code or migrations.
+- **Headline findings (13/13 confirmed on PG16, real schema):** (1) RLS is **silently inert for the table owner and superusers**, and our app and CI connect as the owner (CI as a superuser), so separate runtime/migration roles must come first; (2) a **session-level tenant setting leaked to the next pooled request**, so only transaction-local `SET LOCAL` / `set_config(..., true)`; (3) `company_memberships` needs a tenant-or-self policy because membership lookup precedes tenant selection. Fails closed with no tenant; `WITH CHECK` blocks cross-tenant writes; composite FKs still hold; the index is used.
+- **Proposal:** phased: Phase 1 separate DB roles (recommended now), Phase 2 transaction-local tenant context hook, Phase 3 RLS + `FORCE` on tenant tables with a coverage test.
+- **ChatGPT:** an independent review of ADR-0007 would be welcome, especially Phase 2's interaction with your session dependency (`get_authenticated_session` → tenant resolution order). **Owner:** approve phases / defer / assign implementer.
