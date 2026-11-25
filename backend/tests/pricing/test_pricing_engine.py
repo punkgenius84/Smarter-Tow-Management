@@ -327,6 +327,25 @@ def test_tier_validation() -> None:
                  tiers=(Tier(None, D("1")), Tier(D("25"), D("1"))))
 
 
+@pytest.mark.parametrize("comp", [Computation.GRADUATED_TIERS, Computation.VOLUME_TIER])
+def test_tier_rates_accept_four_decimal_places(comp: Computation) -> None:
+    rule = RateRule(
+        "b1", "loaded_mile", comp, quantity_key="m",
+        tiers=(Tier(D("10"), D("3.1234")), Tier(None, D("2.0001"))),
+    )
+    assert price(ctx(m="11"), [base(rule)]).total_minor == to_minor(
+        D("10") * D("3.1234") + D("1") * D("2.0001")
+        if comp is Computation.GRADUATED_TIERS else D("11") * D("2.0001")
+    )
+
+
+def test_tier_rates_reject_more_than_four_decimal_places() -> None:
+    with pytest.raises(ConfigurationError, match="4 decimal"):
+        Tier(D("10"), D("3.12345"))
+    with pytest.raises(ConfigurationError, match="4 decimal"):
+        Tier(None, D("0.00001"))
+
+
 # --------------------------------------------------------------- money (§5)
 
 

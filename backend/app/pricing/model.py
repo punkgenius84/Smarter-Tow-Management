@@ -71,6 +71,18 @@ class RoundingPolicy(enum.StrEnum):
     PER_LINE = "per_line"  # each line rounded to cents once (design §5; owner decision D3)
 
 
+MAX_RATE_DECIMAL_PLACES = 4
+
+
+def _check_rate_precision(rate: Decimal, where: str) -> None:
+    """Rates allow at most 4 decimal places (design §5)."""
+    exponent = rate.as_tuple().exponent
+    if isinstance(exponent, int) and exponent < -MAX_RATE_DECIMAL_PLACES:
+        raise ConfigurationError(
+            f"{where}: rate allows at most {MAX_RATE_DECIMAL_PLACES} decimal places."
+        )
+
+
 def _reject_floats(obj: object) -> None:
     for name, value in vars(obj).items():
         if isinstance(value, float):
@@ -108,6 +120,7 @@ class Tier:
             object.__setattr__(self, "up_to", dec(self.up_to))
         if self.rate < 0:
             raise ConfigurationError("Tier rate cannot be negative.")
+        _check_rate_precision(self.rate, f"Tier (up to {self.up_to})")
 
 
 @dataclass(frozen=True)
@@ -198,8 +211,8 @@ class RateRule:
             raise ConfigurationError(f"{where}: amount cannot be negative.")
         if self.rate is not None and self.rate < 0:
             raise ConfigurationError(f"{where}: rate cannot be negative.")
-        if self.rate is not None and self.rate.as_tuple().exponent < -4:  # type: ignore[operator]
-            raise ConfigurationError(f"{where}: rate allows at most 4 decimal places.")
+        if self.rate is not None:
+            _check_rate_precision(self.rate, where)
         if self.included_qty < 0:
             raise ConfigurationError(f"{where}: included quantity cannot be negative.")
         needs = {
