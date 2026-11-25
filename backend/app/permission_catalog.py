@@ -41,10 +41,14 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("company.roles.assign", C, "Assign and remove company roles"),
     PermissionDef("audit.view", C, "View the company audit trail"),
     # Dispatch (Milestone 2)
-    PermissionDef("jobs.view", C, "View jobs"),
+    PermissionDef("jobs.view", C, "View jobs assigned to you"),
+    PermissionDef("jobs.view_all", C, "View all company jobs (dispatch board)"),
     PermissionDef("jobs.create", C, "Create service calls and jobs"),
     PermissionDef("jobs.dispatch", C, "Assign drivers and trucks to jobs"),
     PermissionDef("jobs.update_status", C, "Update job status"),
+    # Fleet (docs/DISPATCH.md §2)
+    PermissionDef("fleet.view", C, "View trucks and driver profiles"),
+    PermissionDef("fleet.manage", C, "Add and edit trucks and driver profiles"),
     # Pricing (docs/PRICING_ENGINE.md §11)
     PermissionDef("pricing.schedule.view", C, "View rate schedules"),
     PermissionDef("pricing.schedule.edit_draft", C, "Edit draft rate schedules"),
@@ -76,8 +80,9 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         "Dispatcher",
         "Takes calls, prices jobs, and dispatches drivers",
         frozenset({
-            "company.members.view", "jobs.view", "jobs.create", "jobs.dispatch",
-            "jobs.update_status", "pricing.schedule.view", "pricing.quote.create",
+            "company.members.view", "jobs.view", "jobs.view_all", "jobs.create",
+            "jobs.dispatch", "jobs.update_status", "fleet.view", "pricing.schedule.view",
+            "pricing.quote.create",
         }),
     ),
     RoleTemplateDef(
