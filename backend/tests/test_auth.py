@@ -210,6 +210,7 @@ def test_successful_logins_do_not_consume_shared_ip_failure_budget(db: Session) 
 
 def test_account_progressive_delay_is_shared_across_source_ips(db: Session) -> None:
     user, _company = seed_user(db)
+    client_for(db)  # Install the migrated-PostgreSQL fixture override for all clients below.
     for index in range(5):
         client = TestClient(
             app, base_url="https://testserver", client=(f"198.51.100.{index + 1}", 1234)
@@ -244,3 +245,32 @@ def test_csrf_signing_key_is_independent_of_rate_limit_key(db: Session, monkeypa
 
     monkeypatch.setattr(auth, "CSRF_KEY", "rotated-csrf-signing-key-with-32bytes")
     assert auth._csrf_token_for_session(session_id) != first_token
+
+
+
+def test_csrf_key_rotation_refreshes_token_without_revoking_session(db: Session, monkeypatch) -> None:
+    user, company = seed_user(db)
+    client = client_for(db)
+    logged_in = login(client, user.email)
+    old_token = logged_in.json()["csrf_token"]
+
+    monkeypatch.setattr(auth, "CSRF_KEY", "rotated-csrf-signing-key-with-32bytes")
+    refreshed = client.get("/api/v1/auth/me")
+    assert refreshed.status_code == 200
+    new_token = refreshed.json()["csrf_token"]
+    assert new_token != old_token
+
+    stale = client.post(
+        "/api/v1/auth/tenant",
+        headers={"Origin": "https://testserver", "X-CSRF-Token": old_token},
+        json={"company_id": str(company.id)},
+    )
+    assert stale.status_code == 403
+    current = client.post(
+        "/api/v1/auth/tenant",
+        headers={"Origin": "https://testserver", "X-CSRF-Token": new_token},
+        json={"company_id": str(company.id)},
+    )
+    assert current.status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 200
+    app.dependency_overrides.clear()
