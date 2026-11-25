@@ -155,9 +155,10 @@ def test_tenant_selection_rejects_company_without_membership(db: Session) -> Non
 
 def test_login_rate_limit_is_shared_in_postgres_and_applies_before_hashing(db: Session) -> None:
     client = client_for(db)
-    for _ in range(10):
+    for _ in range(5):
         response = login(client, "missing-user@example.test", "not-the-password")
         assert response.status_code == 401
+    # The sixth cross-IP-capable account attempt is delayed progressively.
     limited = login(client, "missing-user@example.test", "not-the-password")
     assert limited.status_code == 429
     app.dependency_overrides.clear()
@@ -248,7 +249,9 @@ def test_csrf_signing_key_is_independent_of_rate_limit_key(db: Session, monkeypa
 
 
 
-def test_csrf_key_rotation_refreshes_token_without_revoking_session(db: Session, monkeypatch) -> None:
+def test_csrf_key_rotation_refreshes_token_without_revoking_session(
+    db: Session, monkeypatch
+) -> None:
     user, company = seed_user(db)
     client = client_for(db)
     logged_in = login(client, user.email)
