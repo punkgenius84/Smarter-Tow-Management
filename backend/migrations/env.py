@@ -12,7 +12,9 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
-database_url = os.getenv("DATABASE_URL")
+# Migrations run as the schema-owning migrator role (ADR-0007 Phase 1). DATABASE_URL is
+# the unprivileged runtime role, so it is only a fallback for single-role local setups.
+database_url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("DATABASE_URL")
 if database_url:
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
