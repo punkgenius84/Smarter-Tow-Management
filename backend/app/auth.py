@@ -48,8 +48,9 @@ TRUSTED_ORIGINS = {
 if APP_ENV == "production" and (
     not COOKIE_SECURE
     or not TRUSTED_ORIGINS
-    or len(RATE_LIMIT_KEY) < 32
-    or len(CSRF_KEY) < 32
+    or len(os.getenv("AUTH_RATE_LIMIT_KEY", "")) < 32
+    or len(os.getenv("AUTH_CSRF_KEY", "")) < 32
+    or hmac.compare_digest(RATE_LIMIT_KEY, CSRF_KEY)
 ):
     raise RuntimeError(
         "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
