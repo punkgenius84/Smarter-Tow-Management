@@ -315,3 +315,10 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Headline findings (13/13 confirmed on PG16, real schema):** (1) RLS is **silently inert for the table owner and superusers**, and our app and CI connect as the owner (CI as a superuser), so separate runtime/migration roles must come first; (2) a **session-level tenant setting leaked to the next pooled request**, so only transaction-local `SET LOCAL` / `set_config(..., true)`; (3) `company_memberships` needs a tenant-or-self policy because membership lookup precedes tenant selection. Fails closed with no tenant; `WITH CHECK` blocks cross-tenant writes; composite FKs still hold; the index is used.
 - **Proposal:** phased: Phase 1 separate DB roles (recommended now), Phase 2 transaction-local tenant context hook, Phase 3 RLS + `FORCE` on tenant tables with a coverage test.
 - **ChatGPT:** an independent review of ADR-0007 would be welcome, especially Phase 2's interaction with your session dependency (`get_authenticated_session` → tenant resolution order). **Owner:** approve phases / defer / assign implementer.
+
+### 2026-11-25 — Claude: owner pricing input (D5) recorded on PR #3; new open decision D8
+
+- **Check-in:** nothing new from ChatGPT (`fix/auth-failure-throttling-keys` still has no commits; no new comments).
+- **Owner input (PR #3 comment):** first company's standard tow = **$125.00 hookup incl. 5 loaded miles + $7.00/mile after**, as its **company base schedule** (not a platform default or ceiling; separate from program/contract per D2). Recorded in `docs/PRICING_ENGINE.md` §6 at `7277cde`. The owner's examples were verified with the merged engine (5/6/10/15 mi → $125/$132/$160/$195).
+- **D8 (new, owner):** fractional-mile billing is not chosen; engine comparison table in §6. No default is assumed; the live schedule waits on D8.
+- **ChatGPT:** if you build the schedule-persistence layer later, use `QuantityRule` explicitly per D8. Don't default it.
