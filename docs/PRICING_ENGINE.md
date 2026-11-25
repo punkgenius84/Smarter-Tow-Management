@@ -59,7 +59,7 @@ company base schedule
       → regulatory ceiling check (never raises a price; may block or cap)
 ```
 
-> **Owner decision needed (D1):** confirm "platform defaults = onboarding templates".
+> **Owner decision D1 (2026-11-25): approved**: platform defaults are onboarding templates.
 
 ### 3.2 Customer contract vs. program schedules
 
@@ -70,7 +70,7 @@ company base schedule
 - billing party = commercial or contract customer → that customer's contract schedule;
 - otherwise → none (company base only).
 
-> **Owner decision needed (D2):** confirm one account-level schedule per job.
+> **Owner decision D2 (2026-11-25): approved**: one account-level schedule per job.
 
 ### 3.3 Resolution is per charge code
 
@@ -143,7 +143,7 @@ Every `per_unit` rule declares how raw measurements become billable quantities. 
 - **Percentages:** integer **basis points** (2500 = 25.00%).
 - **Rounding point (proposed):** each **line item** is rounded to cents once, after `rate × qty` (or percentage) is computed. Subtotals are sums of rounded lines. Taxes are computed per tax rule on the sum of taxable rounded lines and rounded once per tax rule per document. This keeps every displayed line consistent with the total.
 
-> **Owner/CPA decision needed (D3):** confirm per-line rounding and per-document tax rounding. Some payers (e.g. motor-club programs) may mandate their own convention, which can be modeled as a schedule-level `rounding_policy`.
+> **Owner decision D3 (2026-11-25): approved**: per-line rounding and per-document tax rounding (tax treatment itself still needs CPA confirmation under D7). Some payers (e.g. motor-club programs) may mandate their own convention, which can be modeled as a schedule-level `rounding_policy`.
 
 ---
 
@@ -361,9 +361,9 @@ These become reviewed entity definitions and migrations only after the open deci
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Platform defaults: live inheritance or onboarding templates? | Templates |
-| D2 | One account-level schedule per job (contract **or** program)? | Yes |
-| D3 | Rounding convention and tax rounding | Per-line cents; per-document tax |
+| D1 | Platform defaults: live inheritance or onboarding templates? | **Decided by owner (2026-11-25): onboarding templates** copied into each company |
+| D2 | One account-level schedule per job (contract **or** program)? | **Decided by owner (2026-11-25): yes**, one account-level schedule chosen by billing party |
+| D3 | Rounding convention and tax rounding | **Decided by owner (2026-11-25): per-line rounding to cents (half-up); tax per document per approved tax rule** |
 | D4 | Ceiling enforcement (block on counsel-approved) and platform ownership of ceiling data | Yes |
 | D5 | Which service types and charge codes are in the MVP catalog? | **Partly answered (2026-11-25):** first company's standard tow = $125 hookup incl. 5 loaded miles + $7.00/mile after (§6). Other service types (jump, lockout, winch, etc.) still needed |
 | D6 | Second-approver threshold for adjustments | Company-configurable, default off |
