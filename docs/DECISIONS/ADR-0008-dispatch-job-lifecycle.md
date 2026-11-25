@@ -1,6 +1,6 @@
 # ADR-0008: Dispatch Job Lifecycle, History, and Concurrency
 
-- **Status:** Proposed (awaiting owner decisions DD1–DD5 in `docs/DISPATCH.md` §10)
+- **Status:** Proposed; owner decisions DD1–DD5 recorded 2026-11-25 (`docs/DISPATCH.md` §10). Awaiting review/merge.
 - **Date:** 2026-11-25
 - **Author:** Claude
 

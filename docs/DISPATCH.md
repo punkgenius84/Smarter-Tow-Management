@@ -116,11 +116,11 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 
 | # | Decision | Recommendation |
 |---|---|---|
-| DD1 | Driver accept/decline step: on or off by default? | On (company can disable for auto-accept) |
-| DD2 | Can a job be dispatched without a quote (customer-pay)? | Off by default; on for motor-club/police jobs where rates come from the program |
-| DD3 | Driver active jobs: exactly one, or one active + queued? | One active + queued |
-| DD4 | Job number format | Per-company sequence, e.g. `2027-000123` |
-| DD5 | Which service types are in the MVP? | Tow, jump start, lockout, tire change, fuel delivery, winch-out |
+| DD1 | Driver accept/decline step: on or off by default? | **Decided by owner (2026-11-25): on** (company can disable for auto-accept) |
+| DD2 | Can a job be dispatched without a quote (customer-pay)? | **Decided (2026-11-25): off by default for customer-pay**; on for motor-club/police jobs where rates come from the program |
+| DD3 | Driver active jobs: exactly one, or one active + queued? | **Decided (2026-11-25): one active + queued** |
+| DD4 | Job number format | **Decided (2026-11-25): per-company sequence, e.g. `2027-000123`** |
+| DD5 | Which service types are in the MVP? | **Decided (2026-11-25): tow, jump start, lockout, tire change, fuel delivery, winch-out** |
 
 ## 11. Proposed implementation sequence (each a reviewed PR)
 
