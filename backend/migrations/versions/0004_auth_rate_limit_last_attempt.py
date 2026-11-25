@@ -28,6 +28,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DELETE FROM auth_rate_limits WHERE attempts = 0 AND pending_attempts = 0")
     op.drop_constraint("ck_auth_rate_limits_pending_nonnegative", "auth_rate_limits", type_="check")
     op.drop_column("auth_rate_limits", "pending_attempts")
     op.drop_constraint("ck_auth_rate_limits_attempts_positive", "auth_rate_limits", type_="check")
