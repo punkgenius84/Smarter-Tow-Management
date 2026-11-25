@@ -173,9 +173,47 @@ def _decode_adjustment(d: dict[str, Any]) -> Adjustment:
     return Adjustment(d["code"], d["amount_minor"], d["reason_code"], d["note"])
 
 
-def replay(snapshot: dict[str, Any]) -> PriceResult:
-    """Verify hash, re-price from the snapshot alone, and require an exact match."""
+_REQUIRED_PAYLOAD_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "schema_version": int,
+    "engine_version": str,
+    "currency": str,
+    "context": dict,
+    "schedules": list,
+    "adjustments": list,
+    "lines": list,
+    "totals": dict,
+    "trace": list,
+}
+_TOTAL_FIELDS = ("subtotal_minor", "adjustments_minor", "total_minor")
+
+
+def _validate_structure(snapshot: Any) -> dict[str, Any]:
+    """Fail closed on a malformed snapshot instead of raising KeyError/TypeError later."""
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("payload"), dict):
+        raise SnapshotMismatch("Snapshot must be an object with a 'payload' object.")
+    if not isinstance(snapshot.get("payload_sha256"), str):
+        raise SnapshotMismatch("Snapshot is missing its payload hash.")
     payload = snapshot["payload"]
+    for name, expected in _REQUIRED_PAYLOAD_FIELDS.items():
+        if name not in payload:
+            raise SnapshotMismatch(f"Snapshot payload is missing {name!r}.")
+        value = payload[name]
+        if isinstance(value, bool) or not isinstance(value, expected):
+            raise SnapshotMismatch(f"Snapshot field {name!r} has the wrong type.")
+    for name in _TOTAL_FIELDS:
+        value = payload["totals"].get(name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise SnapshotMismatch(f"Snapshot total {name!r} must be integer minor units.")
+    return payload
+
+
+def replay(snapshot: dict[str, Any]) -> PriceResult:
+    """Verify structure and hash, re-price from the snapshot alone, require an exact match.
+
+    Fails closed with ``SnapshotMismatch`` for any malformed, tampered, or
+    non-reproducible snapshot, including a relabelled currency.
+    """
+    payload = _validate_structure(snapshot)
     if payload_sha256(payload) != snapshot["payload_sha256"]:
         raise SnapshotMismatch("Snapshot hash does not match its payload (tampered or corrupt).")
     if payload["schema_version"] != SCHEMA_VERSION:
@@ -185,11 +223,19 @@ def replay(snapshot: dict[str, Any]) -> PriceResult:
             f"Snapshot engine {payload['engine_version']} != current {ENGINE_VERSION}; "
             "replay with the recorded engine version."
         )
-    result = price(
-        _decode_context(payload["context"]),
-        [_decode_schedule(s) for s in payload["schedules"]],
-        [_decode_adjustment(a) for a in payload["adjustments"]],
-    )
+    try:
+        result = price(
+            _decode_context(payload["context"]),
+            [_decode_schedule(s) for s in payload["schedules"]],
+            [_decode_adjustment(a) for a in payload["adjustments"]],
+        )
+    except (PricingError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise SnapshotMismatch(f"Snapshot cannot be replayed: {exc}") from exc
+    if payload["currency"] != result.currency:
+        raise SnapshotMismatch(
+            f"Snapshot currency {payload['currency']!r} does not match the replayed "
+            f"currency {result.currency!r}."
+        )
     replayed_lines = [_encode(line) for line in result.lines]
     replayed_totals = {
         "subtotal_minor": result.subtotal_minor,

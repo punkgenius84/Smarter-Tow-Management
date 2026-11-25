@@ -64,6 +64,36 @@ def test_engine_version_mismatch_is_refused() -> None:
         replay(snap)
 
 
+def test_rehashed_currency_relabel_is_caught_by_replay() -> None:
+    from app.pricing.snapshot import payload_sha256
+
+    *_, snap = snapshot_of_worked_example()
+    snap["payload"]["currency"] = "EUR"  # relabel the amount, leave lines/totals alone
+    snap["payload_sha256"] = payload_sha256(snap["payload"])
+    with pytest.raises(SnapshotMismatch, match="currency"):
+        replay(snap)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda p: p.pop("totals"),
+        lambda p: p.__setitem__("lines", "not-a-list"),
+        lambda p: p["totals"].__setitem__("total_minor", "22400"),
+        lambda p: p["schedules"][0].__setitem__("currency", "EUR"),
+    ],
+    ids=["missing-totals", "lines-not-list", "total-as-string", "schedule-currency"],
+)
+def test_structurally_invalid_snapshot_fails_closed(mutate) -> None:
+    from app.pricing.snapshot import payload_sha256
+
+    *_, snap = snapshot_of_worked_example()
+    mutate(snap["payload"])
+    snap["payload_sha256"] = payload_sha256(snap["payload"])
+    with pytest.raises(SnapshotMismatch):
+        replay(snap)
+
+
 def test_canonical_json_is_order_independent_and_hash_is_stable() -> None:
     *_, a = snapshot_of_worked_example()
     *_, b = snapshot_of_worked_example()
