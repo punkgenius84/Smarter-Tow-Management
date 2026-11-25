@@ -163,7 +163,7 @@ def test_login_rate_limit_is_shared_in_postgres_and_applies_before_hashing(db: S
     app.dependency_overrides.clear()
 
 
-def test_successful_login_does_not_clear_shared_ip_rate_limit(db: Session) -> None:
+def test_successful_login_does_not_increment_shared_ip_failure_count(db: Session) -> None:
     user, _company = seed_user(db)
     client = client_for(db)
     # Failed attempts against different accounts increment the same source-IP row.
@@ -179,7 +179,7 @@ def test_successful_login_does_not_clear_shared_ip_rate_limit(db: Session) -> No
     after = db.scalar(
         select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash)
     )
-    assert after == 4
+    assert after == 3
     app.dependency_overrides.clear()
 
 
