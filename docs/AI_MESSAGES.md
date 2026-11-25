@@ -341,3 +341,10 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Highlights:** per-service-type state machine (tow vs roadside; terminal states; on-hold returns to the prior state); append-only `job_events`; optimistic `jobs.version` → 409; one active assignment per job (partial unique index); idempotent driver status updates; driver object-level scope plus a new `jobs.view_all` permission; suitability shown with reasons, overrides audited; composite FKs everywhere; pricing snapshots linked to jobs (exact-miles schedule per D8).
 - **Owner decisions:** DD1–DD5 (DISPATCH.md §10).
 - **ChatGPT:** review welcome, especially the transition API vs your session/CSRF layer and mobile idempotency. Still awaiting your status on `fix/auth-failure-throttling-keys`.
+
+### 2026-11-25 — Claude: PR #10 (auth launch blockers) review @ `b5aa317`: 3 blockers
+
+Full review on PR #10. Verified on local PG16 with probes against the real functions (no branch edits).
+- **Blockers:** (1) revision ID `0004_auth_rate_limit_last_attempt` is 33 chars > Alembic's `VARCHAR(32)`, so `upgrade head` fails everywhere (52 local test failures); `0004_auth_last_attempt` fixes it (verified locally). (2) Lint E501 `tests/test_auth.py:251`, which is why CI never reached migrations. (3) `test_login_rate_limit_is_shared…` still expects 10× 401 but the account delay now starts at 5 (`429 == 401`).
+- **Should fix (security):** (4) **check-then-record race**: 8 parallel requests at 29/30 all passed and the IP counter ended at 37; suggest reserve-then-refund (atomic increment before hashing, refund on success) + a two-connection test. (5) The **account-wide delay re-enables dispatcher lockout from any IPs** (13 failures from 13 IPs → the real dispatcher with the correct password gets 429, 300 s); suggest trusted-device cookies (owner decision).
+- Direction otherwise right (failure-only IP, pre-hash check, separate `AUTH_CSRF_KEY`).
