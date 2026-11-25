@@ -197,17 +197,13 @@ Formula: **$125.00 + $7.00 × (billable loaded miles − 5, minimum 0)**.
 
 Verified with the merged pricing engine (`main` @ `5ea0d0e`), whole-mile inputs: **5 mi = $125.00 · 6 mi = $132.00 · 10 mi = $160.00 · 15 mi = $195.00**, matching the owner's examples.
 
-**Fractional loaded miles are not yet decided (D8).** The schedule must not be published live until the owner chooses. The engine supports each option explicitly through the rule's `quantity` policy, so nothing is chosen silently. Engine output for the same rate sheet:
+**Fractional loaded miles: decided by the owner (D8, 2026-11-25): bill exactly to the decimal.** No rounding of mileage up, down, or to the nearest mile. Formula: **$125.00 + $7.00 × max(0, exact_loaded_miles − 5.00)**, using decimal arithmetic (never binary floats). Engine configuration: `loaded_mile` rule with `QuantityRule(QtyRounding.NONE)`.
 
-| Policy (`QuantityRule`) | 6.3 mi | 14.5 mi | 4.2 mi |
-|---|---|---|---|
-| Round **up** to whole mile (`UP`, 1) | $139.00 | $195.00 | $125.00 |
-| Round to **nearest** mile, .5 up (`NEAREST`, 1) | $132.00 | $195.00 | $125.00 |
-| Round **down** (`DOWN`, 1) | $132.00 | $188.00 | $125.00 |
-| **Exact** / prorate (`NONE`) | $134.10 | $191.50 | $125.00 |
-| Round up to **0.1 mi** (`UP`, 0.1) | $134.10 | $191.50 | $125.00 |
+Owner's examples, verified with the merged engine: **5.00 mi = $125.00 · 5.25 mi = $126.75 · 7.30 mi = $141.10 · 10.00 mi = $160.00** (and 4.2 mi = $125.00, since the included miles cover it).
 
-Whatever the owner picks, each quote/invoice snapshot records the raw miles, the mileage source (odometer, routing estimate, dispatcher-entered), the rounding policy, the billable quantity, and the $7.00 rate applied (§10).
+*Note:* when the recorded mileage has 3+ decimal places the mileage charge can fall between cents (e.g. 6.335 mi → 1.335 × $7.00 = $9.345). Per §5/D3 that line is rounded **once** to cents, half-up, giving $134.35 total. The mileage itself is never rounded. Mileage precision depends on the source (odometer tenths, GPS/routing hundredths); the snapshot keeps the exact recorded value.
+
+Each quote/invoice snapshot records the raw miles, the mileage source (odometer, routing estimate, dispatcher-entered), the rounding policy, the billable quantity, and the $7.00 rate applied (§10).
 
 ## 7. Regulatory rate-ceiling layer (Florida first)
 
@@ -372,7 +368,7 @@ These become reviewed entity definitions and migrations only after the open deci
 | D5 | Which service types and charge codes are in the MVP catalog? | **Partly answered (2026-11-25):** first company's standard tow = $125 hookup incl. 5 loaded miles + $7.00/mile after (§6). Other service types (jump, lockout, winch, etc.) still needed |
 | D6 | Second-approver threshold for adjustments | Company-configurable, default off |
 | D7 | Florida sales-tax treatment of towing charges | CPA/DOR confirmation before enabling any tax rule |
-| D8 | How are fractional loaded miles billed (round up, nearest, down, exact, 0.1-mile)? | **Owner to decide before the live schedule is published.** See the comparison table in §6; no default is assumed |
+| D8 | How are fractional loaded miles billed? | **Decided (2026-11-25): exactly to the decimal, no mileage rounding** (`QtyRounding.NONE`); only the resulting line amount rounds to cents per D3 |
 
 ---
 
