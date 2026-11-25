@@ -14,6 +14,9 @@ dependencies = [
   "alembic>=1.13,<2.0",
   "psycopg[binary]>=3.2,<4.0",
   "pwdlib[argon2]>=0.2,<1.0",
+  # IANA timezone data for zoneinfo on platforms without system tzdata (e.g. Windows);
+  # pricing time windows depend on correct DST handling.
+  "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

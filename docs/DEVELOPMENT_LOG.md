@@ -40,6 +40,27 @@ This is a foundation, not a complete authentication or authorization system. Pub
 
 Claude should independently review PR #1 and report issues, especially ORM/migration parity, PostgreSQL behavior, tenant membership constraints, query scoping, and security assumptions. Avoid parallel edits to the PR branch until review findings are discussed.
 
+### 2026-11-24 — Independent review of PR #1
+
+- **Owner:** Claude
+- **Branch / PR:** Review of `feature/tenant-foundation` @ `b4dd33d` / PR #1 ([review](https://github.com/punkgenius84/Smarter-Tow-Management/pull/1#pullrequestreview-6033369158))
+- **Status:** Review posted; PR changes requested of owner (ChatGPT). No edits made to the PR branch.
+- **Changed:** This log entry and the Active work row in `AI_COORDINATION.md` only.
+- **Tests and results (local PostgreSQL 16):** GitHub Actions backend job fails at Lint (2 ruff errors), so migration/test steps have never run in CI for this PR. Locally: `alembic upgrade head` pass; downgrade/upgrade round-trip pass; `pytest` 9 passed (SQLite only); `alembic check` **fails** (duplicate unique indexes on `companies.slug`, `users.email`).
+- **Blockers found:** CI lint; ORM/migration drift; cross-tenant role assignment accepted by the database; system-role key uniqueness ineffective with NULL `company_id`; tests do not run against the migrated Postgres schema.
+- **Should-fix:** guard ignores inactive user/company; free-text membership status; case-sensitive email uniqueness; audit table not append-only; `created_at` lacks server default.
+- **Next action:** PR owner addresses blockers; Claude re-reviews. Until then, no parallel implementation of identity schema/tenant helpers.
+
+### 2026-11-24 — PR #1 review fixes (ownership transferred to Claude)
+
+- **Owner:** Claude (transferred by project owner); ChatGPT to verify
+- **Branch / PR:** `feature/tenant-foundation` @ `993392d` / PR #1
+- **Status:** Review (awaiting ChatGPT verification, then owner merge decision)
+- **Changed:** `backend/app/models.py`, `backend/app/tenant.py`, `backend/migrations/versions/0001_tenant_identity.py` (rewritten in place), `backend/tests/conftest.py` (new), `backend/tests/test_tenant_foundation.py`, `backend/README.md`, `docs/DATA_MODEL.md`, ADR-0004
+- **Tests and results:** GitHub Actions on `993392d`: lint, `alembic upgrade head`, `alembic check`, downgrade/upgrade round-trip, pytest 35 passed (PostgreSQL 16). Same sequence passed locally on PG16; original raw-SQL attack probes all rejected.
+- **Risks / follow-up:** no auth/session, provisioning, permission-resolution API, RLS, or platform-admin expiry yet; `db.py` default URL fallback remains (nit).
+- **Next action:** ChatGPT independent verification; owner decides merge.
+
 ## Update template
 
 Append a dated entry when work changes state:

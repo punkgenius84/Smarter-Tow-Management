@@ -75,8 +75,12 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Tenant identity and database foundation | ChatGPT | `main` / PR #1 | SQLAlchemy identity models, initial Alembic migration, membership/query helpers, CI | Merged 2026-11-24 at `6bafb865`; CI green |
-| Pricing engine and immutable snapshots design | Claude | `design/pricing-engine` / PR #3 | Proposed ADR-0005 and pricing design; owner decisions D1–D7 pending | Open; design-only, no implementation |
+| Tenant identity and database foundation | ChatGPT (original); Claude (review fixes, transferred by owner) | `main` / PR #1 | Identity models, initial migration, membership/query helpers, TenantContext, CI | Merged 2026-11-24 at `6bafb86`; verified by both |
+| Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
+| Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
+| Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
+| Pricing engine core (pure, no DB) | Claude | `feature/pricing-engine-core` / PR #5 | `backend/app/pricing/` + tests; no models, migrations, routes, ceilings, or tax | ChatGPT review findings fixed (`c2103c9`, `98a918a`); `main` merged in; awaiting owner |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; no routes | ChatGPT review addressed (`8ec3bc2`, two-transaction test); `main` merged in; awaiting owner |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
