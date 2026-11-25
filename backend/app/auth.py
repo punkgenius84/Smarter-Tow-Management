@@ -1,0 +1,388 @@
+"""First-party browser authentication and opaque server-side sessions.
+
+No endpoint trusts a client-supplied user identity. Tenant selection is validated
+against an active membership after the session has authenticated the user.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import threading
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from pwdlib import PasswordHash
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import case, delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.models import AuditEvent, AuthRateLimit, User, UserSession
+from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
+
+router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
+password_hash = PasswordHash.recommended()
+DUMMY_PASSWORD_HASH = password_hash.hash("constant-invalid-login-verification-secret")
+
+IDLE_MINUTES = int(os.getenv("SESSION_IDLE_MINUTES", "30"))
+ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
+COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
+COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
+PREAUTH_COOKIE_NAME = "__Host-stm_pre_auth_csrf" if COOKIE_SECURE else "stm_pre_auth_csrf"
+HASH_SEMAPHORE = threading.BoundedSemaphore(4)
+TRUSTED_ORIGINS = {
+    origin.strip().rstrip("/")
+    for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+}
+if APP_ENV == "production" and (
+    not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32
+):
+    raise RuntimeError(
+        "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
+        "and a 32+ character AUTH_RATE_LIMIT_KEY."
+    )
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("password")
+    @classmethod
+    def password_byte_limit(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 1024:
+            raise ValueError("Password must be at most 1024 UTF-8 bytes.")
+        return value
+
+
+class TenantSelection(BaseModel):
+    company_id: UUID
+
+
+class AuthenticatedSession:
+    __slots__ = ("user", "session")
+
+    def __init__(self, user: User, session: UserSession) -> None:
+        self.user = user
+        self.session = session
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _check_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if not origin or origin.rstrip("/") not in TRUSTED_ORIGINS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Untrusted request origin."
+        )
+
+
+def _check_csrf(request: Request, session: UserSession, csrf_token: str | None) -> None:
+    _check_origin(request)
+    if not csrf_token or not hmac.compare_digest(_digest(csrf_token), session.csrf_hash):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed."
+        )
+
+
+def _rate_limit_key(value: str) -> str:
+    return hmac.new(RATE_LIMIT_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
+    """Atomically count account and source-IP attempts in a shared PostgreSQL window."""
+    db.execute(
+        delete(AuthRateLimit).where(
+            AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
+        )
+    )
+    # Per-account-and-IP throttling avoids letting one hostile source lock out an
+    # employee across the whole company. The independent IP ceiling still bounds
+    # password spraying across many accounts from the same source.
+    keys = [
+        (_rate_limit_key(f"account-ip:{email}:{client_ip}"), 10),
+        (_rate_limit_key(f"ip:{client_ip}"), 30),
+    ]
+    exceeded = False
+    for key_hash, limit in keys:
+        expired = AuthRateLimit.window_started_at < func.now() - text("interval '15 minutes'")
+        statement = (
+            pg_insert(AuthRateLimit)
+            .values(key_hash=key_hash, window_started_at=func.now(), attempts=1)
+            .on_conflict_do_update(
+                index_elements=[AuthRateLimit.key_hash],
+                set_={
+                    "window_started_at": case(
+                        (expired, func.now()), else_=AuthRateLimit.window_started_at
+                    ),
+                    "attempts": case((expired, 1), else_=AuthRateLimit.attempts + 1),
+                },
+            )
+            .returning(AuthRateLimit.attempts)
+        )
+        attempts = db.execute(statement).scalar_one()
+        exceeded = exceeded or attempts > limit
+    db.commit()
+    if exceeded:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Try again later.",
+            headers={"Retry-After": "900"},
+        )
+
+
+
+def _clear_login_attempts(db: Session, *, email: str, client_ip: str) -> None:
+    # A successful login may clear only this account/IP pair. Never clear the
+    # shared IP counter: otherwise a valid account becomes a password-spray bypass.
+    pair_hash = _rate_limit_key(f"account-ip:{email}:{client_ip}")
+    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash == pair_hash))
+    db.commit()
+
+
+def _csrf_token_for_session(session_id: UUID) -> str:
+    """Derive a recoverable, session-bound CSRF token without storing plaintext."""
+    return hmac.new(
+        RATE_LIMIT_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def get_authenticated_session(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> AuthenticatedSession:
+    raw_secret = request.cookies.get(COOKIE_NAME)
+    if not raw_secret:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
+        )
+
+    pair = db.execute(
+        select(UserSession, User)
+        .join(User, User.id == UserSession.user_id)
+        .where(
+            UserSession.secret_hash == _digest(raw_secret),
+            UserSession.revoked_at.is_(None),
+            UserSession.idle_expires_at > func.now(),
+            UserSession.absolute_expires_at > func.now(),
+            User.is_active.is_(True),
+        )
+    ).one_or_none()
+    if pair is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
+        )
+    record, user = pair
+
+    # Refresh at most once per minute. The conditional UPDATE prevents parallel requests
+    # from moving the idle deadline backwards or contending on every SPA request.
+    refreshed = db.execute(
+        update(UserSession)
+        .where(
+            UserSession.id == record.id,
+            UserSession.last_seen_at < func.now() - text("interval '60 seconds'"),
+        )
+        .values(
+            last_seen_at=func.now(),
+            idle_expires_at=func.least(
+                func.now() + timedelta(minutes=IDLE_MINUTES),
+                UserSession.absolute_expires_at,
+            ),
+        )
+        .returning(UserSession.id)
+    ).scalar_one_or_none()
+    if refreshed is not None:
+        db.commit()
+    return AuthenticatedSession(user, record)
+
+
+def require_csrf(
+    request: Request,
+    auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+) -> AuthenticatedSession:
+    _check_csrf(request, auth.session, csrf_token)
+    return auth
+
+
+@router.get("/csrf")
+def pre_auth_csrf(response: Response) -> dict[str, str]:
+    """Issue a short-lived pre-session token to protect login from CSRF."""
+    token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        key=PREAUTH_COOKIE_NAME,
+        value=token,
+        max_age=300,
+        httponly=False,
+        secure=COOKIE_SECURE,
+        samesite="strict",
+        path="/",
+    )
+    return {"csrf_token": token}
+
+
+@router.post("/login")
+def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
+) -> dict[str, str]:
+    _check_origin(request)
+    preauth_cookie = request.cookies.get(PREAUTH_COOKIE_NAME)
+    if (
+        not pre_auth_csrf
+        or not preauth_cookie
+        or not hmac.compare_digest(pre_auth_csrf, preauth_cookie)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed."
+        )
+    normalized_email = str(payload.email).strip().lower()
+    client_ip = request.client.host if request.client else "unknown"
+    _record_login_attempt(db, email=normalized_email, client_ip=client_ip)
+    user = db.scalar(select(User).where(User.email == normalized_email))
+    # Keep the response identical for unknown users and users without a password.
+    if not HASH_SEMAPHORE.acquire(timeout=2):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication capacity is busy.",
+        )
+    try:
+        if user is None or not user.is_active or not user.password_hash:
+            password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password.",
+            )
+        verified, replacement_hash = password_hash.verify_and_update(
+            payload.password, user.password_hash
+        )
+    finally:
+        HASH_SEMAPHORE.release()
+    if not verified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    if replacement_hash:
+        user.password_hash = replacement_hash
+    _clear_login_attempts(db, email=normalized_email, client_ip=client_ip)
+
+    # Use PostgreSQL time for both persisted expiry timestamps and later validation.
+    now = db.scalar(select(func.now()))
+    raw_secret = secrets.token_urlsafe(32)
+    session_id = UUID(bytes=secrets.token_bytes(16), version=4)
+    csrf_token = _csrf_token_for_session(session_id)
+    expires = now + timedelta(hours=ABSOLUTE_HOURS)
+    session = UserSession(
+        id=session_id,
+        user_id=user.id,
+        secret_hash=_digest(raw_secret),
+        csrf_hash=_digest(csrf_token),
+        last_seen_at=now,
+        idle_expires_at=min(now + timedelta(minutes=IDLE_MINUTES), expires),
+        absolute_expires_at=expires,
+    )
+    db.add(session)
+    db.flush()
+    db.add(AuditEvent(
+        company_id=None,
+        actor_user_id=user.id,
+        action="auth.login",
+        target_type="user",
+        target_id=str(user.id),
+        details={"session_id": str(session.id)},
+    ))
+    db.commit()
+    response.delete_cookie(
+        key=PREAUTH_COOKIE_NAME, path="/", secure=COOKIE_SECURE, samesite="strict"
+    )
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=raw_secret,
+        max_age=COOKIE_MAX_AGE,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+    return {"csrf_token": csrf_token, "user_id": str(user.id), "email": user.email}
+
+
+@router.get("/me")
+def me(auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)]) -> dict[str, str]:
+    return {
+        "user_id": str(auth.user.id),
+        "email": auth.user.email,
+        "csrf_token": _csrf_token_for_session(auth.session.id),
+    }
+
+
+@router.post("/tenant")
+def select_tenant(
+    payload: TenantSelection,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    auth: Annotated[AuthenticatedSession, Depends(require_csrf)],
+) -> dict[str, str]:
+    try:
+        context: TenantContext = load_active_membership(
+            db, user_id=auth.user.id, company_id=payload.company_id
+        )
+    except TenantAccessDenied as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Company access denied."
+        ) from exc
+    db.add(AuditEvent(
+        company_id=context.company_id,
+        actor_user_id=auth.user.id,
+        action="auth.tenant_selected",
+        target_type="company",
+        target_id=str(context.company_id),
+        details={"membership_id": str(context.membership_id)},
+    ))
+    db.commit()
+    return {"company_id": str(context.company_id), "membership_id": str(context.membership_id)}
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    auth: Annotated[AuthenticatedSession, Depends(require_csrf)],
+) -> Response:
+    auth.session.revoked_at = _now()
+    auth.session.revoke_reason = "logout"
+    db.add(AuditEvent(
+        company_id=None,
+        actor_user_id=auth.user.id,
+        action="auth.logout",
+        target_type="user",
+        target_id=str(auth.user.id),
+        details={"session_id": str(auth.session.id)},
+    ))
+    db.commit()
+    response.delete_cookie(
+        key=COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax"
+    )
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
