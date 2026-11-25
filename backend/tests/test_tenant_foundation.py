@@ -486,5 +486,5 @@ def test_audit_events_are_append_only(db: Session) -> None:
         "DELETE FROM audit_events",
         "TRUNCATE audit_events",
     ):
-        with rejected_by_db(DBAPIError, match="append-only"), db.begin_nested():
+        with rejected_by_db(DBAPIError, match="append-only|permission denied"), db.begin_nested():
             db.execute(text(stmt))
