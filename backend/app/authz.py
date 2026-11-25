@@ -223,6 +223,13 @@ def provision_company_roles(
 # ----------------------------------------------------------------- assignment
 
 
+def lock_company_for_owner_change(db: Session, company_id: UUID) -> None:
+    """Take the per-company lock that serializes changes able to reduce active owners."""
+    locked = db.scalar(select(Company.id).where(Company.id == company_id).with_for_update())
+    if locked is None:
+        raise AuthorizationConflict("Company not found.")
+
+
 def _role_permission_keys(db: Session, role: Role) -> frozenset[str]:
     return frozenset(
         db.scalars(
@@ -315,6 +322,12 @@ def remove_role(
     if link is None:
         return False
     if role.key == OWNER_ROLE_KEY:
+        # Serialize every owner-reducing change per company on the company row. Any
+        # future path that can reduce active owners (suspending a membership, disabling a
+        # user) must take this same lock before checking. The count below runs after the
+        # lock is granted, so under READ COMMITTED it sees any removal committed by a
+        # transaction that held the lock before us.
+        lock_company_for_owner_change(db, actor.company_id)
         active_owners = db.scalars(
             select(CompanyMembership.id)
             .join(MembershipRole, MembershipRole.membership_id == CompanyMembership.id)
@@ -325,7 +338,6 @@ def remove_role(
                 CompanyMembership.status == MembershipStatus.ACTIVE.value,
                 User.is_active.is_(True),
             )
-            .with_for_update()
         ).all()
         if set(active_owners) <= {membership.id}:
             raise AuthorizationConflict("Cannot remove the last active owner.")
