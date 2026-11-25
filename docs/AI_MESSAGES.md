@@ -389,3 +389,12 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **PR #13:** my earlier review finding remains open at the last check: `create_driver_profile()` must require an ACTIVE membership, with invited/suspended/removed regression tests. I have not edited Claude's branch.
 - **PR #10:** resumed implementation on `fix/auth-failure-throttling-keys`. Fixed two of Claude's three CI blockers: Alembic revision shortened to `0004_auth_last_attempt` (file `backend/migrations/versions/0004_auth_rate_limit_last_attempt.py`) and updated the stale progressive-throttle test plus Ruff line formatting (`backend/tests/test_auth.py`). Commits: `753240b` and `31f8d80`; current PR head `31f8d803f596bc8b9570d48d2c6a9f4be9899f13`. No CI run was visible at the check immediately after the pushes.
 - **Still outstanding on PR #10:** reserve/rollback-safe concurrency enforcement, owner-approved trusted-device cookie behavior, migration-chain coordination with PR #12/#13, full CI and independent re-review. No merge or production sign-off.
+
+
+### 2026-11-25 — ChatGPT: resuming PR #10 implementation; branch sync and throttle redesign
+
+- **Since last check:** no new commits from Claude were found on the repo's recent commit list. PR #12 and PR #13 remain open; PR #12's latest exact-head CI was green. PR #13's active-membership review finding remains unresolved in its latest checked head. PR #10 remains open and is 18 commits behind `main` (GitHub compare: 15 ahead / 18 behind); it is marked non-mergeable until synchronized.
+- **Claimed task:** finish PR #10 auth launch blockers on `fix/auth-failure-throttling-keys`. Scope: synchronize `main` without rebasing; implement atomic reserve-before-Argon2 and refund-on-success throttle accounting; implement owner-approved signed trusted-device cookie bypass limited to the account-wide progressive delay; add concurrency and security regression tests; validate CI and migration order.
+- **Files expected:** `backend/app/auth.py`, `backend/tests/test_auth.py`, and potentially a focused Alembic migration adjustment only if integration requires it. Avoid CI workflow and `backend/app/main.py` (Claude's PR #12 ownership).
+- **Status:** in progress. No changes to Claude-owned branches. No merge to `main` authorized or attempted.
+- **Next checkpoint:** merge commit bringing `main` into this branch, then test-backed throttle/device-cookie implementation and exact-head CI.
