@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
-from app.db_roles import _ident, runtime_role_problems
+from app.db_roles import _ident, app_role, bootstrap, migrator_role, runtime_role_problems
 
 EXPECT_APP_ROLE = os.getenv("STM_EXPECT_APP_ROLE") == "1"
 needs_app_role = pytest.mark.skipif(
@@ -75,3 +75,81 @@ def test_check_flags_the_owner_role_as_unsafe() -> None:
 def test_identifier_validation_rejects_unsafe_names(name: str) -> None:
     with pytest.raises(ValueError):
         _ident(name)
+
+
+# ---------------------------------------------------------------- role memberships
+# These run as the bootstrap admin inside a transaction that is always rolled back
+# (GRANT/REVOKE role and SET ROLE are transactional), so the shared roles are untouched.
+
+ADMIN_URL = os.getenv("STM_DB_ADMIN_URL")
+needs_admin = pytest.mark.skipif(
+    not (ADMIN_URL and EXPECT_APP_ROLE), reason="STM_DB_ADMIN_URL and the app role required."
+)
+
+
+@pytest.fixture
+def admin_conn():
+    engine = create_engine(ADMIN_URL)
+    conn = engine.connect()
+    trans = conn.begin()
+    try:
+        yield conn
+    finally:
+        trans.rollback()
+        conn.close()
+        engine.dispose()
+
+
+def _problems_as(conn, role: str) -> list[str]:
+    conn.execute(text(f"SET LOCAL ROLE {_ident(role)}"))
+    try:
+        return runtime_role_problems(conn)
+    finally:
+        conn.execute(text("RESET ROLE"))
+
+
+MEMBERSHIP_GRANTS = [
+    "GRANT {migrator} TO {app}",
+    "GRANT {migrator} TO {app} WITH INHERIT FALSE",  # no inheritance, but SET ROLE works
+    "GRANT pg_write_all_data TO {app}",
+    "GRANT pg_read_all_data TO {app}",
+]
+
+
+def _fmt(sql: str) -> str:
+    return sql.format(migrator=_ident(migrator_role()), app=_ident(app_role()))
+
+
+@needs_admin
+@pytest.mark.parametrize("grant", MEMBERSHIP_GRANTS)
+def test_check_detects_runtime_role_memberships(admin_conn, grant: str) -> None:
+    assert _problems_as(admin_conn, app_role()) == []
+    admin_conn.execute(text(_fmt(grant)))
+    problems = _problems_as(admin_conn, app_role())
+    assert any("is a member of" in p for p in problems), problems
+
+
+@needs_admin
+def test_check_detects_transitive_membership(admin_conn) -> None:
+    admin_conn.execute(text("CREATE ROLE stm_probe_middle NOLOGIN"))
+    admin_conn.execute(text(_fmt("GRANT {migrator} TO stm_probe_middle")))
+    admin_conn.execute(text(_fmt("GRANT stm_probe_middle TO {app}")))
+    problems = _problems_as(admin_conn, app_role())
+    joined = " ".join(problems)
+    assert "stm_probe_middle" in joined and migrator_role() in joined, problems
+
+
+@needs_admin
+def test_bootstrap_strips_preexisting_memberships(admin_conn) -> None:
+    for grant in MEMBERSHIP_GRANTS[::2]:
+        admin_conn.execute(text(_fmt(grant)))
+    assert _problems_as(admin_conn, app_role())
+    bootstrap(
+        admin_conn,
+        database=admin_conn.execute(text("SELECT current_database()")).scalar_one(),
+        migrator=migrator_role(),
+        migrator_password=os.environ["STM_MIGRATOR_PASSWORD"],
+        app=app_role(),
+        app_password=os.environ["STM_APP_PASSWORD"],
+    )
+    assert _problems_as(admin_conn, app_role()) == []

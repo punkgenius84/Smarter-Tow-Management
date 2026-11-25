@@ -3,9 +3,11 @@
 Two login roles:
 
 - **migrator** owns the schema and runs Alembic. Never used by the running app.
-- **app** is the runtime role: not a superuser, not an owner, ``NOBYPASSRLS``, no DDL.
-  It gets DML on application tables, but only ``SELECT``/``INSERT`` on ``audit_events``
-  (append-only is then enforced by privileges *and* by the existing trigger).
+- **app** is the runtime role: not a superuser, not an owner, ``NOBYPASSRLS``, no DDL,
+  and a member of **no other role** (membership would let it inherit or ``SET ROLE`` to
+  privileges that defeat the separation). It gets DML on application tables, but only
+  ``SELECT``/``INSERT`` on ``audit_events`` (append-only is then enforced by privileges
+  *and* by the existing trigger).
 
 Usage (passwords come from environment variables, never from the repository)::
 
@@ -79,6 +81,7 @@ def bootstrap(
         # CREATE/ALTER ROLE can't take bind parameters; let the server quote the literal.
         literal = conn.execute(text("SELECT quote_literal(:pw)"), {"pw": password}).scalar_one()
         conn.execute(text(f"{verb} ROLE {_ident(role)} WITH {attrs} PASSWORD {literal}"))
+    _revoke_memberships(conn, app)
     conn.execute(text(f"ALTER DATABASE {_ident(database)} OWNER TO {_ident(migrator)}"))
     conn.execute(text(f"ALTER SCHEMA public OWNER TO {_ident(migrator)}"))
     conn.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
@@ -94,6 +97,29 @@ def bootstrap(
         text("SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'")
     ):
         conn.execute(text(f"ALTER SEQUENCE public.{_ident(seq)} OWNER TO {_ident(migrator)}"))
+
+
+def _revoke_memberships(conn: Connection, role: str) -> None:
+    """Remove every role membership held by ``role`` (direct grants, any grantor).
+
+    Upgrading a pre-existing environment must not leave the runtime role inheriting from,
+    or able to ``SET ROLE`` to, the migrator, an admin, or a predefined role such as
+    ``pg_write_all_data``. Names come from the catalog and are quoted by the server.
+    """
+    rows = conn.execute(
+        text(
+            "SELECT quote_ident(g.rolname), quote_ident(gr.rolname) "
+            "FROM pg_auth_members m "
+            "JOIN pg_roles g ON g.oid = m.roleid "
+            "JOIN pg_roles gr ON gr.oid = m.grantor "
+            "WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = :r)"
+        ),
+        {"r": role},
+    ).all()
+    for granted, grantor in rows:
+        conn.execute(
+            text(f"REVOKE {granted} FROM {_ident(role)} GRANTED BY {grantor} CASCADE")
+        )
 
 
 # ------------------------------------------------------------------ grants
@@ -132,15 +158,35 @@ def apply_grants(conn: Connection, *, app: str) -> None:
 def runtime_role_problems(conn: Connection) -> list[str]:
     """Return reasons the current connection's role is unsafe for the running app."""
     problems: list[str] = []
-    role, superuser, bypass = conn.execute(
+    role, superuser, bypass, createrole, createdb, replication = conn.execute(
         text(
-            "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+            "SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, "
+            "rolreplication FROM pg_roles WHERE rolname = current_user"
         )
     ).one()
     if superuser:
         problems.append(f"role {role} is a superuser")
     if bypass:
         problems.append(f"role {role} has BYPASSRLS")
+    for flag, name in (
+        (createrole, "CREATEROLE"),
+        (createdb, "CREATEDB"),
+        (replication, "REPLICATION"),
+    ):
+        if flag:
+            problems.append(f"role {role} has {name}")
+    if not superuser:
+        # Effective membership, direct or transitive, with or without INHERIT: any of it
+        # lets the role inherit privileges or SET ROLE to another role.
+        memberships = conn.execute(
+            text(
+                "SELECT rolname FROM pg_roles "
+                "WHERE rolname <> current_user AND pg_has_role(current_user, oid, 'MEMBER') "
+                "ORDER BY rolname"
+            )
+        ).scalars().all()
+        if memberships:
+            problems.append(f"role {role} is a member of: {', '.join(memberships)}")
     owned = conn.execute(
         text(
             "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
