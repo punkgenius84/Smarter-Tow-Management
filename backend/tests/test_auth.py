@@ -171,10 +171,14 @@ def test_successful_login_does_not_clear_shared_ip_rate_limit(db: Session) -> No
         response = login(client, f"unknown-{index}@example.test", "bad-password")
         assert response.status_code == 401
     ip_hash = auth._rate_limit_key("ip:testclient")
-    before = db.scalar(select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash))
+    before = db.scalar(
+        select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash)
+    )
     assert before == 3
     assert login(client, user.email).status_code == 200
-    after = db.scalar(select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash))
+    after = db.scalar(
+        select(auth.AuthRateLimit.attempts).where(auth.AuthRateLimit.key_hash == ip_hash)
+    )
     assert after == 4
     app.dependency_overrides.clear()
 
