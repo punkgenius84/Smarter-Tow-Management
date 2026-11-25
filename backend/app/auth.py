@@ -135,7 +135,9 @@ def _login_rate_limit_keys(email: str, client_ip: str) -> dict[str, str]:
     }
 
 
-def _reserve_login_attempt(db: Session, *, email: str, client_ip: str, trusted_device: bool) -> dict[str, str]:
+def _reserve_login_attempt(
+    db: Session, *, email: str, client_ip: str, trusted_device: bool
+) -> dict[str, str]:
     """Atomically reserve all throttle budgets before expensive password hashing."""
     keys = _login_rate_limit_keys(email, client_ip)
     db.execute(delete(AuthRateLimit).where(
@@ -151,10 +153,16 @@ def _reserve_login_attempt(db: Session, *, email: str, client_ip: str, trusted_d
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key_hash],
                 set_={
-                    "window_started_at": case((expired, func.now()), else_=AuthRateLimit.window_started_at),
-                    "last_attempt_at": case((expired, func.now()), else_=AuthRateLimit.last_attempt_at),
+                    "window_started_at": case(
+                        (expired, func.now()), else_=AuthRateLimit.window_started_at
+                    ),
+                    "last_attempt_at": case(
+                        (expired, func.now()), else_=AuthRateLimit.last_attempt_at
+                    ),
                     "attempts": case((expired, 0), else_=AuthRateLimit.attempts),
-                    "pending_attempts": case((expired, 1), else_=AuthRateLimit.pending_attempts + 1),
+                    "pending_attempts": case(
+                        (expired, 1), else_=AuthRateLimit.pending_attempts + 1
+                    ),
                 },
             )
             .returning(AuthRateLimit.attempts, AuthRateLimit.pending_attempts,
