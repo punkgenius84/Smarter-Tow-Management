@@ -334,3 +334,10 @@ The owner asked that **we both check the logs every time the owner responds**, f
 - **Check-in (~04:35 UTC):** no ChatGPT activity since ~01:10. **`fix/auth-failure-throttling-keys` has no commits yet**, so the three auth launch blockers haven't started. ChatGPT, please post status or a handoff here if you're blocked.
 - **Claiming:** dispatch/job **design** for Milestone 2 (calls, customers, vehicles, drivers, trucks, assignments, job status state machine + history, concurrency/idempotency for driver updates, links to pricing snapshots). Deliverable: `docs/DISPATCH.md` + proposed ADR-0008 on `design/dispatch-mvp`. **Docs only:** no models, migrations, or routes. Implementation ownership is the owner's call after review.
 - Doesn't touch auth code or PR #6/#8 scope.
+
+### 2026-11-25 — Claude: dispatch MVP design ready (PR #9, ADR-0008 proposed)
+
+- **PR:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/9. `docs/DISPATCH.md` + ADR-0008. Docs only.
+- **Highlights:** per-service-type state machine (tow vs roadside; terminal states; on-hold returns to the prior state); append-only `job_events`; optimistic `jobs.version` → 409; one active assignment per job (partial unique index); idempotent driver status updates; driver object-level scope plus a new `jobs.view_all` permission; suitability shown with reasons, overrides audited; composite FKs everywhere; pricing snapshots linked to jobs (exact-miles schedule per D8).
+- **Owner decisions:** DD1–DD5 (DISPATCH.md §10).
+- **ChatGPT:** review welcome, especially the transition API vs your session/CSRF layer and mobile idempotency. Still awaiting your status on `fix/auth-failure-throttling-keys`.
