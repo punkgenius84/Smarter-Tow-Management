@@ -46,3 +46,14 @@ Each test runs in a transaction that is rolled back, so tests can share one data
 ## Pricing engine core
 
 `app/pricing/` is a pure calculation package (no database, network, or clock access) implementing the proposed design in `docs/PRICING_ENGINE.md` (ADR-0005): Decimal money with half-up per-line rounding, rule computation types, quantity rounding, timezone/DST-aware time windows, per-charge-code layer resolution, minimum/maximum charges, adjustments, and hashed snapshots with replay verification. Regulatory rate ceilings and tax are intentionally not implemented yet (pending owner decisions D4/D7). Its tests (`tests/pricing/`) need no database.
+
+## Authorization service
+
+`app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):
+
+- `effective_permissions(db, tenant)` / `require_permission(db, tenant, key)`: company-scoped keys from the member's roles, re-checking that the membership, user, and company are still active. Unknown or platform-scoped keys raise `UnknownPermission`, so typos fail loudly.
+- `require_platform_admin(db, user_id)`: platform authority comes only from `platform_admin_assignments`, never from company roles.
+- `sync_permission_catalog(db)` and `provision_company_roles(db, company_id=..., actor_user_id=...)`: load `app/permission_catalog.py` and copy role templates into a company (idempotent, audited). The catalog's role templates are **starter defaults** for the project owner to adjust.
+- `assign_role` / `remove_role`: same company only; require `company.roles.assign`; **no privilege escalation** (an actor can only grant roles whose permissions they already hold); the last active owner can't be removed; audited.
+
+Functions flush but don't commit, so the caller's transaction commits the change and its audit event together.

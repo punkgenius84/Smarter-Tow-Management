@@ -197,7 +197,9 @@ def test_naive_unjoined_predicate_is_a_real_cartesian_leak(db: Session) -> None:
         leaked = db.scalars(
             select(User.email).where(CompanyMembership.company_id == a.id)
         ).all()
-    assert set(leaked) == {alice.email, bob.email}  # B's user leaks into A's "scoped" query
+    # B's user leaks into A's "scoped" query. (Subset check: committed rows from the
+    # concurrency test can also appear, which only strengthens the point.)
+    assert {alice.email, bob.email} <= set(leaked)
 
 
 def test_scope_rejects_model_not_in_statement(db: Session) -> None:
