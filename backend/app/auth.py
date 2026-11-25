@@ -44,8 +44,13 @@ TRUSTED_ORIGINS = {
     for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 }
-if APP_ENV == "production" and (not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32):
-    raise RuntimeError("Production requires Secure cookies, explicit TRUSTED_ORIGINS, and a 32+ character AUTH_RATE_LIMIT_KEY.")
+if APP_ENV == "production" and (
+    not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32
+):
+    raise RuntimeError(
+        "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
+        "and a 32+ character AUTH_RATE_LIMIT_KEY."
+    )
 
 
 class LoginRequest(BaseModel):
@@ -83,14 +88,17 @@ def _now() -> datetime:
 def _check_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     if not origin or origin.rstrip("/") not in TRUSTED_ORIGINS:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Untrusted request origin.")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Untrusted request origin."
+        )
 
 
 def _check_csrf(request: Request, session: UserSession, csrf_token: str | None) -> None:
     _check_origin(request)
     if not csrf_token or not hmac.compare_digest(_digest(csrf_token), session.csrf_hash):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed.")
-
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed."
+        )
 
 
 def _rate_limit_key(value: str) -> str:
@@ -120,7 +128,9 @@ def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key_hash],
                 set_={
-                    "window_started_at": case((expired, func.now()), else_=AuthRateLimit.window_started_at),
+                    "window_started_at": case(
+                        (expired, func.now()), else_=AuthRateLimit.window_started_at
+                    ),
                     "attempts": case((expired, 1), else_=AuthRateLimit.attempts + 1),
                 },
             )
@@ -159,9 +169,10 @@ def get_authenticated_session(
 ) -> AuthenticatedSession:
     raw_secret = request.cookies.get(COOKIE_NAME)
     if not raw_secret:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
+        )
 
-    now = _now()
     pair = db.execute(
         select(UserSession, User)
         .join(User, User.id == UserSession.user_id)
@@ -210,7 +221,7 @@ def require_csrf(
 
 @router.get("/csrf")
 def pre_auth_csrf(response: Response) -> dict[str, str]:
-    """Issue a short-lived pre-session token to protect the login form from login CSRF."""
+    """Issue a short-lived pre-session token to protect login from CSRF."""
     token = secrets.token_urlsafe(32)
     response.set_cookie(
         key=PREAUTH_COOKIE_NAME,
@@ -250,12 +261,20 @@ def login(
     try:
         if user is None or not user.is_active or not user.password_hash:
             password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
-        verified, replacement_hash = password_hash.verify_and_update(payload.password, user.password_hash)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password.",
+            )
+        verified, replacement_hash = password_hash.verify_and_update(
+            payload.password, user.password_hash
+        )
     finally:
         HASH_SEMAPHORE.release()
     if not verified:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
     if replacement_hash:
         user.password_hash = replacement_hash
     _clear_login_attempts(db, email=normalized_email, client_ip=client_ip)
@@ -286,7 +305,9 @@ def login(
         details={"session_id": str(session.id)},
     ))
     db.commit()
-    response.delete_cookie(key=PREAUTH_COOKIE_NAME, path="/", secure=COOKIE_SECURE, samesite="strict")
+    response.delete_cookie(
+        key=PREAUTH_COOKIE_NAME, path="/", secure=COOKIE_SECURE, samesite="strict"
+    )
     response.set_cookie(
         key=COOKIE_NAME,
         value=raw_secret,
@@ -320,7 +341,9 @@ def select_tenant(
             db, user_id=auth.user.id, company_id=payload.company_id
         )
     except TenantAccessDenied as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Company access denied.") from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Company access denied."
+        ) from exc
     db.add(AuditEvent(
         company_id=context.company_id,
         actor_user_id=auth.user.id,
@@ -351,6 +374,8 @@ def logout(
         details={"session_id": str(auth.session.id)},
     ))
     db.commit()
-    response.delete_cookie(key=COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax")
+    response.delete_cookie(
+        key=COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax"
+    )
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
