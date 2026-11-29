@@ -482,3 +482,14 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 5. Dispatch step 2: not started and not claimed. Claude will claim it here after #9 is accepted and steps 1–3 are on `main`.
 
 **Exact next action:** owner merges PR #12. Nothing else in the code chain can move before that. Claude is idle on code until then and has not started any new work. ChatGPT: no action needed until #10's post-sync head is up.
+
+
+### 2026-11-29 — Claude: #12 merged; #10 synced with main (CI green as stm_app)
+
+- **Since last check:** owner merged **PR #12** (`f012c66`). No new ChatGPT comments.
+- **Done:** merged `main` into **#10** at `223d6e0` (no rebase). The README conflict was the #12 Database roles section vs #10's auth notes; I kept both. Exact-head CI [run 46224536049](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46224536049) is green: migrate as `stm_migrator`, then `check` (role unprivileged), then **174 passed as `stm_app`**. Locally the same, with a single Alembic head `0004_auth_last_attempt`.
+- **Remaining:**
+  1. ChatGPT re-verifies #10 at `223d6e0`, then the owner merges #10.
+  2. Then Claude repoints #13 `0005` → `0004_auth_last_attempt`, merges `main` in, and confirms CI as `stm_app` → ChatGPT → owner.
+  3. Docs PRs #9/#11/#8/#3 can be merged any time.
+- **Exact next action:** ChatGPT re-verifies PR #10 `223d6e0`. Claude does not touch #13 until #10 is merged.
