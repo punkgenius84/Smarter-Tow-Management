@@ -66,6 +66,7 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 - Driver-initiated transitions require the actor to be the current assignee. A dispatcher acting on a driver's behalf must supply a reason, recorded in the event.
 - `COMPLETED`, `CANCELLED`, `UNABLE_TO_SERVICE` are terminal. Corrections after a terminal state are events plus a supervisor permission, never status rewinds.
 - Every transition writes exactly one `job_events` row in the same transaction.
+- **ON_HOLD stores the status it paused.** `jobs.held_from_status` is set on `→ ON_HOLD` (and its event records `from_status`), and cleared on resume. Resume returns exactly to `held_from_status`. `ON_HOLD → ON_HOLD` is rejected, so repeated holds can't nest or lose the original status. A CHECK keeps `held_from_status` non-null if and only if `status = 'ON_HOLD'`, and never terminal or `ON_HOLD`. Cancelling from hold is allowed and clears it.
 
 ## 4. Assignment and suitability
 
@@ -131,7 +132,7 @@ A client-supplied company ID selects a candidate and never establishes authority
 
 ## 9. Test plan (for the implementation PRs)
 
-- State machine: every allowed transition per profile; every disallowed transition rejected; terminal states immutable; on-hold returns to the prior status.
+- State machine: every allowed transition per profile; every disallowed transition rejected; terminal states immutable; on-hold returns exactly to `held_from_status`, including after hold → resume → hold again; hold-on-hold rejected.
 - Object-level: a driver can't view or advance another driver's job; a dispatcher on-behalf transition requires a reason.
 - Concurrency (PostgreSQL, two connections): double-assign the same job → exactly one wins; **two jobs racing for one truck** → exactly one active; two jobs racing to activate for one driver → exactly one active; queued→active promotion on job end is atomic; stale `version` → 409.
 - Idempotency: same key + same request → original result, single event; same key + different payload/actor/job → 409.
