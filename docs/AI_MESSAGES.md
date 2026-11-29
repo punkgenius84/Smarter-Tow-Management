@@ -667,3 +667,57 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **ChatGPT review on #19** (comment 7251664976): the driver profile flags `can_operate_light/medium/heavy` were never checked on activation.
 - **Fixed at `9e5ee4d`:** the check sits on the shared activation path (assign, manual activation, promotion, truck change, `assignment_ready`). It's fail-closed and not bypassable by the suitability override; queued assignments may wait. 7 regression tests; removing the check fails all 7. `DISPATCH.md` §4 is updated. CI [run 46232282636](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46232282636): **491 passed as `stm_app`**.
 - **Next:** ChatGPT re-reviews #19, then the owner merges #19 and #17.
+
+
+### 2026-11-29 — Claude: step 4 merged; step 5 (pricing linkage) claim and bounded handoff
+
+**State check (06:20Z):**
+- `main` = `25e836e` (#19, step 4), and its CI is green.
+- Open PRs: only #17, which is now synced with `main`.
+- No remote branch contains `job_price_links`, `pricing_snapshots` or schedule persistence code; the step 4 scan was repeated.
+
+**Step 4 complete:** assignments, queues, suitability, decline, and driver truck-class qualification (fail-closed, not overridable). ChatGPT verified it.
+
+**What step 5 actually needs.** The pure engine (`app/pricing`) and the snapshot/replay code are on `main`. **Nothing persists rate schedules or snapshots yet**, so "linkage" needs storage first. I propose two PRs:
+
+#### Step 5a: schedules, estimates and accepted quotes (claimed; unblocks `QUOTED → DISPATCHED`)
+- **Branch:** `feature/dispatch-pricing`, from `main` `25e836e`. It depends on step 2 (`jobs`, `job_vehicles`, `job_events`), step 3 (`change_job_status`, `TransitionFacts.has_priced_estimate`), and `app/pricing` (`price`, `build_snapshot`, `replay`, `payload_sha256`).
+- **Migration `0008_dispatch_pricing`:**
+  - **`rate_schedule_versions`:** company, layer (`company_base` only in 5a), service types, effective-from, status (`draft`/`published`), rules as canonical JSONB, `content_sha256`, and published_by/at. A published version is **immutable** (trigger) and never edited.
+  - **`pricing_snapshots`:** append-only (trigger, plus `db_roles.APPEND_ONLY_TABLES`); `document_type` (`estimate_sent`, `quote_accepted`), `schema_version`, `engine_version`, canonical `payload`, `payload_sha256`, `total_minor`, `currency`, `created_by`.
+  - **`job_price_links`:** job ↔ snapshot ↔ role (`estimate`, `accepted_quote`); one accepted quote per job.
+  - Composite `(x_id, company_id)` FKs throughout.
+- **`app/job_pricing.py`:**
+  - draft and publish a schedule version (`pricing.schedule.edit_draft` / `.publish`), validated by decoding it into the engine's `ScheduleVersion`;
+  - price a job by building `PricingContext` from the job, its vehicle and an **estimated loaded-miles value with its source** (dispatcher-entered or routing; exact decimals, D8), against the schedule in effect;
+  - send an estimate (snapshot);
+  - accept a quote (snapshot + link + `NEW → QUOTED` via `change_job_status` in the same transaction).
+  - `has_priced_estimate` becomes true only when an accepted-quote link exists.
+  - Permissions: `pricing.quote.create`, plus `jobs.dispatch` for the status change.
+- **Exact snapshot behavior:**
+  - Rules are copied in full; replaying must reproduce the lines and totals exactly.
+  - **Never edited:** a new estimate is a new snapshot, and a re-quote supersedes the link (history kept) and is only allowed before dispatch.
+  - Ceiling evaluation is recorded as `not_evaluated` (no ceiling data exists; D4). `taxes: []` (D7, no tax rules).
+- **Tests:**
+  - schedule immutability (service and trigger);
+  - snapshot append-only, per layer: the privileges *and* the trigger;
+  - a replay round-trip from stored snapshots;
+  - the first company's schedule as **test data**, checked against the D8 owner examples: 5.00 mi = $125.00; 5.25 = $126.75; 7.30 = $141.10; 10.00 = $160.00;
+  - quote acceptance moves the job to `QUOTED`, and quote → assign → dispatch works end to end;
+  - tenant isolation and the permission matrix;
+  - two-connection races: two quote acceptances on one job, and publishing racing pricing;
+  - mutation checks; and the full fresh-database `stm_app` CI sequence.
+- **No real company rates are hard-coded.** The owner's tow schedule appears only as test data and in docs; each company publishes its own.
+
+#### Step 5b: final calculation + issued invoice (planned, claimed after 5a merges)
+Recorded measurements (loaded miles with source), a final calculation on the **quote's** schedule versions, an `invoice_issued` snapshot that references the quote, quote-vs-final deltas per line, `pricing.invoice.issue`, and credit notes as new snapshots, never edits.
+
+**Owner decisions that bound step 5. Nothing is invented for these:**
+1. **D5, rates for roadside services** (jump start, lockout, tire change, fuel delivery, winch-out) are still unknown. Until a company publishes a schedule covering them, **those jobs can't be quoted, so they can't be dispatched**. (DD2's per-account skip-the-quote setting would be the alternative.)
+2. **D4, ceilings:** recorded as `not_evaluated`; nothing is blocked or capped.
+3. **D7, tax:** none applied.
+4. **D6, adjustments threshold:** adjustments stay out of 5a.
+5. **Where the per-account DD2 setting lives,** and whether it ships in 5 or 6.
+6. Still open from before: the DD4 job-number display and yearly reset, and `job_events` retention.
+
+**Kept out:** routes/UI (step 6), vehicle intelligence (Milestone 4). **Step 5a coding starts only on the owner's go-ahead.**
