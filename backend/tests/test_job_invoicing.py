@@ -349,7 +349,7 @@ def test_one_reading_per_stage_retries_are_idempotent(db, shop, tow_schedule) ->
     drive_to(db, shop, job, "loaded")
     first = odometer(db, shop, job, "loaded", LOADED_AT)
     assert odometer(db, shop, job, "loaded", "100198.000").id == first.id  # same value
-    with pytest.raises(JobConflict, match="Corrections aren't supported"):
+    with pytest.raises(JobConflict, match="never overwritten"):
         odometer(db, shop, job, "loaded", "100199.0")
     assert (
         db.scalar(

@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 
 from app.assignments import assign_job
 from app.fleet_models import Driver
-from app.job_invoicing import issue_invoice, record_odometer_reading
+from app.job_invoicing import correct_odometer_reading, issue_invoice, record_odometer_reading
 from app.jobs import JobConflict, change_job_status, create_job, set_job_vehicle
 from app.models import CompanyMembership, MembershipRole, Role
-from app.pricing_models import JobPriceLink, PricingSnapshot
+from app.pricing_models import JobMeasurement, JobPriceLink, PricingSnapshot
 from app.tenant import load_active_membership
 from tests.pricing_fixtures import publish_owner_tow_schedule, quote_job
 from tests.test_assignments import KNOWN_CAR
@@ -149,3 +149,47 @@ def test_same_idempotency_key_twice_returns_one_invoice(engine, yard) -> None:  
     invoices = _invoices(engine, job_id)
     assert len(invoices) == 1
     assert out == [invoices[0], invoices[0]], out
+
+
+def test_two_corrections_of_one_reading(engine, yard) -> None:  # noqa: F811
+    """Both correct the same reading: one supersedes it, the other gets JobConflict."""
+    owner_uid, job_id, _ = _completed_job(engine, yard)
+    company = yard["company"]
+    with Session(engine) as s:
+        original = s.scalar(
+            select(JobMeasurement).where(
+                JobMeasurement.job_id == job_id, JobMeasurement.kind == "odometer_at_dest"
+            )
+        )
+        original_id = original.id
+    barrier = threading.Barrier(2)
+
+    def attempt(value):
+        with Session(engine) as s:
+            s.execute(text("SET lock_timeout = '10s'"))
+            actor = load_active_membership(s, user_id=owner_uid, company_id=company)
+            barrier.wait()
+            try:
+                correct_odometer_reading(
+                    s,
+                    actor,
+                    job_id=job_id,
+                    stage="at_dest",
+                    corrects_id=original_id,
+                    reading=value,
+                    reason="race",
+                )
+                s.commit()
+                return "ok"
+            except JobConflict:
+                s.rollback()
+                return "conflict"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        out = list(pool.map(attempt, ["1008.0", "1009.0"]))
+    assert sorted(out) == ["conflict", "ok"], out
+    with Session(engine) as s:
+        corrections = s.scalars(
+            select(JobMeasurement).where(JobMeasurement.supersedes_id == original_id)
+        ).all()
+        assert len(corrections) == 1

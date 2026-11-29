@@ -47,6 +47,9 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("jobs.dispatch", C, "Assign drivers and trucks to jobs"),
     PermissionDef("jobs.update_status", C, "Update job status"),
     PermissionDef("jobs.edit", C, "Correct job details and vehicle (recorded in job history)"),
+    PermissionDef(
+        "jobs.measurements.correct", C, "Correct recorded odometer readings (supervisor)"
+    ),
     PermissionDef("customers.view", C, "View customers and their contacts"),
     PermissionDef("customers.manage", C, "Add and edit customers and their contacts"),
     # Fleet (docs/DISPATCH.md §2)

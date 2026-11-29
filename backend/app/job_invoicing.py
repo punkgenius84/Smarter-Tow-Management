@@ -8,8 +8,12 @@
   - **routing estimate**: loaded miles from a named routing source
     (``record_routing_estimate``), recorded by dispatch or billing staff.
 
-  Rows are append-only, with one per job and kind. Values are exact decimals (at most
-  3 places, never rounded). Corrections aren't supported yet.
+  Rows are append-only, with one original per job and kind. Values are exact decimals
+  (at most 3 places, never rounded).
+- **Corrections** (owner decision, 2026-11-29). ``correct_odometer_reading`` never
+  overwrites: it adds a row that supersedes the current reading, with a reason. It needs
+  ``jobs.measurements.correct`` (supervisor or owner) and writes a job event plus an audit
+  event. The invoice uses the latest reading and records the full history.
 - **Invoice.** ``issue_invoice`` re-prices the job's current accepted quote using the
   quote's own stored context, rules and schedule versions (never the schedule published
   today). Only the loaded-miles measurement is replaced, by the source the issuer names
@@ -55,9 +59,11 @@ from app.jobs import (
     IdempotencyConflict,
     JobConflict,
     JobError,
+    _audit,
     _bump,
     _company_job,
     _event,
+    _jsonable,
     _request_hash,
     _text,
     _uuid,
@@ -84,6 +90,7 @@ from app.pricing_models import (
 from app.tenant import TenantContext
 
 INVOICE_ISSUE = "pricing.invoice.issue"
+MEASUREMENTS_CORRECT = "jobs.measurements.correct"
 MILES_SOURCES = frozenset({"odometer", "routing_estimate"})
 MAX_LOADED_MILES = Decimal("2000")
 MAX_ODOMETER = Decimal("9999999.999")
@@ -129,13 +136,33 @@ def _towing_job(job: Job) -> None:
         )
 
 
-def _measurements(db: Session, job: Job) -> dict[str, JobMeasurement]:
-    rows = db.scalars(
-        select(JobMeasurement).where(
-            JobMeasurement.company_id == job.company_id, JobMeasurement.job_id == job.id
+def _all_measurements(db: Session, job: Job) -> list[JobMeasurement]:
+    return list(
+        db.scalars(
+            select(JobMeasurement).where(
+                JobMeasurement.company_id == job.company_id, JobMeasurement.job_id == job.id
+            )
         )
     )
-    return {row.kind: row for row in rows}
+
+
+def _current(rows: list[JobMeasurement]) -> dict[str, JobMeasurement]:
+    """The current row per kind: the one no correction supersedes."""
+    superseded = {row.supersedes_id for row in rows if row.supersedes_id is not None}
+    return {row.kind: row for row in rows if row.id not in superseded}
+
+
+def _measurements(db: Session, job: Job) -> dict[str, JobMeasurement]:
+    return _current(_all_measurements(db, job))
+
+
+def _history(rows: list[JobMeasurement], current: JobMeasurement) -> list[JobMeasurement]:
+    """The correction chain ending at ``current``, oldest (the original) first."""
+    by_id = {row.id: row for row in rows}
+    chain = [current]
+    while chain[-1].supersedes_id is not None:
+        chain.append(by_id[chain[-1].supersedes_id])
+    return list(reversed(chain))
 
 
 def current_invoice(db: Session, job: Job) -> PricingSnapshot | None:
@@ -174,7 +201,8 @@ def _store_measurement(
             return existing  # a retry of the same entry: nothing is recorded twice
         raise JobConflict(
             f"This job already has a {kind.value.replace('_', ' ')} recorded "
-            f"({existing.value}). Corrections aren't supported yet."
+            f"({existing.value}). A supervisor or owner can correct it "
+            f"({MEASUREMENTS_CORRECT}); it's never overwritten."
         )
     row = JobMeasurement(
         company_id=actor.company_id,
@@ -191,7 +219,7 @@ def _store_measurement(
             db.add(row)
             db.flush()
     except IntegrityError as exc:
-        if "uq_measurement_job_kind" in str(exc.orig):
+        if "uq_measurement_original_per_kind" in str(exc.orig):
             raise JobConflict(f"Someone just recorded the {kind.value}; reload.") from exc
         raise
     _event(
@@ -289,6 +317,96 @@ def record_odometer_reading(
     )
 
 
+def correct_odometer_reading(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    stage: str,
+    corrects_id: UUID,
+    reading: Any,
+    reason: str,
+) -> JobMeasurement:
+    """Correct the current odometer reading for a stage (supervisor or owner).
+
+    Never overwrites: adds a row that supersedes ``corrects_id``, which must be the stage's
+    current reading (otherwise someone corrected it first: ``JobConflict``). Records the
+    new value, the reason, who and when, as a ``measurement_corrected`` job event and an
+    audit event. Not allowed once the job is invoiced, and not for routing estimates.
+    """
+    require_permission(db, actor, MEASUREMENTS_CORRECT)
+    kind = _STAGES.get(stage)
+    if kind is None:
+        raise JobError("stage must be 'loaded' or 'at_dest'.")
+    target = _uuid(corrects_id, "corrects_id")
+    value = _exact(reading, "reading", maximum=MAX_ODOMETER)
+    cleaned_reason = _text(reason, "reason", max_len=500, required=True)
+    job = _company_job(db, actor, job_id, lock=True)
+    _towing_job(job)
+    _not_invoiced(db, job)
+    if JobStatus(job.status) in _CLOSED_WITHOUT_SERVICE:
+        raise JobError(f"The job is {job.status}; there's nothing to bill.")
+    current = _measurements(db, job)
+    existing = current.get(kind.value)
+    if existing is None:
+        raise JobError(f"There's no {stage} odometer reading to correct; record one instead.")
+    if existing.id != target:
+        raise JobConflict(
+            "That reading has already been corrected (or isn't this stage's reading). "
+            "Reload and correct the current one."
+        )
+    if existing.value == value:
+        raise JobError("The corrected reading is the same as the current one.")
+    other = current.get(
+        (
+            MeasurementKind.ODOMETER_AT_DEST
+            if kind is MeasurementKind.ODOMETER_LOADED
+            else MeasurementKind.ODOMETER_LOADED
+        ).value
+    )
+    if other is not None:
+        if kind is MeasurementKind.ODOMETER_LOADED:
+            _odometer_miles(value, other.value)
+        else:
+            _odometer_miles(other.value, value)
+    row = JobMeasurement(
+        company_id=actor.company_id,
+        job_id=job.id,
+        kind=kind.value,
+        value=value,
+        supersedes_id=existing.id,
+        correction_reason=cleaned_reason,
+        recorded_by_user_id=actor.user_id,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError as exc:
+        if "uq_measurement_superseded_once" in str(exc.orig):
+            raise JobConflict("Someone just corrected this reading; reload.") from exc
+        raise
+    details = {
+        "measurement_id": row.id,
+        "kind": kind.value,
+        "corrects_id": existing.id,
+        "old_value": existing.value,
+        "new_value": value,
+        "reason": cleaned_reason,
+    }
+    _event(db, actor, job, JobEventType.MEASUREMENT_CORRECTED, details)
+    _audit(
+        db,
+        actor,
+        "jobs.measurement_corrected",
+        "job_measurement",
+        row.id,
+        **_jsonable({**details, "job_id": job.id}),
+    )
+    db.flush()
+    return row
+
+
 def record_routing_estimate(
     db: Session,
     actor: TenantContext,
@@ -332,7 +450,7 @@ def _odometer_miles(loaded: Decimal, at_dest: Decimal) -> Decimal:
     return miles
 
 
-def _reading(row: JobMeasurement) -> dict[str, Any]:
+def _row(row: JobMeasurement) -> dict[str, Any]:
     return {
         "measurement_id": str(row.id),
         "value": str(row.value),
@@ -340,14 +458,22 @@ def _reading(row: JobMeasurement) -> dict[str, Any]:
         "recorded_at": row.recorded_at.isoformat(),
         "reported_at": row.reported_at.isoformat() if row.reported_at else None,
         "on_behalf_reason": row.on_behalf_reason,
+        "supersedes_id": str(row.supersedes_id) if row.supersedes_id else None,
+        "correction_reason": row.correction_reason,
     }
+
+
+def _reading(rows: list[JobMeasurement], current: JobMeasurement) -> dict[str, Any]:
+    """The current reading, plus every earlier value it corrected (oldest first)."""
+    return {**_row(current), "history": [_row(r) for r in _history(rows, current)[:-1]]}
 
 
 def _final_loaded_miles(
     db: Session, job: Job, miles_source: str
 ) -> tuple[Measurement, dict[str, Any]]:
     """Loaded miles from exactly the named source, plus its provenance for the snapshot."""
-    rows = _measurements(db, job)
+    every = _all_measurements(db, job)
+    rows = _current(every)
     if miles_source == "odometer":
         loaded = rows.get(MeasurementKind.ODOMETER_LOADED.value)
         at_dest = rows.get(MeasurementKind.ODOMETER_AT_DEST.value)
@@ -361,7 +487,10 @@ def _final_loaded_miles(
         provenance = {
             "value": str(miles),
             "source": "odometer",
-            "odometer": {"loaded": _reading(loaded), "at_dest": _reading(at_dest)},
+            "odometer": {
+                "loaded": _reading(every, loaded),
+                "at_dest": _reading(every, at_dest),
+            },
         }
         return Measurement(miles, "odometer"), provenance
     estimate = rows.get(MeasurementKind.ROUTING_ESTIMATE.value)
@@ -373,7 +502,7 @@ def _final_loaded_miles(
     provenance = {
         "value": str(estimate.value),
         "source": "routing_estimate",
-        "routing_estimate": {**_reading(estimate), "provider": estimate.provider},
+        "routing_estimate": {**_reading(every, estimate), "provider": estimate.provider},
     }
     return Measurement(estimate.value, "routing_estimate"), provenance
 
@@ -708,6 +837,9 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
         row = rows.get(entry["measurement_id"])
         if row is None or row.kind != kind.value or str(row.value) != entry["value"]:
             raise SnapshotMismatch(f"The invoice's {kind.value} doesn't match the recorded row.")
+        recorded = [_row(r) for r in _history(list(rows.values()), row)[:-1]]
+        if not same(entry.get("history"), recorded):
+            raise SnapshotMismatch(f"The invoice's {kind.value} correction history doesn't match.")
         return row.value
 
     if provenance["source"] == "odometer":
@@ -725,7 +857,9 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
 
 __all__ = [
     "INVOICE_ISSUE",
+    "MEASUREMENTS_CORRECT",
     "MILES_SOURCES",
+    "correct_odometer_reading",
     "current_invoice",
     "issue_invoice",
     "quote_deltas",

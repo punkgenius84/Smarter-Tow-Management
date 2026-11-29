@@ -147,6 +147,7 @@ class JobEventType(enum.StrEnum):
     QUOTE_ACCEPTED = "quote_accepted"  # step 5a
     MEASUREMENT_RECORDED = "measurement_recorded"  # step 5b
     INVOICE_ISSUED = "invoice_issued"  # step 5b
+    MEASUREMENT_CORRECTED = "measurement_corrected"  # 5b follow-up
 
 
 def _in(column: str, values) -> str:
