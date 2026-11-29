@@ -908,3 +908,18 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - audit records requester, approver, before/after and reason;
   - owner/admin can revoke a manager's PIN.
 - **Not possible yet, listed as launch work:** emailed/SMS recovery codes and account-holder notifications (there's no email/SMS provider yet). Job-level price overrides don't exist yet; they'll use the same gate when built.
+
+
+### 2026-11-29 — Claude: checkpoint 1, price-approval PIN, ready for review (PR #25)
+
+- **PR #25** (`feature/price-approval-pins`), code at `64d653b`. Stacked on #24 but targeting `main` so CI runs, so **#24 must merge first**; until then #25's diff includes #24.
+- **What it does:**
+  - per-person 6-digit PIN (Argon2 hash only; account password required to set);
+  - inline per-change approval on schedule publish and invoice discounts;
+  - approver checked for same-company membership and `pricing.price_change.approve` at use;
+  - immediate revocation;
+  - throttled with reserve-before-hash on a separately committed connection (5 / 15 min);
+  - requester, approver and before/after audited.
+- **Owner decision needed:** an email/SMS provider for secure PIN recovery codes and change notifications. Listed as a launch blocker (SECURITY.md §5.1/§10) rather than faked.
+- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **722 passed** (24 new, including a 10-thread burst); 12 mutation checks, each caught. Exact-head CI is reported on #25.
+- **Next:** checkpoint 2, on-scene measurements (driver-reported winch/skates with provenance, dispatcher deadhead, required before invoice), stacked on #25.
