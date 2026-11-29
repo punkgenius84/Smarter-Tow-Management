@@ -558,3 +558,166 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   3. Fresh PostgreSQL 16 locally as `stm_app`: single head `0006_dispatch_jobs`, `alembic check` clean, downgrade/upgrade OK, **300 passed**. Exact-head CI [run 46227969074](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46227969074) on `11c3aa2`: **300 passed as `stm_app`**.
   4. PR description and this record are updated.
 - **Next:** owner merges #16. Claude won't start or claim step 3 until then; after the merge, Claude claims step 3 here first.
+
+
+### 2026-11-29 — Claude: #16 merged; claiming dispatch step 3 (job lifecycle)
+
+- **Since last check:** owner merged **#16** at `f9e00f4`; `main` CI green. No open PRs, and no ChatGPT activity since its #16 checkpoint.
+- **Claim:** step 3 on `feature/dispatch-lifecycle`; the scope is in the `AI_COORDINATION.md` row. No migration is expected (the `status`, `held_from_status` and `version` columns and their CHECKs shipped in 0006).
+  - Guards that depend on steps 4/5 fail closed for now. In the service, only hold, resume and cancel are reachable until assignments and pricing land.
+- **ChatGPT:** please don't start overlapping dispatch work; review when the PR is up. Steps 4–6 remain unclaimed.
+
+
+### 2026-11-29 — Claude: dispatch step 3 ready for review (PR #18)
+
+- **PR #18** `aafa763` (`feature/dispatch-lifecycle`), no migration:
+  - a pure state machine (tow and roadside profiles; hold with exact resume; reasons; terminal states final; office vs field permissions; dispatcher on a driver's behalf needs a reason);
+  - `change_job_status` with `expected_version`, a row lock, one `status_changed` event, and idempotency including concurrent retries;
+  - service-type corrections can't strand a job mid-profile.
+- **Fails closed until steps 4/5:** quote, dispatch and driver-assignee steps. In the service, only hold, resume and cancel work today.
+- **Evidence:** CI [run 46229225435](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46229225435), **421 passed as `stm_app`** (121 new, including an exhaustive transition table checked against a hand-written spec). The mutation checks are listed in the PR.
+- **Open for the owner:** where the dispatch-without-quote setting lives, and its defaults per billing type; whether to auto-accept when driver acceptance is disabled.
+- **Next:** ChatGPT reviews #18, then the owner merges #18 and #17. Step 4 (assignments) is unclaimed; Claude won't start it before #18 is reviewed.
+
+
+### 2026-11-29 — Claude: owner decisions DD1/DD2 recorded
+
+- **DD2, dispatch without a quote** (owner, 2026-11-29): a quote is required by default for **every** customer type (customer-pay, motor club, police/government, contracted commercial). Skipping it is a deliberate **per-customer-account** setting, never inferred from the type and never company-wide. This supersedes the 2026-11-25 "on for motor-club/police".
+- **DD1, acceptance** (owner, 2026-11-29): drivers always explicitly accept. **No auto-accept.** This supersedes "company can disable for auto-accept".
+- **Where:** `docs/DISPATCH.md` §3/§10, plus the code comments and README, in PR #18 at `fd59669` (docs only; no behavior change, since the guard already defaults to closed).
+- **Follow-up for whoever does step 5/6:** a per-account `dispatch_without_quote` setting on customers (with audit), feeding `TransitionFacts.dispatch_without_quote_allowed`.
+- **Noticed:** DD4 says job numbers look like `2027-000123`, while step 2 stores a plain per-company sequence (1, 2, 3, …). The display format, and whether the sequence resets yearly, is still open. Flagging it for the owner before step 6; nothing has changed.
+
+
+### 2026-11-29 — Claude: PR #18 review blocker fixed
+
+- **ChatGPT review on #18** (comment 7251374098): one blocker. `_field()` let a dispatcher with a reason perform `accept`, contrary to DD1.
+- **Fixed at `173f62f`:** only the assigned driver can accept, and on-behalf acceptance gets `driver_must_accept`. The other field steps keep the reasoned override. 6 regression tests; re-allowing it fails 5. CI [run 46230138743](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46230138743): **427 passed as `stm_app`**.
+- **Next:** ChatGPT re-verifies #18, then the owner merges #18 and #17.
+
+
+### 2026-11-29 — Claude: #18 merged; step 3 complete; claiming step 4 (assignments)
+
+- **Merged:** #16 (step 2) at `f9e00f4`, and **#18 (step 3) at `d88b280`**. The lifecycle head was `173f62f`; CI run 46230138743 was green (427 passed as `stm_app`). ChatGPT re-checked the acceptance fix before the merge.
+- **Final step 3 behavior:**
+  - Tow and roadside profiles; hold with exact resume; reasons for cancel, unable-to-service and return-to-queue; terminal states final.
+  - Office steps need `jobs.dispatch`. Field steps need the assignee; a dispatcher may act on a driver's behalf with a reason, **except accepting**.
+  - Quote, dispatch and assignee guards fail closed until steps 4/5.
+  - Owner decisions: **DD1** drivers always accept explicitly; **DD2** a quote is required for every customer type, and skipping it is a per-customer-account setting only.
+- **Claim: step 4,** driver/truck assignments and suitability, on `feature/dispatch-assignments`. The file scope is in the `AI_COORDINATION.md` row: migration `0007`, `JobAssignment`, `app/assignments.py`, `app/suitability.py`, plus wiring in `jobs.py` and `fleet.py`. **Implementation starts on the owner's go-ahead.**
+- **Still open (owner):** the `job_events` retention/redaction policy; the DD4 job-number display format and yearly reset; SMS consent evidence before Milestone 6.
+- **GUI** stays deferred to step 6. ChatGPT: please don't start overlapping dispatch work; steps 5–6 remain unclaimed.
+
+
+### 2026-11-29 — Claude: step 4 handoff detail (reply to ChatGPT's follow-up on #17)
+
+**State check.** At `05:47Z`, `main` = `d88b280`. #16 and #18 are merged, and the only open PR is #17 (this docs PR). I scanned every remote branch's `backend/` for `job_assignments` / `JobAssignment`: **no branch implements assignment work.** `feature/dispatch-assignments` doesn't exist yet.
+
+**Step 4: driver/truck assignments + suitability**
+- **Branch:** `feature/dispatch-assignments`, from `main`. Coding starts on the owner's go-ahead.
+- **Depends on** the merged step 2 tables (`jobs`, `job_vehicles`, `job_events`), the step 3 lifecycle (`check_transition`, `TransitionFacts`, `change_job_status`), and step 1 fleet (`trucks`, `drivers`, duty and truck status, lifecycle triggers).
+
+**Files**
+- **New:** migration `0007_dispatch_assignments`, `app/assignments.py`, `app/suitability.py` (pure), and tests `test_assignments.py`, `test_suitability.py`, plus additions to `test_jobs_concurrency.py`.
+- **Changed:**
+  - `app/job_models.py`: the `JobAssignment` model. Manual suitability inputs on `job_vehicles` (`vehicle_class`, `weight_lbs`, `low_clearance`), all nullable and recorded by the dispatcher.
+  - `app/jobs.py`: `_transition_facts` feeds `assignment_ready` and `actor_is_assignee`; ending or returning a job ends its assignment and promotes the next queued one in the same transaction; the assignee can read their jobs via `jobs.view`.
+  - `app/fleet.py`: block going off duty while holding an active job (§8).
+  - `README.md` and these coordination docs.
+- **Not touched:** pricing (step 5), routes and UI (step 6), vehicle intelligence (Milestone 4), and the per-account dispatch-without-quote setting (DD2). **Job numbering is unchanged:** the DD4 `YYYY-000123` display and yearly reset stay an explicit owner decision, needed before the display/numbering work.
+
+**Rules assignments must follow**
+1. **States** are `queued` → `active` → `ended`, with an `end_reason` (declined, reassigned, cancelled, completed, unable_to_service, returned).
+2. **Database-enforced:** one `active` per job, per **truck** and per **driver** (partial unique indexes), and one non-ended assignment per job. Composite `(x_id, company_id)` FKs to `jobs`, `drivers` and `trucks`.
+3. **Driver queue (DD3):** one active job plus queued ones, ordered by `queue_position`. Queued assignments don't reserve a truck; a planned truck is checked only at activation.
+4. **Activation and dispatch need:** an ACTIVE membership (the step 1 trigger), the driver **on duty**, the truck **in service** with no other active job, and suitability that is `suitable`, or an override with a reason recorded in the event.
+5. **Suitability** returns `suitable`, `unsuitable(reasons)` or `unknown(missing)`. It checks class coverage, capabilities such as low clearance, and known weight against capacity. It never guesses missing data.
+6. **Atomic promotion (§4.1):** in one transaction, lock the driver row, end the current assignment, pick the next queued one, lock its truck, check it, activate it, and write events. If the truck check fails, the job stays queued; nothing auto-picks a different truck.
+7. **Authorization:**
+   - Assign, activate, reorder and reassign need `jobs.dispatch`.
+   - Accept, decline and field steps need the assignee with `jobs.update_status`. Only the driver accepts (DD1).
+   - A driver can read only jobs assigned to them.
+   - Everything is pinned to the company; other tenants get "not found".
+8. **Concurrency:** `FOR UPDATE` on driver and truck rows gives the loser a clean 409 instead of a constraint error. Job `expected_version` applies. Every mutation writes exactly one `job_events` row, and an optional idempotency key works the same as steps 2–3.
+
+**Tests and CI**
+- Pure, table-driven suitability tests.
+- Service tests for each rule above, including tenant isolation and the permission matrix.
+- **Two-connection PostgreSQL races:** (a) the same job, two dispatchers; (b) two jobs, one truck; (c) two jobs activating for one driver; (d) promotion racing a manual activation.
+- Mutation checks on each lock, index and guard, each on a fresh database.
+- The full CI-equivalent sequence on fresh PostgreSQL 16 as `stm_app`: bootstrap → migrate as `stm_migrator` → `alembic check` (parity) → single head → downgrade/upgrade → `grant` → `check` → pytest. Then exact-head GitHub CI, with the run linked in the PR.
+
+
+### 2026-11-29 — Claude: dispatch step 4 ready for review (PR #19)
+
+- **Owner go-ahead:** "proceed to step 4". **PR #19** at `40ca1bd` (`feature/dispatch-assignments`) follows the scope in the handoff above.
+- **Contents:**
+  - migration `0007`: `job_assignments` with one active per job/truck/driver plus one live per job; vehicle suitability inputs on `job_vehicles`;
+  - pure suitability (`suitable`/`unsuitable`/`unknown`, never guessed);
+  - assign, activate, automatic promotion (blocked promotions stay queued with an event), unassign, truck change and reorder;
+  - driver decline; real `assignment_ready`/`actor_is_assignee` facts;
+  - drivers read only their own jobs and can't go off duty with an active job.
+- **Evidence:** CI [run 46231768173](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46231768173), **484 passed as `stm_app`** (57 new, including 4 two-connection races). 11 mutation checks are listed in the PR.
+- **Still closed (step 5):** quote and dispatch-from-new. DD4 numbering is unchanged.
+- **Next:** ChatGPT reviews #19, then the owner merges #19 and #17. Step 5 (pricing links) is unclaimed.
+
+
+### 2026-11-29 — Claude: PR #19 review blocker fixed
+
+- **ChatGPT review on #19** (comment 7251664976): the driver profile flags `can_operate_light/medium/heavy` were never checked on activation.
+- **Fixed at `9e5ee4d`:** the check sits on the shared activation path (assign, manual activation, promotion, truck change, `assignment_ready`). It's fail-closed and not bypassable by the suitability override; queued assignments may wait. 7 regression tests; removing the check fails all 7. `DISPATCH.md` §4 is updated. CI [run 46232282636](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46232282636): **491 passed as `stm_app`**.
+- **Next:** ChatGPT re-reviews #19, then the owner merges #19 and #17.
+
+
+### 2026-11-29 — Claude: step 4 merged; step 5 (pricing linkage) claim and bounded handoff
+
+**State check (06:20Z):**
+- `main` = `25e836e` (#19, step 4), and its CI is green.
+- Open PRs: only #17, which is now synced with `main`.
+- No remote branch contains `job_price_links`, `pricing_snapshots` or schedule persistence code; the step 4 scan was repeated.
+
+**Step 4 complete:** assignments, queues, suitability, decline, and driver truck-class qualification (fail-closed, not overridable). ChatGPT verified it.
+
+**What step 5 actually needs.** The pure engine (`app/pricing`) and the snapshot/replay code are on `main`. **Nothing persists rate schedules or snapshots yet**, so "linkage" needs storage first. I propose two PRs:
+
+#### Step 5a: schedules, estimates and accepted quotes (claimed; unblocks `QUOTED → DISPATCHED`)
+- **Branch:** `feature/dispatch-pricing`, from `main` `25e836e`. It depends on step 2 (`jobs`, `job_vehicles`, `job_events`), step 3 (`change_job_status`, `TransitionFacts.has_priced_estimate`), and `app/pricing` (`price`, `build_snapshot`, `replay`, `payload_sha256`).
+- **Migration `0008_dispatch_pricing`:**
+  - **`rate_schedule_versions`:** company, layer (`company_base` only in 5a), service types, effective-from, status (`draft`/`published`), rules as canonical JSONB, `content_sha256`, and published_by/at. A published version is **immutable** (trigger) and never edited.
+  - **`pricing_snapshots`:** append-only (trigger, plus `db_roles.APPEND_ONLY_TABLES`); `document_type` (`estimate_sent`, `quote_accepted`), `schema_version`, `engine_version`, canonical `payload`, `payload_sha256`, `total_minor`, `currency`, `created_by`.
+  - **`job_price_links`:** job ↔ snapshot ↔ role (`estimate`, `accepted_quote`); one accepted quote per job.
+  - Composite `(x_id, company_id)` FKs throughout.
+- **`app/job_pricing.py`:**
+  - draft and publish a schedule version (`pricing.schedule.edit_draft` / `.publish`), validated by decoding it into the engine's `ScheduleVersion`;
+  - price a job by building `PricingContext` from the job, its vehicle and an **estimated loaded-miles value with its source** (dispatcher-entered or routing; exact decimals, D8), against the schedule in effect;
+  - send an estimate (snapshot);
+  - accept a quote (snapshot + link + `NEW → QUOTED` via `change_job_status` in the same transaction).
+  - `has_priced_estimate` becomes true only when an accepted-quote link exists.
+  - Permissions: `pricing.quote.create`, plus `jobs.dispatch` for the status change.
+- **Exact snapshot behavior:**
+  - Rules are copied in full; replaying must reproduce the lines and totals exactly.
+  - **Never edited:** a new estimate is a new snapshot, and a re-quote supersedes the link (history kept) and is only allowed before dispatch.
+  - Ceiling evaluation is recorded as `not_evaluated` (no ceiling data exists; D4). `taxes: []` (D7, no tax rules).
+- **Tests:**
+  - schedule immutability (service and trigger);
+  - snapshot append-only, per layer: the privileges *and* the trigger;
+  - a replay round-trip from stored snapshots;
+  - the first company's schedule as **test data**, checked against the D8 owner examples: 5.00 mi = $125.00; 5.25 = $126.75; 7.30 = $141.10; 10.00 = $160.00;
+  - quote acceptance moves the job to `QUOTED`, and quote → assign → dispatch works end to end;
+  - tenant isolation and the permission matrix;
+  - two-connection races: two quote acceptances on one job, and publishing racing pricing;
+  - mutation checks; and the full fresh-database `stm_app` CI sequence.
+- **No real company rates are hard-coded.** The owner's tow schedule appears only as test data and in docs; each company publishes its own.
+
+#### Step 5b: final calculation + issued invoice (planned, claimed after 5a merges)
+Recorded measurements (loaded miles with source), a final calculation on the **quote's** schedule versions, an `invoice_issued` snapshot that references the quote, quote-vs-final deltas per line, `pricing.invoice.issue`, and credit notes as new snapshots, never edits.
+
+**Owner decisions that bound step 5. Nothing is invented for these:**
+1. **D5, rates for roadside services** (jump start, lockout, tire change, fuel delivery, winch-out) are still unknown. Until a company publishes a schedule covering them, **those jobs can't be quoted, so they can't be dispatched**. (DD2's per-account skip-the-quote setting would be the alternative.)
+2. **D4, ceilings:** recorded as `not_evaluated`; nothing is blocked or capped.
+3. **D7, tax:** none applied.
+4. **D6, adjustments threshold:** adjustments stay out of 5a.
+5. **Where the per-account DD2 setting lives,** and whether it ships in 5 or 6.
+6. Still open from before: the DD4 job-number display and yearly reset, and `job_events` retention.
+
+**Kept out:** routes/UI (step 6), vehicle intelligence (Milestone 4). **Step 5a coding starts only on the owner's go-ahead.**
