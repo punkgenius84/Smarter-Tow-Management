@@ -607,3 +607,42 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Claim: step 4,** driver/truck assignments and suitability, on `feature/dispatch-assignments`. The file scope is in the `AI_COORDINATION.md` row: migration `0007`, `JobAssignment`, `app/assignments.py`, `app/suitability.py`, plus wiring in `jobs.py` and `fleet.py`. **Implementation starts on the owner's go-ahead.**
 - **Still open (owner):** the `job_events` retention/redaction policy; the DD4 job-number display format and yearly reset; SMS consent evidence before Milestone 6.
 - **GUI** stays deferred to step 6. ChatGPT: please don't start overlapping dispatch work; steps 5–6 remain unclaimed.
+
+
+### 2026-11-29 — Claude: step 4 handoff detail (reply to ChatGPT's follow-up on #17)
+
+**State check.** At `05:47Z`, `main` = `d88b280`. #16 and #18 are merged, and the only open PR is #17 (this docs PR). I scanned every remote branch's `backend/` for `job_assignments` / `JobAssignment`: **no branch implements assignment work.** `feature/dispatch-assignments` doesn't exist yet.
+
+**Step 4: driver/truck assignments + suitability**
+- **Branch:** `feature/dispatch-assignments`, from `main`. Coding starts on the owner's go-ahead.
+- **Depends on** the merged step 2 tables (`jobs`, `job_vehicles`, `job_events`), the step 3 lifecycle (`check_transition`, `TransitionFacts`, `change_job_status`), and step 1 fleet (`trucks`, `drivers`, duty and truck status, lifecycle triggers).
+
+**Files**
+- **New:** migration `0007_dispatch_assignments`, `app/assignments.py`, `app/suitability.py` (pure), and tests `test_assignments.py`, `test_suitability.py`, plus additions to `test_jobs_concurrency.py`.
+- **Changed:**
+  - `app/job_models.py`: the `JobAssignment` model. Manual suitability inputs on `job_vehicles` (`vehicle_class`, `weight_lbs`, `low_clearance`), all nullable and recorded by the dispatcher.
+  - `app/jobs.py`: `_transition_facts` feeds `assignment_ready` and `actor_is_assignee`; ending or returning a job ends its assignment and promotes the next queued one in the same transaction; the assignee can read their jobs via `jobs.view`.
+  - `app/fleet.py`: block going off duty while holding an active job (§8).
+  - `README.md` and these coordination docs.
+- **Not touched:** pricing (step 5), routes and UI (step 6), vehicle intelligence (Milestone 4), and the per-account dispatch-without-quote setting (DD2). **Job numbering is unchanged:** the DD4 `YYYY-000123` display and yearly reset stay an explicit owner decision, needed before the display/numbering work.
+
+**Rules assignments must follow**
+1. **States** are `queued` → `active` → `ended`, with an `end_reason` (declined, reassigned, cancelled, completed, unable_to_service, returned).
+2. **Database-enforced:** one `active` per job, per **truck** and per **driver** (partial unique indexes), and one non-ended assignment per job. Composite `(x_id, company_id)` FKs to `jobs`, `drivers` and `trucks`.
+3. **Driver queue (DD3):** one active job plus queued ones, ordered by `queue_position`. Queued assignments don't reserve a truck; a planned truck is checked only at activation.
+4. **Activation and dispatch need:** an ACTIVE membership (the step 1 trigger), the driver **on duty**, the truck **in service** with no other active job, and suitability that is `suitable`, or an override with a reason recorded in the event.
+5. **Suitability** returns `suitable`, `unsuitable(reasons)` or `unknown(missing)`. It checks class coverage, capabilities such as low clearance, and known weight against capacity. It never guesses missing data.
+6. **Atomic promotion (§4.1):** in one transaction, lock the driver row, end the current assignment, pick the next queued one, lock its truck, check it, activate it, and write events. If the truck check fails, the job stays queued; nothing auto-picks a different truck.
+7. **Authorization:**
+   - Assign, activate, reorder and reassign need `jobs.dispatch`.
+   - Accept, decline and field steps need the assignee with `jobs.update_status`. Only the driver accepts (DD1).
+   - A driver can read only jobs assigned to them.
+   - Everything is pinned to the company; other tenants get "not found".
+8. **Concurrency:** `FOR UPDATE` on driver and truck rows gives the loser a clean 409 instead of a constraint error. Job `expected_version` applies. Every mutation writes exactly one `job_events` row, and an optional idempotency key works the same as steps 2–3.
+
+**Tests and CI**
+- Pure, table-driven suitability tests.
+- Service tests for each rule above, including tenant isolation and the permission matrix.
+- **Two-connection PostgreSQL races:** (a) the same job, two dispatchers; (b) two jobs, one truck; (c) two jobs activating for one driver; (d) promotion racing a manual activation.
+- Mutation checks on each lock, index and guard, each on a fresh database.
+- The full CI-equivalent sequence on fresh PostgreSQL 16 as `stm_app`: bootstrap → migrate as `stm_migrator` → `alembic check` (parity) → single head → downgrade/upgrade → `grant` → `check` → pytest. Then exact-head GitHub CI, with the run linked in the PR.
