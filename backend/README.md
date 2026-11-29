@@ -18,18 +18,19 @@ Authentication configuration:
 - `TRUSTED_ORIGINS`: comma-separated exact origins, including scheme and port where applicable (required for login and state-changing authenticated requests).
 - `COOKIE_SECURE=true`: production default; requires HTTPS. For local HTTP-only development, explicitly set false (the cookie name then changes and is not production-safe).
 - `SESSION_IDLE_MINUTES=30` and `SESSION_ABSOLUTE_HOURS=12`: bounded sliding idle and absolute session lifetimes.
-- `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving shared PostgreSQL login counters.
+- `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving login throttle identifiers.
+- `AUTH_CSRF_KEY`: a separate, independent 32+ character random secret in production; HMAC key for session-bound CSRF tokens.
 - Do not put secrets in source control. Use deployment secret/configuration management.
 
 The authentication foundation exposes:
 - `POST /api/v1/auth/login` — verifies an existing user's Argon2id password hash, issues an opaque HttpOnly cookie, and returns a CSRF token.
-- `GET /api/v1/auth/me` — returns the authenticated user's basic identity.
+- `GET /api/v1/auth/me` — returns the authenticated user's basic identity and current CSRF token. Not read-only: after a CSRF key rotation it updates the session's stored CSRF verifier.
 - `POST /api/v1/auth/tenant` — validates active membership for the requested company; requires `X-CSRF-Token`.
 - `POST /api/v1/auth/logout` — revokes the server-side session; requires `X-CSRF-Token`.
 
 There is deliberately no public signup, password-reset, invitation, or initial administrator bootstrap endpoint. User credentials must be provisioned through a separately reviewed administrative process. Authentication does not imply authorization: operational endpoints must resolve a server-side `TenantContext` and enforce explicit permissions. Do not treat the tenant-selection response as a durable authorization grant.
 
-**Production launch blockers:** MFA for company administrators and platform super-admins, password recovery, deployment-specific CSRF/CORS review, cleanup/retention for expired sessions and rate-limit counters, and a full authorization policy layer are not implemented by this foundation. Shared PostgreSQL account/IP throttling and bounded per-process Argon2 concurrency are included, but production proxy/IP handling and operational thresholds still need review. The API uses the direct ASGI client address and intentionally does not trust arbitrary `X-Forwarded-For`; configure trusted proxy handling at the deployment boundary before relying on per-IP limits. Do not expose production tenant data until these controls and the security release gates in `docs/SECURITY.md` are satisfied.
+**Production launch blockers:** MFA for company administrators and platform super-admins, password recovery, deployment-specific CSRF/CORS review, cleanup/retention for expired sessions and rate-limit counters, and a full authorization policy layer are not implemented by this foundation. Shared PostgreSQL failed-attempt throttling is included: successful logins do not consume the source-IP failure budget, and account-wide progressive delays apply across source IPs without a permanent account lockout. The rate-limit and CSRF HMAC keys are independent. Login attempts reserve account/IP budgets atomically before Argon2; successful credentials refund the reservations and clear only account-specific failure state. The account-wide delay is decided under the account row's lock and each admission is timestamped, so concurrent attempts from many IPs queue instead of passing together. A signed, user-bound, HttpOnly trusted-device cookie bypasses only the account-wide progressive delay; its 30-day lifetime is enforced server-side from a signed issue time, and changing the password revokes every trusted device. Account/IP and source-IP ceilings still apply. Bounded per-process Argon2 concurrency is also included, but production proxy/IP handling and operational thresholds still need review. The API uses the direct ASGI client address and intentionally does not trust arbitrary `X-Forwarded-For`; configure trusted proxy handling at the deployment boundary before relying on per-IP limits. Do not expose production tenant data until these controls and the security release gates in `docs/SECURITY.md` are satisfied.
 
 ## Checks
 
@@ -47,6 +48,15 @@ Each test runs in a transaction that is rolled back, so tests can share one data
 
 `app/pricing/` is a pure calculation package (no database, network, or clock access) implementing the proposed design in `docs/PRICING_ENGINE.md` (ADR-0005): Decimal money with half-up per-line rounding, rule computation types, quantity rounding, timezone/DST-aware time windows, per-charge-code layer resolution, minimum/maximum charges, adjustments, and hashed snapshots with replay verification. Regulatory rate ceilings and tax are intentionally not implemented yet (pending owner decisions D4/D7). Its tests (`tests/pricing/`) need no database.
 
+
+### Authentication throttling secrets
+
+Production deployments must configure two independent random secrets, each at least 32 characters:
+
+- `AUTH_RATE_LIMIT_KEY` — HMAC key for privacy-preserving login throttle identifiers.
+- `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens and signing trusted-device cookies.
+
+Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
 ## Authorization service
 
 `app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):
