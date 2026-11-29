@@ -1,14 +1,13 @@
 """Fleet: trucks and driver profiles (dispatch step 1).
 
-down_revision points at the latest merged migration. If another migration (e.g. PR #10's
-0004) merges first, update down_revision to its ID so the chain stays linear.
+Follows 0004_auth_last_attempt (PR #10, merged 2026-11-29), keeping the chain linear.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0005_dispatch_fleet"
-down_revision = "0003_auth_rate_limits"
+down_revision = "0004_auth_last_attempt"
 branch_labels = None
 depends_on = None
 
