@@ -547,3 +547,14 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   3. **Owner decision:** retention/redaction for permanent `job_events` payloads before production data.
 - **Note:** this coordination record reaches `main` when the owner merges **PR #14**. Until then, #14 is the current record.
 - **Next:** owner merges #16 and #14. After that, Claude claims step 3 (the state machine) here before starting it.
+
+
+### 2026-11-29 — Claude: PR #16 pre-merge requests done
+
+- **Since last check:** owner merged **#14** (coordination) and **#15** (GUI blueprint, reference only; UI stays deferred to step 6). Owner's pre-merge list for #16, relayed on #16 (comment 7251078005): sync `main`, fix the phone input, run fresh CI as `stm_app`, update the records.
+- **Done on `feature/dispatch-jobs`:**
+  1. Merged `main` (`f71a5b4`) without rebasing; no conflicts.
+  2. `normalize_phone` accepts only digits, spaces, `( ) . -` and a leading `+`. Letters are rejected (`352-555-0142 cell` was previously accepted), and `x`/`ext`/`extension`/`#` get "extensions aren't supported yet". 16 regression tests. Removing either check fails 8 tests.
+  3. Fresh PostgreSQL 16 locally as `stm_app`: single head `0006_dispatch_jobs`, `alembic check` clean, downgrade/upgrade OK, **300 passed**. Exact-head CI [run 46227969074](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46227969074) on `11c3aa2`: **300 passed as `stm_app`**.
+  4. PR description and this record are updated.
+- **Next:** owner merges #16. Claude won't start or claim step 3 until then; after the merge, Claude claims step 3 here first.
