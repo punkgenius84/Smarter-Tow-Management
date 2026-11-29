@@ -152,12 +152,14 @@ def create_driver_profile(
     can_operate_heavy: bool = False,
 ) -> Driver:
     require_permission(db, actor, FLEET_MANAGE)
+    # Lock the membership so a concurrent suspension can't commit between this check
+    # and the insert (the database trigger enforces the same rule as a backstop).
     membership = db.scalar(
         scope_to_company(
             select(CompanyMembership).where(CompanyMembership.id == membership_id),
             CompanyMembership,
             actor,
-        )
+        ).with_for_update()
     )
     if membership is None:
         raise FleetError("Membership not found in this company.")
@@ -205,11 +207,15 @@ def set_duty_status(
         require_permission(db, actor, FLEET_MANAGE)
     new_status = _enum(status, DutyStatus, "duty status")
     if new_status == DutyStatus.ON_DUTY.value:
+        # Same lock order as a suspension (membership, then driver). A suspension that
+        # commits later takes the driver off duty via the database trigger.
         membership_status = db.scalar(
-            select(CompanyMembership.status).where(
+            select(CompanyMembership.status)
+            .where(
                 CompanyMembership.id == driver.membership_id,
                 CompanyMembership.company_id == actor.company_id,
             )
+            .with_for_update()
         )
         if membership_status != MembershipStatus.ACTIVE.value:
             raise FleetError("Only drivers with an active membership can go on duty.")

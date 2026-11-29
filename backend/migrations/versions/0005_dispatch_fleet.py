@@ -98,9 +98,70 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_drivers_company_id", "drivers", ["company_id"])
+    # Lifecycle invariant, enforced by the database for every write path (service, a
+    # future suspension API, raw SQL): a driver profile can only be created for, and
+    # only go on duty under, an ACTIVE membership; and a membership leaving ACTIVE
+    # takes its driver off duty in the same transaction. Lock order is always
+    # membership row → driver row (the service locks the membership FOR UPDATE first).
+    op.execute(DRIVER_GUARD_SQL)
+    op.execute(
+        "CREATE TRIGGER drivers_require_active_membership "
+        "BEFORE INSERT OR UPDATE OF duty_status, membership_id, company_id ON drivers "
+        "FOR EACH ROW EXECUTE FUNCTION drivers_require_active_membership()"
+    )
+    op.execute(MEMBERSHIP_OFF_DUTY_SQL)
+    op.execute(
+        "CREATE TRIGGER memberships_inactive_driver_off_duty "
+        "AFTER UPDATE OF status ON company_memberships "
+        "FOR EACH ROW WHEN (NEW.status <> 'active') "
+        "EXECUTE FUNCTION memberships_inactive_driver_off_duty()"
+    )
+
+
+DRIVER_GUARD_SQL = """
+CREATE FUNCTION drivers_require_active_membership() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    member_status text;
+BEGIN
+    IF TG_OP = 'UPDATE' AND NEW.duty_status <> 'on_duty'
+       AND NEW.membership_id = OLD.membership_id AND NEW.company_id = OLD.company_id THEN
+        RETURN NEW;  -- going (or staying) off duty is always allowed
+    END IF;
+    -- FOR SHARE conflicts with a concurrent status UPDATE, so a suspension and this
+    -- write serialize; the FK's own FOR KEY SHARE lock would not.
+    SELECT status INTO member_status FROM company_memberships
+     WHERE id = NEW.membership_id AND company_id = NEW.company_id
+       FOR SHARE;
+    IF member_status IS DISTINCT FROM 'active' THEN
+        RAISE EXCEPTION 'driver requires an active company membership'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+"""
+
+MEMBERSHIP_OFF_DUTY_SQL = """
+CREATE FUNCTION memberships_inactive_driver_off_duty() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE drivers SET duty_status = 'off_duty'
+     WHERE membership_id = NEW.id AND company_id = NEW.company_id
+       AND duty_status = 'on_duty';
+    RETURN NULL;
+END;
+$$;
+"""
 
 
 def downgrade() -> None:
+    op.execute(
+        "DROP TRIGGER IF EXISTS memberships_inactive_driver_off_duty ON company_memberships"
+    )
+    op.execute("DROP FUNCTION IF EXISTS memberships_inactive_driver_off_duty()")
+    op.execute("DROP TRIGGER IF EXISTS drivers_require_active_membership ON drivers")
+    op.execute("DROP FUNCTION IF EXISTS drivers_require_active_membership()")
     op.drop_index("ix_drivers_company_id", table_name="drivers")
     op.drop_table("drivers")
     op.drop_index("ix_trucks_company_id", table_name="trucks")
