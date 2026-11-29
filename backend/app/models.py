@@ -392,7 +392,8 @@ class AuthRateLimit(Base):
 
     __tablename__ = "auth_rate_limits"
     __table_args__ = (
-        CheckConstraint("attempts > 0", name="ck_auth_rate_limits_attempts_positive"),
+        CheckConstraint("attempts >= 0", name="ck_auth_rate_limits_attempts_positive"),
+        CheckConstraint("pending_attempts >= 0", name="ck_auth_rate_limits_pending_nonnegative"),
         Index("ix_auth_rate_limits_window_started_at", "window_started_at"),
     )
 
@@ -400,4 +401,6 @@ class AuthRateLimit(Base):
     window_started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    last_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(nullable=False)
+    pending_attempts: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))

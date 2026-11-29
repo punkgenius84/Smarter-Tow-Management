@@ -37,7 +37,10 @@ COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
+CSRF_KEY = os.getenv("AUTH_CSRF_KEY", "local-development-csrf-signing-key")
 PREAUTH_COOKIE_NAME = "__Host-stm_pre_auth_csrf" if COOKIE_SECURE else "stm_pre_auth_csrf"
+TRUSTED_DEVICE_COOKIE_NAME = "__Host-stm_trusted_device" if COOKIE_SECURE else "stm_trusted_device"
+TRUSTED_DEVICE_MAX_AGE = 30 * 24 * 60 * 60
 HASH_SEMAPHORE = threading.BoundedSemaphore(4)
 TRUSTED_ORIGINS = {
     origin.strip().rstrip("/")
@@ -45,11 +48,15 @@ TRUSTED_ORIGINS = {
     if origin.strip()
 }
 if APP_ENV == "production" and (
-    not COOKIE_SECURE or not TRUSTED_ORIGINS or len(RATE_LIMIT_KEY) < 32
+    not COOKIE_SECURE
+    or not TRUSTED_ORIGINS
+    or len(os.getenv("AUTH_RATE_LIMIT_KEY", "")) < 32
+    or len(os.getenv("AUTH_CSRF_KEY", "")) < 32
+    or hmac.compare_digest(RATE_LIMIT_KEY, CSRF_KEY)
 ):
     raise RuntimeError(
         "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
-        "and a 32+ character AUTH_RATE_LIMIT_KEY."
+        "and separate 32+ character AUTH_RATE_LIMIT_KEY and AUTH_CSRF_KEY values."
     )
 
 
@@ -105,62 +112,164 @@ def _rate_limit_key(value: str) -> str:
     return hmac.new(RATE_LIMIT_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
 
 
-def _record_login_attempt(db: Session, *, email: str, client_ip: str) -> None:
-    """Atomically count account and source-IP attempts in a shared PostgreSQL window."""
-    db.execute(
-        delete(AuthRateLimit).where(
-            AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
-        )
+def _csrf_token_for_session(session_id: UUID) -> str:
+    """Derive a recoverable, session-bound CSRF token with its own signing key."""
+    return hmac.new(
+        CSRF_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
+    ).hexdigest()
+
+
+def _throttle_error(retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail="Too many login attempts. Try again later.",
+        headers={"Retry-After": str(max(1, retry_after))},
     )
-    # Per-account-and-IP throttling avoids letting one hostile source lock out an
-    # employee across the whole company. The independent IP ceiling still bounds
-    # password spraying across many accounts from the same source.
-    keys = [
-        (_rate_limit_key(f"account-ip:{email}:{client_ip}"), 10),
-        (_rate_limit_key(f"ip:{client_ip}"), 30),
-    ]
-    exceeded = False
-    for key_hash, limit in keys:
+
+
+def _login_rate_limit_keys(email: str, client_ip: str) -> dict[str, str]:
+    return {
+        "account_ip": _rate_limit_key(f"account-ip:{email}:{client_ip}"),
+        "ip": _rate_limit_key(f"ip:{client_ip}"),
+        "account": _rate_limit_key(f"account:{email}"),
+    }
+
+
+def _reserve_login_attempt(
+    db: Session, *, email: str, client_ip: str, trusted_device: bool
+) -> dict[str, str]:
+    """Atomically reserve all throttle budgets before expensive password hashing.
+
+    The admit/reject decision is made **inside** the transaction that upserted the rows,
+    while PostgreSQL still holds their row locks, and every admission stamps the
+    account row's ``last_attempt_at``. Concurrent logins for one account therefore queue
+    on that row and each sees the previous admission, so a parallel burst (even spread
+    across source IPs) can't all pass the account-wide progressive delay together.
+    A rejected request rolls back its own increments and consumes no budget.
+    """
+    keys = _login_rate_limit_keys(email, client_ip)
+    db.execute(delete(AuthRateLimit).where(
+        AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
+    ))
+    rows = {}
+    # Fixed key order (dict insertion order) keeps lock acquisition order consistent.
+    for label, key_hash in keys.items():
         expired = AuthRateLimit.window_started_at < func.now() - text("interval '15 minutes'")
         statement = (
             pg_insert(AuthRateLimit)
-            .values(key_hash=key_hash, window_started_at=func.now(), attempts=1)
+            .values(key_hash=key_hash, window_started_at=func.now(), last_attempt_at=func.now(),
+                    attempts=0, pending_attempts=1)
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key_hash],
                 set_={
                     "window_started_at": case(
                         (expired, func.now()), else_=AuthRateLimit.window_started_at
                     ),
-                    "attempts": case((expired, 1), else_=AuthRateLimit.attempts + 1),
+                    "attempts": case((expired, 0), else_=AuthRateLimit.attempts),
+                    "pending_attempts": case(
+                        (expired, 1), else_=AuthRateLimit.pending_attempts + 1
+                    ),
                 },
             )
-            .returning(AuthRateLimit.attempts)
+            .returning(AuthRateLimit.attempts, AuthRateLimit.pending_attempts,
+                       AuthRateLimit.window_started_at, AuthRateLimit.last_attempt_at)
         )
-        attempts = db.execute(statement).scalar_one()
-        exceeded = exceeded or attempts > limit
+        rows[label] = db.execute(statement).one()
+    now = db.scalar(select(func.clock_timestamp()))
+    for label, limit in (("account_ip", 10), ("ip", 30)):
+        attempts, pending, window_started, _ = rows[label]
+        if attempts + pending > limit:
+            db.rollback()
+            remaining = int((window_started + timedelta(minutes=15) - now).total_seconds())
+            raise _throttle_error(max(1, remaining))
+    attempts, pending, _window_started, last_attempt = rows["account"]
+    # ``pending`` includes this request; earlier in-flight attempts count too.
+    if not trusted_device and attempts + pending > 5:
+        delay = min(2 ** min(max(attempts + pending - 5, 1), 8), 300)
+        retry_at = last_attempt + timedelta(seconds=delay)
+        if retry_at > now:
+            db.rollback()
+            raise _throttle_error(int((retry_at - now).total_seconds() + 0.999))
+    db.execute(
+        update(AuthRateLimit)
+        .where(AuthRateLimit.key_hash == keys["account"])
+        .values(last_attempt_at=func.clock_timestamp())
+    )
     db.commit()
-    if exceeded:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Try again later.",
-            headers={"Retry-After": "900"},
-        )
+    return keys
 
 
-
-def _clear_login_attempts(db: Session, *, email: str, client_ip: str) -> None:
-    # A successful login may clear only this account/IP pair. Never clear the
-    # shared IP counter: otherwise a valid account becomes a password-spray bypass.
-    pair_hash = _rate_limit_key(f"account-ip:{email}:{client_ip}")
-    db.execute(delete(AuthRateLimit).where(AuthRateLimit.key_hash == pair_hash))
+def _release_login_reservation(db: Session, keys: dict[str, str]) -> None:
+    db.execute(update(AuthRateLimit).where(
+        AuthRateLimit.key_hash.in_(keys.values())
+    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0)))
+    db.execute(delete(AuthRateLimit).where(
+        AuthRateLimit.key_hash.in_(keys.values()), AuthRateLimit.attempts == 0,
+        AuthRateLimit.pending_attempts == 0,
+    ))
     db.commit()
 
 
-def _csrf_token_for_session(session_id: UUID) -> str:
-    """Derive a recoverable, session-bound CSRF token without storing plaintext."""
-    return hmac.new(
-        RATE_LIMIT_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
-    ).hexdigest()
+def _finalize_failed_login(db: Session, keys: dict[str, str]) -> None:
+    db.execute(update(AuthRateLimit).where(
+        AuthRateLimit.key_hash.in_(keys.values())
+    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
+             attempts=AuthRateLimit.attempts + 1, last_attempt_at=func.now()))
+    db.commit()
+
+
+def _finalize_successful_login(db: Session, keys: dict[str, str]) -> None:
+    account_keys = (keys["account_ip"], keys["account"])
+    db.execute(update(AuthRateLimit).where(
+        AuthRateLimit.key_hash.in_(keys.values())
+    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
+             attempts=case((AuthRateLimit.key_hash.in_(account_keys), 0),
+                           else_=AuthRateLimit.attempts)))
+    db.execute(delete(AuthRateLimit).where(
+        AuthRateLimit.key_hash.in_(keys.values()), AuthRateLimit.attempts == 0,
+        AuthRateLimit.pending_attempts == 0,
+    ))
+    db.commit()
+
+
+def _credential_binding(user: User) -> str:
+    """Changes whenever the password (hash) changes, revoking every trusted device."""
+    return hashlib.sha256((user.password_hash or "").encode()).hexdigest()
+
+
+def _trusted_device_signature(payload: str, binding: str) -> str:
+    return hmac.new(CSRF_KEY.encode(), f"trusted-device:{payload}:{binding}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def _trusted_device_token(user: User, *, issued_at: int | None = None) -> str:
+    issued = int(datetime.now(UTC).timestamp()) if issued_at is None else issued_at
+    payload = f"{user.id}.{issued}.{secrets.token_urlsafe(32)}"
+    return f"{payload}.{_trusted_device_signature(payload, _credential_binding(user))}"
+
+
+def _has_trusted_device(cookie: str | None, user: User) -> bool:
+    """Valid only if signed for this user, for the current password, and < 30 days old.
+
+    ``max_age`` on the cookie is only a browser hint; the age is enforced here.
+    """
+    if not cookie:
+        return False
+    try:
+        token_user_id, issued_raw, nonce, signature = cookie.split(".", 3)
+        UUID(token_user_id)
+        issued = int(issued_raw)
+    except (ValueError, TypeError):
+        return False
+    if token_user_id != str(user.id) or not nonce:
+        return False
+    expected = _trusted_device_signature(
+        f"{token_user_id}.{issued_raw}.{nonce}", _credential_binding(user)
+    )
+    if not hmac.compare_digest(signature, expected):
+        return False
+    age = int(datetime.now(UTC).timestamp()) - issued
+    return 0 <= age <= TRUSTED_DEVICE_MAX_AGE
 
 
 def get_authenticated_session(
@@ -237,6 +346,22 @@ def pre_auth_csrf(response: Response) -> dict[str, str]:
     return {"csrf_token": token}
 
 
+def _verify_login_password(user: User | None, password: str) -> tuple[bool, str | None]:
+    """Hash under the capacity semaphore; identical work for unknown users."""
+    if not HASH_SEMAPHORE.acquire(timeout=2):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication capacity is busy.",
+        )
+    try:
+        if user is None or not user.is_active or not user.password_hash:
+            password_hash.verify(password, DUMMY_PASSWORD_HASH)
+            return False, None
+        return password_hash.verify_and_update(password, user.password_hash)
+    finally:
+        HASH_SEMAPHORE.release()
+
+
 @router.post("/login")
 def login(
     payload: LoginRequest,
@@ -257,34 +382,29 @@ def login(
         )
     normalized_email = str(payload.email).strip().lower()
     client_ip = request.client.host if request.client else "unknown"
-    _record_login_attempt(db, email=normalized_email, client_ip=client_ip)
     user = db.scalar(select(User).where(User.email == normalized_email))
-    # Keep the response identical for unknown users and users without a password.
-    if not HASH_SEMAPHORE.acquire(timeout=2):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication capacity is busy.",
-        )
+    trusted_device = bool(user is not None and user.is_active and _has_trusted_device(
+        request.cookies.get(TRUSTED_DEVICE_COOKIE_NAME), user
+    ))
+    reservation_keys = _reserve_login_attempt(
+        db, email=normalized_email, client_ip=client_ip, trusted_device=trusted_device
+    )
     try:
-        if user is None or not user.is_active or not user.password_hash:
-            password_hash.verify(payload.password, DUMMY_PASSWORD_HASH)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password.",
-            )
-        verified, replacement_hash = password_hash.verify_and_update(
-            payload.password, user.password_hash
-        )
-    finally:
-        HASH_SEMAPHORE.release()
+        verified, replacement_hash = _verify_login_password(user, payload.password)
+    except BaseException:
+        # Busy capacity or any unexpected error: never leave a reservation stuck.
+        db.rollback()
+        _release_login_reservation(db, reservation_keys)
+        raise
     if not verified:
+        _finalize_failed_login(db, reservation_keys)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
     if replacement_hash:
         user.password_hash = replacement_hash
-    _clear_login_attempts(db, email=normalized_email, client_ip=client_ip)
+    _finalize_successful_login(db, reservation_keys)
 
     # Use PostgreSQL time for both persisted expiry timestamps and later validation.
     now = db.scalar(select(func.now()))
@@ -324,15 +444,30 @@ def login(
         samesite="lax",
         path="/",
     )
+    response.set_cookie(
+        key=TRUSTED_DEVICE_COOKIE_NAME, value=_trusted_device_token(user),
+        max_age=TRUSTED_DEVICE_MAX_AGE, httponly=True, secure=COOKIE_SECURE,
+        samesite="strict", path="/",
+    )
     return {"csrf_token": csrf_token, "user_id": str(user.id), "email": user.email}
 
 
 @router.get("/me")
-def me(auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)]) -> dict[str, str]:
+def me(
+    auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str]:
+    # Refresh the stored CSRF verifier from the current key. This makes key rotation
+    # independent of session validity while invalidating previously cached CSRF tokens.
+    csrf_token = _csrf_token_for_session(auth.session.id)
+    csrf_hash = _digest(csrf_token)
+    if not hmac.compare_digest(auth.session.csrf_hash, csrf_hash):
+        auth.session.csrf_hash = csrf_hash
+        db.commit()
     return {
         "user_id": str(auth.user.id),
         "email": auth.user.email,
-        "csrf_token": _csrf_token_for_session(auth.session.id),
+        "csrf_token": csrf_token,
     }
 
 
@@ -383,6 +518,10 @@ def logout(
     db.commit()
     response.delete_cookie(
         key=COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax"
+    )
+    response.delete_cookie(
+        key=TRUSTED_DEVICE_COOKIE_NAME, path="/", secure=COOKIE_SECURE,
+        httponly=True, samesite="strict",
     )
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
