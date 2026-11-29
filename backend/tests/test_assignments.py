@@ -171,6 +171,12 @@ def actions(db, job) -> list[str]:
 KNOWN_CAR = {"vehicle_class": "light", "weight_lbs": 3500, "low_clearance": False}
 
 
+def can_operate(db, driver, **classes):
+    for cls, allowed in classes.items():
+        setattr(driver, f"can_operate_{cls}", allowed)
+    db.flush()
+
+
 # ------------------------------------------------------------------ assign + activate
 
 
@@ -218,6 +224,7 @@ def test_known_facts_can_make_a_truck_suitable_or_unsuitable(db: Session, shop: 
         assign_job(
             db, shop.disp, job_id=big.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id
         )
+    can_operate(db, shop.drivers[0], heavy=True)
     assert (
         assign_job(
             db, shop.disp, job_id=big.id, driver_id=shop.drivers[0].id, truck_id=shop.heavy.id
@@ -587,3 +594,95 @@ def test_vehicle_suitability_inputs_validated(db: Session, shop: Shop) -> None:
     ]:
         with pytest.raises(JobError, match=msg):
             set_job_vehicle(db, shop.disp, job_id=job.id, expected_version=1, vehicle=bad)
+
+
+# ------------------------------------------------------------------ operator qualification
+
+
+@pytest.mark.parametrize("truck_class", ["medium", "heavy"])
+def test_driver_must_be_set_up_for_the_truck_class(db: Session, shop: Shop, truck_class) -> None:
+    truck = create_truck(
+        db,
+        shop.owner,
+        unit_number=f"Q-{truck_class}",
+        truck_class=truck_class,
+        body_type="wheel_lift",
+        max_tow_weight_lbs=30000,
+    )
+    dee = shop.drivers[0]  # profile default: light only
+    job = shop.job()
+    with pytest.raises(AssignmentRejected, match=f"set up to operate {truck_class}-duty"):
+        assign_job(db, shop.disp, job_id=job.id, driver_id=dee.id, truck_id=truck.id)
+    # The suitability override is about the vehicle; it can't bypass driver qualification.
+    with pytest.raises(AssignmentRejected, match=f"set up to operate {truck_class}-duty"):
+        assign_job(
+            db,
+            shop.disp,
+            job_id=job.id,
+            driver_id=dee.id,
+            truck_id=truck.id,
+            override_reason="Dispatcher says it's fine",
+        )
+    can_operate(db, dee, **{truck_class: True})
+    assert (
+        assign_job(db, shop.disp, job_id=job.id, driver_id=dee.id, truck_id=truck.id).state
+        == "active"
+    )
+
+
+def test_light_only_flag_can_be_revoked_too(db: Session, shop: Shop) -> None:
+    can_operate(db, shop.drivers[0], light=False)
+    with pytest.raises(AssignmentRejected, match="light-duty"):
+        assign_job(
+            db,
+            shop.disp,
+            job_id=shop.job().id,
+            driver_id=shop.drivers[0].id,
+            truck_id=shop.light.id,
+        )
+
+
+def test_qualification_checked_on_manual_activation(db: Session, shop: Shop) -> None:
+    queued = assign_job(db, shop.disp, job_id=shop.job().id, driver_id=shop.drivers[0].id)
+    with pytest.raises(AssignmentRejected, match="heavy-duty"):
+        activate_assignment(db, shop.disp, assignment_id=queued.id, truck_id=shop.heavy.id)
+    db.refresh(queued)
+    assert queued.state == "queued"
+
+
+def test_qualification_checked_on_queue_promotion(db: Session, shop: Shop) -> None:
+    dee = shop.drivers[0]
+    job, nxt = shop.job(), shop.job()
+    assign_job(db, shop.disp, job_id=job.id, driver_id=dee.id, truck_id=shop.light.id)
+    # Queued with a planned heavy truck the driver can't operate: allowed to wait in queue.
+    queued = assign_job(db, shop.disp, job_id=nxt.id, driver_id=dee.id, truck_id=shop.heavy.id)
+    assert queued.state == "queued"
+    move(db, shop.disp, job, "cancelled", reason="Customer left")
+    db.refresh(queued)
+    assert queued.state == "queued"
+    blocked = [
+        e for e in job_history(db, shop.disp, job_id=nxt.id) if e.event_type == "assignment_changed"
+    ][-1]
+    assert blocked.payload["action"] == "promotion_blocked"
+    assert any("heavy-duty" in p for p in blocked.payload["problems"])
+    can_operate(db, dee, heavy=True)
+    assert activate_assignment(db, shop.disp, assignment_id=queued.id).state == "active"
+
+
+def test_qualification_checked_on_truck_change(db: Session, shop: Shop) -> None:
+    job = shop.job()
+    assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
+    with pytest.raises(AssignmentRejected, match="heavy-duty"):
+        change_assignment_truck(
+            db, shop.disp, job_id=job.id, truck_id=shop.heavy.id, reason="Need the wrecker"
+        )
+
+
+def test_revoked_qualification_blocks_dispatch(db: Session, shop: Shop) -> None:
+    job = shop.job()
+    assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
+    can_operate(db, shop.drivers[0], light=False)
+    force(db, job, "quoted")
+    with pytest.raises(StatusChangeRejected) as exc:
+        move(db, shop.disp, job, "dispatched")
+    assert exc.value.code == "assignment_required"

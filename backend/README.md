@@ -159,6 +159,7 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
   - A driver has at most one active job plus a queue (DD3). Queued jobs record a planned truck **without reserving it**.
 - **Activation:** a new assignment is made active straight away, or later by hand, or automatically when the driver's active job ends. It needs all of:
   - the driver's membership active and the driver on duty;
+  - the driver set up to operate the truck's class (`can_operate_light/medium/heavy` on the driver profile). This can't be overridden;
   - the truck in service, with no other active job;
   - a **suitable** truck, or an override with a reason.
   If the driver's next queued job can't be activated, it **stays queued** and a `promotion_blocked` event records why. Nothing auto-picks a different truck.

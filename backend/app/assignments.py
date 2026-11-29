@@ -8,8 +8,10 @@ fixed order (**job → driver → truck**), so concurrent dispatchers serialize 
 gets a clean ``JobConflict`` instead of a constraint error or a deadlock.
 
 Activation (by hand, or automatically when the driver's active job ends) needs: the
-driver's membership ACTIVE and the driver on duty, the truck in service with no other
-active job, and a suitable truck, or a dispatcher override with a reason (§4). When the
+driver's membership ACTIVE and the driver on duty, the driver set up to operate the
+truck's class (``can_operate_light/medium/heavy`` on the driver profile; never
+overridable), the truck in service with no other active job, and a suitable truck, or a
+dispatcher override with a reason (§4). When the
 next queued job can't be activated, it stays queued and an event records why; nothing
 auto-picks a different truck.
 
@@ -178,6 +180,13 @@ def _activation_problems(
         problems.append("The driver is off duty.")
     if truck is None:
         return problems + ["Choose a truck before activating."], None
+    # Operator qualification: the driver profile's can_operate_<class> flags. Fail closed,
+    # and not covered by the suitability override (that's about the vehicle, not the driver).
+    if not getattr(driver, f"can_operate_{truck.truck_class}", False):
+        problems.append(
+            f"This driver isn't set up to operate {truck.truck_class}-duty trucks "
+            f"(truck {truck.unit_number}). Update the driver profile first."
+        )
     if truck.status != TruckStatus.IN_SERVICE.value:
         problems.append(f"Truck {truck.unit_number} is out of service.")
     busy = _active_for(db, job.company_id, truck_id=truck.id)
