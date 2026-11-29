@@ -25,6 +25,7 @@ from app.fleet_models import (
     TruckClass,
     TruckStatus,
 )
+from app.job_models import AssignmentState, JobAssignment
 from app.models import AuditEvent, CompanyMembership, MembershipStatus
 from app.tenant import TenantContext, scope_to_company
 
@@ -219,6 +220,22 @@ def set_duty_status(
         )
         if membership_status != MembershipStatus.ACTIVE.value:
             raise FleetError("Only drivers with an active membership can go on duty.")
+    elif driver.duty_status == DutyStatus.ON_DUTY.value:
+        # Driver row lock serializes with assignment activation (job → driver → truck), so
+        # a job can't be activated for a driver in the middle of going off duty (§8).
+        db.execute(select(Driver.id).where(Driver.id == driver.id).with_for_update())
+        active = db.scalar(
+            select(JobAssignment.id).where(
+                JobAssignment.company_id == actor.company_id,
+                JobAssignment.driver_id == driver.id,
+                JobAssignment.state == AssignmentState.ACTIVE.value,
+            )
+        )
+        if active is not None:
+            raise FleetError(
+                "This driver has an active job. Complete it or move it to another driver "
+                "before going off duty."
+            )
     if driver.duty_status != new_status:
         old = driver.duty_status
         driver.duty_status = new_status

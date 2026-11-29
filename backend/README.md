@@ -149,3 +149,27 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Acceptance:** drivers always accept jobs explicitly; there's no auto-accept (owner decision DD1).
 - **Rejections** raise `StatusChangeRejected`, with a stable `code` such as `quote_required`, `assignment_required`, `not_assignee`, `reason_required`, `resume_mismatch`, `job_closed` or `invalid_transition`.
 - **Service-type corrections:** changing a job's service type is refused if its current (or held) status isn't part of the new type's profile. For example, a loaded tow can't become a lockout.
+
+## Assignments (dispatch step 4)
+
+`app/assignments.py` handles driver and truck assignments, and `app/suitability.py` is the pure truck-suitability check. Migration `0007_dispatch_assignments` adds them.
+
+- **States:** `queued` → `active` → `ended`, with an end reason: completed, cancelled, unable to service, declined, returned or unassigned.
+  - PostgreSQL allows one **active** assignment per job, per **truck** and per **driver**, and one live assignment per job (partial unique indexes). Composite foreign keys keep everything within one company.
+  - A driver has at most one active job plus a queue (DD3). Queued jobs record a planned truck **without reserving it**.
+- **Activation:** a new assignment is made active straight away, or later by hand, or automatically when the driver's active job ends. It needs all of:
+  - the driver's membership active and the driver on duty;
+  - the driver set up to operate the truck's class (`can_operate_light/medium/heavy` on the driver profile). This can't be overridden;
+  - the truck in service, with no other active job;
+  - a **suitable** truck, or an override with a reason.
+  If the driver's next queued job can't be activated, it **stays queued** and a `promotion_blocked` event records why. Nothing auto-picks a different truck.
+- **Suitability:** compares the truck's class, body type, winch, low-clearance capability and max tow weight with the vehicle facts the dispatcher recorded on the job (`vehicle_class`, `weight_lbs`, `low_clearance`). The result is `suitable`, `unsuitable(reasons)` or `unknown(missing)`. Missing facts are never guessed. Roadside jobs need no vehicle facts; a winch-out needs a winch.
+- **Lifecycle wiring:**
+  - The step 3 guards now get real facts: dispatch needs a ready active assignment, and field steps need the assignee.
+  - Completing, cancelling, unable-to-service, returning to the queue, or a **driver decline** (dispatched → new/quoted, with a reason) ends the assignment and promotes the driver's next job, all in the same transaction.
+  - Hold keeps the assignment.
+- **Other operations:** unassign (before dispatch), change the truck on an active assignment (with a reason, e.g. a breakdown), reorder a driver's queue, preview a truck's suitability, the driver queue view, and `my_jobs`.
+- **Driver access:** with `jobs.view`, drivers can read only jobs assigned to them (active or queued), including history and vehicle. Everything else is "not found".
+- **Off duty:** a driver can't go off duty while holding an active job.
+- **Concurrency:** rows are locked in a fixed order, **job → driver → truck**, so concurrent dispatchers serialize; the loser gets `JobConflict` or `AssignmentRejected`, not a deadlock. `assign_job` takes an optional idempotency key. Every change writes one `assignment_changed` event.
+- **Still closed until step 5:** quoting needs a priced estimate, and dispatching from `new` needs the per-account setting (DD2). In practice a job reaches `dispatched` only from `quoted`, and `quoted` needs pricing.

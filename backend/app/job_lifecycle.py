@@ -9,6 +9,8 @@ False, so a guard whose facts aren't wired yet **fails closed**.
 Two kinds of transition:
 
 - **office** (quote, dispatch, return to queue, hold, resume, cancel): need ``jobs.dispatch``.
+  The one exception: the assigned driver may **decline** a dispatched job they haven't
+  accepted (back to new/quoted, with a reason).
 Drivers always accept explicitly; there is no auto-accept (owner decision DD1, 2026-11-29).
 
 - **field** (accept → en route → on scene → … → completed, unable to service): need
@@ -163,7 +165,15 @@ def check_transition(
         _require(has_reason, "reason_required", "Returning a job to the queue needs a reason.")
         if target == S.QUOTED:
             _require(facts.has_priced_estimate, "quote_required", "This job has no quote.")
-        return office("return_to_queue")
+        if can_dispatch:
+            return office("return_to_queue")
+        # The assigned driver can decline a job they haven't accepted yet (DISPATCH.md §8).
+        _require(
+            current == S.DISPATCHED and can_update_status and facts.actor_is_assignee,
+            "forbidden",
+            "Only dispatch staff, or the assigned driver before accepting, can do that.",
+        )
+        return Transition("decline", TransitionKind.FIELD, current.value, target.value, None)
 
     # ---- field progression
     if target == S.UNABLE_TO_SERVICE:

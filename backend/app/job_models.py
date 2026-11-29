@@ -112,6 +112,29 @@ TERMINAL_STATUSES = frozenset(
 )
 
 
+class VehicleClass(enum.StrEnum):
+    """Weight class of the vehicle being serviced (dispatcher-recorded; never guessed)."""
+
+    LIGHT = "light"
+    MEDIUM = "medium"
+    HEAVY = "heavy"
+
+
+class AssignmentState(enum.StrEnum):
+    QUEUED = "queued"
+    ACTIVE = "active"
+    ENDED = "ended"
+
+
+class AssignmentEndReason(enum.StrEnum):
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    UNABLE_TO_SERVICE = "unable_to_service"
+    DECLINED = "declined"
+    RETURNED = "returned"  # dispatcher returned the job to the queue
+    UNASSIGNED = "unassigned"  # removed before dispatch
+
+
 class JobEventType(enum.StrEnum):
     JOB_CREATED = "job_created"
     DETAILS_CORRECTED = "details_corrected"
@@ -327,6 +350,14 @@ class JobVehicle(Base):
             "vin IS NOT NULL OR NOT vin_check_digit_overridden",
             name="ck_job_vehicle_override_needs_vin",
         ),
+        CheckConstraint(
+            "vehicle_class IS NULL OR " + _in("vehicle_class", VehicleClass),
+            name="ck_job_vehicle_class",
+        ),
+        CheckConstraint(
+            "weight_lbs IS NULL OR weight_lbs BETWEEN 1 AND 200000",
+            name="ck_job_vehicle_weight",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -346,7 +377,100 @@ class JobVehicle(Base):
     drivable: Mapped[bool | None] = mapped_column(Boolean)
     keys_present: Mapped[bool | None] = mapped_column(Boolean)
     condition_notes: Mapped[str | None] = mapped_column(Text)
+    # Suitability inputs (DISPATCH.md §4), recorded by the dispatcher; NULL means unknown.
+    vehicle_class: Mapped[str | None] = mapped_column(String(10))
+    weight_lbs: Mapped[int | None] = mapped_column(Integer)
+    low_clearance: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = _created_at()
+
+
+class JobAssignment(Base):
+    """Driver (+ truck) on a job: queued → active → ended (DISPATCH.md §4.1).
+
+    PostgreSQL guarantees at most one *active* assignment per job, per truck and per
+    driver, and at most one non-ended assignment per job (partial unique indexes).
+    """
+
+    __tablename__ = "job_assignments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id", "company_id"],
+            ["jobs.id", "jobs.company_id"],
+            name="fk_assignment_job_company",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["driver_id", "company_id"],
+            ["drivers.id", "drivers.company_id"],
+            name="fk_assignment_driver_company",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["truck_id", "company_id"],
+            ["trucks.id", "trucks.company_id"],
+            name="fk_assignment_truck_company",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(_in("state", AssignmentState), name="ck_assignment_state"),
+        CheckConstraint(
+            "end_reason IS NULL OR " + _in("end_reason", AssignmentEndReason),
+            name="ck_assignment_end_reason",
+        ),
+        CheckConstraint(
+            "(state = 'ended') = (ended_at IS NOT NULL AND end_reason IS NOT NULL)",
+            name="ck_assignment_ended_fields",
+        ),
+        CheckConstraint(
+            "state <> 'active' OR (truck_id IS NOT NULL AND activated_at IS NOT NULL)",
+            name="ck_assignment_active_has_truck",
+        ),
+        CheckConstraint(
+            "(state = 'queued') = (queue_position IS NOT NULL)",
+            name="ck_assignment_queue_position",
+        ),
+        Index(
+            "uq_assignment_active_job",
+            "job_id",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+        ),
+        Index(
+            "uq_assignment_active_truck",
+            "truck_id",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+        ),
+        Index(
+            "uq_assignment_active_driver",
+            "driver_id",
+            unique=True,
+            postgresql_where=text("state = 'active'"),
+        ),
+        Index(
+            "uq_assignment_live_job",
+            "job_id",
+            unique=True,
+            postgresql_where=text("state <> 'ended'"),
+        ),
+        Index("ix_assignment_driver_queue", "driver_id", "state", "queue_position"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = _company_id()
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    driver_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    truck_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    state: Mapped[str] = mapped_column(String(10), nullable=False)
+    queue_position: Mapped[int | None] = mapped_column(Integer)
+    # Set when a dispatcher accepted an unknown/unsuitable truck on purpose (§4).
+    suitability_override_reason: Mapped[str | None] = mapped_column(Text)
+    assigned_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    assigned_at: Mapped[datetime] = _created_at()
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    end_reason: Mapped[str | None] = mapped_column(String(20))
 
 
 class JobEvent(Base):

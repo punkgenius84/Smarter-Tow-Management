@@ -72,6 +72,7 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 ## 4. Assignment and suitability
 
 - **Conflicts:** a truck with another **active** job can't be activated on a second one; the database enforces this (§4.1). A driver may hold one active job plus queued ones (owner decision **DD3**); the board shows the queue and any planned-truck conflicts before activation.
+- **Driver qualification:** the driver profile's `can_operate_light` / `can_operate_medium` / `can_operate_heavy` flags are authoritative for dispatch. Activating a driver on a truck class they aren't set up for is refused on every path (assign, manual activation, queue promotion, truck change), and **the suitability override doesn't apply**. A queued assignment may name such a truck and simply waits.
 - **Suitability check (MVP):** the truck's class and type cover the job's vehicle class; required capabilities match (e.g. `low_clearance_ok` for a flagged low vehicle); the vehicle weight, if known, is ≤ truck capacity. The result is `suitable` / `unsuitable(reasons)` / `unknown(missing data)`. An unknown or unsuitable truck needs a dispatcher override with a reason, recorded in the event. *"A truck being available does not mean it is suitable."*
 - Vehicle dimensions and clearance come from Milestone 4 vehicle intelligence (the Tow-App data, after licensing/provenance review), shown **with source and confidence**. Until then the dispatcher records known facts manually and nothing is guessed.
 
