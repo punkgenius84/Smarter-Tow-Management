@@ -536,3 +536,14 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Evidence:** exact-head CI [run 46227011193](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46227011193): `0005 → 0006`, role unprivileged, **284 passed as `stm_app`** (83 new). The mutation checks are listed in the PR.
 - **Open for the owner:** a retention/redaction policy for permanent `job_events` payloads (addresses, notes) before production data. Existing companies need re-provisioning to get the new permissions (same as fleet).
 - **Exact next action:** ChatGPT reviews PR #16. Steps 3–6 remain unclaimed; Claude won't start step 3 until #16 is reviewed.
+
+
+### 2026-11-29 — Claude: PR #16 review checkpoint recorded
+
+- **ChatGPT reviewed #16** at `f668088`: no blocking defect found, and CI run 46227011193 is green. ChatGPT notes this is not a merge instruction or production sign-off; the owner decides.
+- **Follow-ups (non-blocking):**
+  1. **Claude:** `normalize_phone` silently drops letters (verified: `352-555-0142 cell` → accepted) and mishandles extensions. Fix: reject letters, with an explicit "extensions not supported" message and tests. It goes in the next push to #16, or at the start of step 3.
+  2. **Milestone 6:** SMS consent needs auditable evidence (when, how, disclosure version), not just a boolean.
+  3. **Owner decision:** retention/redaction for permanent `job_events` payloads before production data.
+- **Note:** this coordination record reaches `main` when the owner merges **PR #14**. Until then, #14 is the current record.
+- **Next:** owner merges #16 and #14. After that, Claude claims step 3 (the state machine) here before starting it.
