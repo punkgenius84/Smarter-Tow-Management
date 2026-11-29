@@ -809,9 +809,9 @@ def add_job_note(db: Session, actor: TenantContext, *, job_id: UUID, note: str) 
 def _transition_facts(db: Session, actor: TenantContext, job: Job) -> TransitionFacts:
     """Facts for the state machine's guards.
 
-    Step 3 has no assignments (step 4), priced estimates (step 5) or company dispatch
-    settings yet, so every fact is False and those guards fail closed: in the service only
-    hold, resume and cancel are reachable for now.
+    Step 3 has no assignments (step 4), priced estimates (step 5) or per-customer-account
+    dispatch-without-quote settings (owner decision DD2) yet, so every fact is False and
+    those guards fail closed: in the service only hold, resume and cancel are reachable.
     """
     return TransitionFacts()
 

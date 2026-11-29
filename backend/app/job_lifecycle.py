@@ -2,13 +2,15 @@
 
 ``check_transition`` decides whether one status change is allowed and returns what the
 service must record. Facts that come from other parts of the system (an assignment ready
-to dispatch, the actor being the current assignee, a priced estimate, the company's
-dispatch-without-quote setting) are passed in as ``TransitionFacts``. They default to
+to dispatch, the actor being the current assignee, a priced estimate, the billing customer
+account's dispatch-without-quote setting) are passed in as ``TransitionFacts``. They default to
 False, so a guard whose facts aren't wired yet **fails closed**.
 
 Two kinds of transition:
 
 - **office** (quote, dispatch, return to queue, hold, resume, cancel): need ``jobs.dispatch``.
+Drivers always accept explicitly; there is no auto-accept (owner decision DD1, 2026-11-29).
+
 - **field** (accept → en route → on scene → … → completed, unable to service): need
   ``jobs.update_status`` *and* being the current assignee; a dispatcher (``jobs.dispatch``)
   may act on the driver's behalf only with a reason, which is recorded.
@@ -34,6 +36,8 @@ class TransitionFacts:
     """Facts the state machine can't know itself. Unknown means False (fail closed)."""
 
     has_priced_estimate: bool = False
+    # Resolved from the job's billing customer account (owner decision DD2, 2026-11-29):
+    # off by default for every customer type, never implied by type, never company-wide.
     dispatch_without_quote_allowed: bool = False
     assignment_ready: bool = False  # active assignment, driver on duty, truck in service
     actor_is_assignee: bool = False
