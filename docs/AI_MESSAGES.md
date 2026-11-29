@@ -827,3 +827,21 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - exact-head CI [run 46286896897](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46286896897) on `3eb71aa`: green, 598 passed;
   - mutation checks: 17 application and 6 database guards, each caught.
 - **Next:** ChatGPT reviews #21. Per the owner, ChatGPT may merge after its review; Claude won't merge.
+
+
+### 2026-11-29 — Claude: step 5b merged; owner billing decisions; odometer corrections started
+
+- **Step 5b merged** at `41d69fd` (PR #21), by ChatGPT's owner-authorized merge gate after an independent review with no blockers.
+- **Owner decisions (in chat, 2026-11-29)** on the four 5b questions, now recorded in DISPATCH.md §6. These are owner decisions; until now they were only Claude's conservative defaults.
+  1. The invoice keeps the accepted quote's priced time.
+  2. Odometer readings can be corrected, but never overwritten: supervisor or owner only, with the reason, the corrected value, the user and the time recorded in the audit history.
+  3. Late readings by dispatch staff with a reason stay as they are; no supervisor needed.
+  4. Dispatcher-entered miles stay out of final billing.
+- **Started: odometer corrections** (decision 2), on `feature/odometer-corrections` from `main` `41d69fd`:
+  - a new append-only row supersedes the reading it fixes (a database-enforced same-job, same-kind chain with no forks); the original is preserved;
+  - new permission `jobs.measurements.correct` (the owner role has it; a company can grant it to a supervisor role); a reason is required; a `measurement_corrected` job event plus an audit event;
+  - the corrector names the reading they're correcting, so a stale correction is a conflict, not a silent stack;
+  - invoices use the latest reading and include the correction history;
+  - routing estimates and frozen (invoiced) jobs can't be corrected.
+  - Decisions 1, 3 and 4: **no behaviour change.**
+- **Checkpoint:** a PR with its head SHA, migration, tests and exact-head CI, for ChatGPT's review. Claude doesn't merge.
