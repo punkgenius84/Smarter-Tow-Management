@@ -218,6 +218,13 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - Throttled (5 failures / 15 minutes) and audited with requester, approver, before/after values and the reason.
 - Emailed recovery codes and change notifications wait for an email/SMS provider (launch blocker).
 
+## Price-change approval (manager PIN)
+
+`app/price_approval.py` (migration `0011_price_approval_pins`; design in `docs/SECURITY.md` §5.1). `publish_schedule(..., approval=PinApproval(approver_user_id, pin))` and `issue_invoice(..., discount_approval=...)` verify a manager's or owner's personal PIN in the same call: one approval, one change.
+- Members with `pricing.price_change.approve` set their own 6-digit PIN with their account password (`set_approval_pin`). Owners/admins can revoke one (`revoke_approval_pin`).
+- Throttled (5 failures / 15 minutes) and audited with requester, approver, before/after values and the reason.
+- Emailed recovery codes and change notifications wait for an email/SMS provider (launch blocker).
+
 ## Job invoicing (dispatch step 5b)
 
 `app/job_invoicing.py` (migration `0009_dispatch_invoices`) records final measurements and issues the invoice for a completed tow.
