@@ -277,6 +277,11 @@ def decode_schedule_definition(
     )
 
 
+def encode_adjustment(adjustment: Adjustment) -> dict[str, Any]:
+    """An adjustment in snapshot form (as stored in a payload's ``adjustments``)."""
+    return _encode(adjustment)
+
+
 def decode_inputs(
     payload: dict[str, Any],
 ) -> tuple[PricingContext, list[ScheduleVersion], list[Adjustment]]:
@@ -301,6 +306,7 @@ __all__ = [
     "build_snapshot",
     "canonical_json",
     "decode_inputs",
+    "encode_adjustment",
     "decode_schedule_definition",
     "encode_schedule_definition",
     "payload_sha256",

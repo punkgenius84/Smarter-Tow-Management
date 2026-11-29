@@ -38,6 +38,7 @@ from app.job_models import Job, JobEventType, JobStatus, JobVehicle, ServiceType
 from app.jobs import (
     JobConflict,
     JobError,
+    _audit,
     _company_job,
     _event,
     _text,
@@ -73,6 +74,16 @@ SCHEDULE_VIEW = "pricing.schedule.view"
 QUOTE_CREATE = "pricing.quote.create"
 CURRENCY = "USD"
 MILE_SOURCES = frozenset({"dispatcher_entered", "routing_estimate"})
+# Step 5c: the measurements a quote can carry, kept distinct, with their allowed sources and
+# upper bounds. Distances are exact decimal miles; winch footage exact feet; skates/dollies
+# 0 or 1 (used or not). A schedule rule decides whether each one is required.
+QUOTE_MEASUREMENTS: dict[str, tuple[frozenset[str], Decimal]] = {
+    "loaded_miles": (MILE_SOURCES, Decimal("2000")),
+    "deadhead_miles": (MILE_SOURCES, Decimal("2000")),
+    "service_distance_miles": (MILE_SOURCES, Decimal("2000")),
+    "winch_feet": (frozenset({"dispatcher_entered"}), Decimal("5000")),
+    "skates_dollies": (frozenset({"dispatcher_entered"}), Decimal("1")),
+}
 # Recorded on every 5a snapshot so nobody mistakes "not checked" for "checked and fine".
 CEILING_NOT_EVALUATED = {
     "status": "not_evaluated",
@@ -177,6 +188,16 @@ def create_schedule_draft(
         if "uq_schedule_version_number" in str(exc.orig):
             raise JobConflict("Someone else just drafted this schedule version; retry.") from exc
         raise
+    _audit(
+        db,
+        actor,
+        "pricing.schedule_drafted",
+        "rate_schedule_version",
+        row.id,
+        schedule=key,
+        version=version,
+        content_sha256=row.content_sha256,
+    )
     return row
 
 
@@ -200,7 +221,118 @@ def publish_schedule(db: Session, actor: TenantContext, *, version_id: UUID) -> 
     row.published_by_user_id = actor.user_id
     db.flush()
     db.refresh(row)
+    _audit(
+        db,
+        actor,
+        "pricing.schedule_published",
+        "rate_schedule_version",
+        row.id,
+        schedule=row.schedule_key,
+        version=row.version,
+        content_sha256=row.content_sha256,
+    )
+    db.flush()
     return row
+
+
+_EDITABLE_ITEM_FIELDS = ("amount", "rate", "included_qty")
+
+
+def revise_schedule_item(
+    db: Session,
+    actor: TenantContext,
+    *,
+    schedule_key: str,
+    rule_id: str,
+    effective_from: datetime,
+    reason: str,
+    amount: Any = None,
+    rate: Any = None,
+    included_qty: Any = None,
+) -> RateScheduleVersion:
+    """Draft the next version of a schedule with one charge item's numbers changed.
+
+    Copies the latest **published** version and changes only the named rule's ``amount``
+    (flat charges), ``rate`` (per-unit charges) and/or ``included_qty``. The change is
+    validated, audited with its reason and the old and new values, and takes effect only
+    when the draft is published (``publish_schedule``); published versions never change.
+    """
+    require_permission(db, actor, SCHEDULE_EDIT)
+    key = _text(schedule_key, "schedule_key", max_len=80, required=True)
+    cleaned_reason = _text(reason, "reason", max_len=500, required=True)
+    changes = {
+        name: value
+        for name, value in (("amount", amount), ("rate", rate), ("included_qty", included_qty))
+        if value is not None
+    }
+    if not changes:
+        raise JobError(f"Give at least one of: {', '.join(_EDITABLE_ITEM_FIELDS)}.")
+    for name, value in changes.items():
+        if isinstance(value, bool | float):
+            raise JobError(f"{name} must be a decimal string or Decimal (no floats).")
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError) as exc:
+            raise JobError(f"{name} must be a number.") from exc
+        if not number.is_finite() or number < 0:
+            raise JobError(f"{name} must be zero or more.")
+        changes[name] = str(number)
+    current = db.scalar(
+        select(RateScheduleVersion)
+        .where(
+            RateScheduleVersion.company_id == actor.company_id,
+            RateScheduleVersion.schedule_key == key,
+            RateScheduleVersion.status == ScheduleStatus.PUBLISHED.value,
+        )
+        .order_by(RateScheduleVersion.version.desc())
+        .limit(1)
+    )
+    if current is None:
+        raise JobError(f"No published {key} schedule in this company to revise.")
+    definition = copy.deepcopy(current.definition)
+    matches = [r for r in definition["rules"] if r.get("id") == rule_id]
+    if len(matches) != 1:
+        raise JobError(f"{key} v{current.version} has no charge item {rule_id!r}.")
+    rule = matches[0]
+    if "amount" in changes and rule.get("computation") != "flat":
+        raise JobError(f"{rule_id} isn't a flat charge; change its rate instead.")
+    if ("rate" in changes or "included_qty" in changes) and rule.get("computation") not in (
+        "per_unit",
+        "per_unit_with_included",
+    ):
+        raise JobError(f"{rule_id} isn't a per-unit charge; change its amount instead.")
+    before = {name: rule.get(name) for name in changes}
+    unchanged = [
+        n for n, v in changes.items() if before[n] is not None and Decimal(before[n]) == Decimal(v)
+    ]
+    if len(unchanged) == len(changes):
+        raise JobError("Those are already the current values.")
+    rule.update(changes)
+    draft = create_schedule_draft(
+        db,
+        actor,
+        schedule_key=key,
+        service_types=current.service_types,
+        effective_from=effective_from,
+        rules=definition["rules"],
+        time_windows=definition.get("time_windows", ()),
+    )
+    _audit(
+        db,
+        actor,
+        "pricing.schedule_item_revised",
+        "rate_schedule_version",
+        draft.id,
+        schedule=key,
+        from_version=current.version,
+        to_version=draft.version,
+        rule_id=rule_id,
+        before=before,
+        after=changes,
+        reason=cleaned_reason,
+    )
+    db.flush()
+    return draft
 
 
 def applicable_schedule(
@@ -227,20 +359,46 @@ def applicable_schedule(
 # ------------------------------------------------------------------ pricing a job
 
 
-def _loaded_miles(value: Any, source: str | None) -> Measurement | None:
-    if value is None:
-        return None
-    if isinstance(value, bool | float):
-        raise JobError("loaded_miles must be a decimal string or Decimal (no floats).")
+def _quote_measurement(name: str, value: Any, source: str | None) -> Measurement:
+    if name not in QUOTE_MEASUREMENTS:
+        known = ", ".join(sorted(QUOTE_MEASUREMENTS))
+        raise JobError(f"Unknown measurement {name!r}; expected one of: {known}.")
+    sources, maximum = QUOTE_MEASUREMENTS[name]
+    if isinstance(value, bool | float) or value is None:
+        raise JobError(f"{name} must be a decimal string or Decimal (no floats).")
     try:
-        miles = Decimal(str(value))
+        number = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
-        raise JobError("loaded_miles must be a number.") from exc
-    if not miles.is_finite() or miles < 0 or miles > 2000:
-        raise JobError("loaded_miles must be between 0 and 2000.")
-    if source not in MILE_SOURCES:
-        raise JobError(f"loaded_miles_source must be one of: {', '.join(sorted(MILE_SOURCES))}.")
-    return Measurement(miles, source)
+        raise JobError(f"{name} must be a number.") from exc
+    if not number.is_finite() or number < 0 or number > maximum:
+        raise JobError(f"{name} must be between 0 and {maximum}.")
+    if name == "skates_dollies" and number not in (0, 1):
+        raise JobError("skates_dollies must be 0 (not used) or 1 (used).")
+    label = "loaded_miles_source" if name == "loaded_miles" else f"{name} source"
+    if source not in sources:
+        raise JobError(f"{label} must be one of: {', '.join(sorted(sources))}.")
+    return Measurement(number, source)
+
+
+def _loaded_miles(value: Any, source: str | None) -> Measurement | None:
+    return None if value is None else _quote_measurement("loaded_miles", value, source)
+
+
+def _measurements_for_quote(
+    loaded_miles: Any, loaded_miles_source: str | None, measurements: Mapping[str, Any] | None
+) -> tuple[tuple[str, Measurement], ...]:
+    """Loaded miles (the 5a arguments) plus any other named measurements, all distinct."""
+    out: dict[str, Measurement] = {}
+    miles = _loaded_miles(loaded_miles, loaded_miles_source)
+    if miles is not None:
+        out["loaded_miles"] = miles
+    for name, entry in (measurements or {}).items():
+        if name in out:
+            raise JobError(f"{name} was given twice.")
+        if not isinstance(entry, Mapping) or set(entry) - {"value", "source"}:
+            raise JobError(f"{name} must be given as {{'value': ..., 'source': ...}}.")
+        out[name] = _quote_measurement(name, entry.get("value"), entry.get("source"))
+    return tuple(out.items())
 
 
 def _pricing_inputs(
@@ -250,6 +408,7 @@ def _pricing_inputs(
     loaded_miles: Any,
     loaded_miles_source: str | None,
     priced_at: datetime | None,
+    measurements: Mapping[str, Any] | None = None,
 ) -> tuple[PricingContext, RateScheduleVersion]:
     if job.status not in _REQUOTABLE:
         raise JobError(f"Only new or quoted jobs can be priced (this one is {job.status}).")
@@ -268,7 +427,7 @@ def _pricing_inputs(
         )
     )
     timezone = db.scalar(select(Company.timezone).where(Company.id == job.company_id))
-    miles = _loaded_miles(loaded_miles, loaded_miles_source)
+    recorded = _measurements_for_quote(loaded_miles, loaded_miles_source, measurements)
     context = PricingContext(
         service_type=job.service_type,
         service_time=at,
@@ -276,7 +435,7 @@ def _pricing_inputs(
         currency=CURRENCY,
         tow_authority=job.tow_authority,
         vehicle_class=vehicle.vehicle_class if vehicle else None,
-        measurements=(("loaded_miles", miles),) if miles else (),
+        measurements=recorded,
     )
     return context, row
 
@@ -303,6 +462,7 @@ def price_job(
     loaded_miles: Any = None,
     loaded_miles_source: str | None = None,
     priced_at: datetime | None = None,
+    measurements: Mapping[str, Any] | None = None,
 ) -> PriceResult:
     """Preview a price. Nothing is stored; estimates are free to recompute."""
     require_permission(db, actor, QUOTE_CREATE)
@@ -313,12 +473,13 @@ def price_job(
         loaded_miles=loaded_miles,
         loaded_miles_source=loaded_miles_source,
         priced_at=priced_at,
+        measurements=measurements,
     )
     return _run(context, row)[0]
 
 
 # Payload keys outside the engine's replayable core (still covered by the stored hash).
-# The last three appear only on step 5b invoices.
+# The rest appear only on invoices (5b; 5c adds measurements_from_quote and discount).
 _EXTRA_KEYS = (
     "ceiling_evaluation",
     "taxes",
@@ -326,6 +487,8 @@ _EXTRA_KEYS = (
     "final_measurements",
     "quote_deltas",
     "source_quote",
+    "measurements_from_quote",
+    "discount",
 )
 
 
@@ -348,6 +511,7 @@ def send_estimate(
     loaded_miles: Any = None,
     loaded_miles_source: str | None = None,
     priced_at: datetime | None = None,
+    measurements: Mapping[str, Any] | None = None,
 ) -> PricingSnapshot:
     """Store exactly what the customer was sent (append-only) and record it on the job.
 
@@ -368,6 +532,7 @@ def send_estimate(
         loaded_miles=loaded_miles,
         loaded_miles_source=loaded_miles_source,
         priced_at=priced_at,
+        measurements=measurements,
     )
     result, schedule = _run(context, row)
     payload, digest = _snapshot_payload(context, schedule, result, pricing_basis(db, job))
@@ -652,10 +817,12 @@ __all__ = [
     "has_priced_estimate",
     "job_pricing_history",
     "effective_service_time",
+    "QUOTE_MEASUREMENTS",
     "price_job",
     "pricing_basis",
     "quote_is_current",
     "publish_schedule",
+    "revise_schedule_item",
     "send_estimate",
     "verify_snapshot",
 ]

@@ -1,9 +1,10 @@
 """Shared pricing test fixtures.
 
-The first company's standard tow schedule (owner input, docs/PRICING_ENGINE.md §6, D8):
-$125.00 hookup including the first 5 loaded miles, then $7.00 per loaded mile beyond 5,
-billed exactly to the decimal. **Test data only**: nothing in the app seeds or assumes it,
-and there are deliberately no roadside rates here (owner direction, 2026-11-29).
+**Fictitious test data, not anyone's prices.** ``OWNER_TOW_RULES`` is a $125.00 hookup
+including 5 loaded miles, then $7.00 per loaded mile, billed exactly to the decimal (an
+early figure used for the D8 examples). Big Jay's real, owner-confirmed rates ($5.00/mi and
+more) are the company rate sheet ``app/rate_sheets/big_jays.json``, tested in
+``tests/test_company_pricing.py``. Nothing in the app seeds or assumes this fixture.
 """
 
 from datetime import UTC, datetime, time

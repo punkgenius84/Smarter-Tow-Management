@@ -69,14 +69,15 @@ from app.jobs import (
     _uuid,
 )
 from app.pricing.engine import ENGINE_VERSION, price
-from app.pricing.model import Measurement, PricingError
-from app.pricing.money import format_usd
+from app.pricing.model import Adjustment, Measurement, PricingError
+from app.pricing.money import format_usd, minor_to_decimal, to_minor
 from app.pricing.snapshot import (
     SCHEMA_VERSION,
     SnapshotMismatch,
     build_snapshot,
     canonical_json,
     decode_inputs,
+    encode_adjustment,
     payload_sha256,
 )
 from app.pricing_models import (
@@ -90,6 +91,8 @@ from app.pricing_models import (
 from app.tenant import TenantContext
 
 INVOICE_ISSUE = "pricing.invoice.issue"
+PRICE_ADJUST = "pricing.quote.adjust"
+MAX_DISCOUNT_PERCENT = Decimal("100")
 MEASUREMENTS_CORRECT = "jobs.measurements.correct"
 MILES_SOURCES = frozenset({"odometer", "routing_estimate"})
 MAX_LOADED_MILES = Decimal("2000")
@@ -594,24 +597,50 @@ def _core(payload: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in payload.items() if k not in _EXTRA_KEYS}
 
 
+def discount_adjustment(subtotal_minor: int, percent: Decimal, reason: str) -> Adjustment:
+    """A percentage discount on the subtotal, rounded once to cents, half-up."""
+    amount = to_minor(minor_to_decimal(subtotal_minor) * percent / Decimal(100))
+    return Adjustment(
+        code="discount", amount_minor=-amount, reason_code="percentage_discount", note=reason
+    )
+
+
 def _final_payload(
-    quote: PricingSnapshot, miles: Measurement, provenance: dict[str, Any]
+    quote: PricingSnapshot,
+    miles: Measurement | None,
+    provenance: dict[str, Any] | None,
+    discount: tuple[Decimal, str, TenantContext] | None = None,
 ) -> tuple[dict[str, Any], int]:
     core = copy.deepcopy(_core(quote.payload))
     context, schedules, adjustments = decode_inputs(core)
-    replaced = False
-    measurements = []
-    for name, value in context.measurements:
-        if name == "loaded_miles":
-            measurements.append((name, miles))
-            replaced = True
-        else:
-            measurements.append((name, value))
-    if not replaced:
-        measurements.append(("loaded_miles", miles))
-    context = dataclasses.replace(context, measurements=tuple(measurements))
+    if miles is not None:
+        replaced = False
+        measurements = []
+        for name, value in context.measurements:
+            if name == "loaded_miles":
+                measurements.append((name, miles))
+                replaced = True
+            else:
+                measurements.append((name, value))
+        if not replaced:
+            measurements.append(("loaded_miles", miles))
+        context = dataclasses.replace(context, measurements=tuple(measurements))
     try:
         result = price(context, schedules, adjustments)
+        discount_record = None
+        if discount is not None:
+            percent, reason, actor = discount
+            adjustment = discount_adjustment(result.subtotal_minor, percent, reason)
+            adjustments = [*adjustments, adjustment]
+            result = price(context, schedules, adjustments)
+            discount_record = {
+                "percent": str(percent),
+                "subtotal_minor": result.subtotal_minor,
+                "amount_minor": -adjustment.amount_minor,
+                "total_minor": result.total_minor,
+                "reason": reason,
+                "authorized_by_user_id": str(actor.user_id),
+            }
     except PricingError as exc:
         raise PricingUnavailable(f"The final bill can't be priced: {exc}") from exc
     if not result.lines or result.total_minor <= 0:
@@ -620,16 +649,44 @@ def _final_payload(
             "A $0 invoice is never issued."
         )
     built = build_snapshot(context, schedules, adjustments, result)["payload"]
+    carried = sorted(
+        name for name, _ in context.measurements if name != "loaded_miles" or miles is None
+    )
     payload = {
         **built,
         "ceiling_evaluation": CEILING_NOT_EVALUATED,
         "taxes": [],
         "pricing_basis": quote.payload["pricing_basis"],
-        "final_measurements": {"loaded_miles": provenance},
+        "final_measurements": {"loaded_miles": provenance} if miles is not None else {},
+        # Priced at their quoted values (no final capture yet; see DISPATCH.md §6).
+        "measurements_from_quote": carried,
+        "discount": discount_record,
         "quote_deltas": quote_deltas(quote.payload, built),
         "source_quote": {"snapshot_id": str(quote.id), "payload_sha256": quote.payload_sha256},
     }
     return payload, result.total_minor
+
+
+def _discount_terms(
+    db: Session, actor: TenantContext, percent: Any, reason: str | None
+) -> tuple[Decimal | None, str | None]:
+    if percent is None:
+        if reason is not None:
+            raise JobError("A discount reason was given without a discount_percent.")
+        return None, None
+    require_permission(db, actor, PRICE_ADJUST)
+    if isinstance(percent, bool | float):
+        raise JobError("discount_percent must be a decimal string or Decimal (no floats).")
+    try:
+        value = Decimal(str(percent))
+    except (InvalidOperation, ValueError) as exc:
+        raise JobError("discount_percent must be a number.") from exc
+    if not value.is_finite() or value <= 0 or value >= MAX_DISCOUNT_PERCENT:
+        raise JobError("discount_percent must be more than 0 and less than 100.")
+    if value != value.quantize(Decimal("0.01")):
+        raise JobError("discount_percent can have at most 2 decimal places.")
+    cleaned = _text(reason, "discount_reason", max_len=500, required=True)
+    return value, cleaned
 
 
 def _replay_issue(
@@ -662,18 +719,29 @@ def issue_invoice(
     *,
     job_id: UUID,
     expected_version: int,
-    miles_source: str,
+    miles_source: str | None = None,
     idempotency_key: str | None = None,
+    discount_percent: Any = None,
+    discount_reason: str | None = None,
 ) -> PricingSnapshot:
     """Issue the final invoice for a completed job from its accepted quote.
 
-    ``miles_source`` must be named explicitly: ``odometer`` (the ``LOADED`` and ``AT_DEST``
-    readings) or ``routing_estimate``. Retrying with the same ``idempotency_key`` returns the
-    original invoice; one job never gets two invoices.
+    For a tow, ``miles_source`` must be named explicitly: ``odometer`` (the ``LOADED`` and
+    ``AT_DEST`` readings) or ``routing_estimate``. A roadside job has no loaded miles, so
+    no source is given and it's billed on its quoted measurements (distance from the shop).
+
+    An optional percentage discount (``discount_percent`` with a ``discount_reason``) needs
+    ``pricing.quote.adjust``. It is recorded as a separate adjustment line (subtotal,
+    percentage, amount, final total, who authorized it and why) and audited. There's no
+    approval threshold (D6 is open).
+
+    Retrying with the same ``idempotency_key`` returns the original invoice; one job never
+    gets two invoices.
     """
     require_permission(db, actor, INVOICE_ISSUE)
-    if miles_source not in MILES_SOURCES:
+    if miles_source is not None and miles_source not in MILES_SOURCES:
         raise JobError(f"miles_source must be one of: {', '.join(sorted(MILES_SOURCES))}.")
+    percent, reason = _discount_terms(db, actor, discount_percent, discount_reason)
     jid = _uuid(job_id, "job_id")
     request_hash = None
     if idempotency_key is not None:
@@ -681,7 +749,13 @@ def issue_invoice(
             raise JobError("idempotency_key must be 8–80 letters, digits or . _ : -")
         request_hash = _request_hash(
             "issue_invoice",
-            {"job_id": jid, "expected_version": expected_version, "miles_source": miles_source},
+            {
+                "job_id": jid,
+                "expected_version": expected_version,
+                "miles_source": miles_source,
+                "discount_percent": str(percent) if percent is not None else None,
+                "discount_reason": reason,
+            },
         )
         existing = _replay_issue(db, actor, key=idempotency_key, request_hash=request_hash)
         if existing is not None:
@@ -715,8 +789,20 @@ def issue_invoice(
         verify_snapshot(quote)
     except SnapshotMismatch as exc:
         raise PricingUnavailable(f"The accepted quote doesn't replay exactly: {exc}") from exc
-    miles, provenance = _final_loaded_miles(db, job, miles_source)
-    payload, total_minor = _final_payload(quote, miles, provenance)
+    towing = ServiceType(job.service_type) in TOWING_SERVICES
+    if towing and miles_source is None:
+        raise JobError(
+            f"miles_source must be one of: {', '.join(sorted(MILES_SOURCES))} for a tow."
+        )
+    if not towing and miles_source is not None:
+        raise JobError(
+            "A roadside job has no loaded miles; invoice it without a miles source "
+            "(it's billed on its quoted distance from the shop)."
+        )
+    miles, provenance = _final_loaded_miles(db, job, miles_source) if towing else (None, None)
+    payload, total_minor = _final_payload(
+        quote, miles, provenance, (percent, reason, actor) if percent is not None else None
+    )
 
     invoice = PricingSnapshot(
         company_id=actor.company_id,
@@ -758,14 +844,24 @@ def issue_invoice(
             "snapshot_id": invoice.id,
             "quote_id": quote.id,
             "miles_source": miles_source,
-            "loaded_miles": miles.value,
+            "loaded_miles": miles.value if miles is not None else None,
             "quoted_total_minor": deltas["quoted_total_minor"],
+            "discount_minor": (payload["discount"] or {}).get("amount_minor", 0),
             "total_minor": total_minor,
             "delta_minor": deltas["delta_minor"],
         },
         idempotency_key=idempotency_key,
         request_hash=request_hash,
     )
+    if payload["discount"] is not None:
+        _audit(
+            db,
+            actor,
+            "pricing.invoice_discount_applied",
+            "pricing_snapshot",
+            invoice.id,
+            **_jsonable({**payload["discount"], "job_id": job.id}),
+        )
     _bump(job)
     db.flush()
     return invoice
@@ -800,9 +896,24 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
     def same(a: Any, b: Any) -> bool:
         return canonical_json({"v": a}) == canonical_json({"v": b})
 
-    for name in ("schedules", "adjustments", "currency", "pricing_basis"):
+    for name in ("schedules", "currency", "pricing_basis"):
         if not same(final[name], quoted[name]):
             raise SnapshotMismatch(f"The invoice's {name} differ from its quote's.")
+    expected_adjustments = list(quoted["adjustments"])
+    discount = final.get("discount")
+    if discount is not None:
+        recomputed = discount_adjustment(
+            final["totals"]["subtotal_minor"], Decimal(discount["percent"]), discount["reason"]
+        )
+        if (
+            discount["subtotal_minor"] != final["totals"]["subtotal_minor"]
+            or discount["amount_minor"] != -recomputed.amount_minor
+            or discount["total_minor"] != final["totals"]["total_minor"]
+        ):
+            raise SnapshotMismatch("The invoice's discount doesn't recompute.")
+        expected_adjustments.append(encode_adjustment(recomputed))
+    if not same(final["adjustments"], expected_adjustments):
+        raise SnapshotMismatch("The invoice's adjustments differ from its quote's and discount.")
     strip = lambda c: {k: v for k, v in c.items() if k != "measurements"}  # noqa: E731
     if not same(strip(final["context"]), strip(quoted["context"])):
         raise SnapshotMismatch("The invoice's pricing context differs from its quote's.")
@@ -819,6 +930,10 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
     if not same(final["quote_deltas"], quote_deltas(quoted, _core(final))):
         raise SnapshotMismatch("The invoice's quote-vs-final deltas don't recompute.")
 
+    if "loaded_miles" not in final["final_measurements"]:  # roadside: billed as quoted
+        if final_m != quoted_m:
+            raise SnapshotMismatch("The invoice changed a quoted measurement.")
+        return
     provenance = final["final_measurements"]["loaded_miles"]
     used = final_m.get("loaded_miles")
     if used is None or used != {"value": provenance["value"], "source": provenance["source"]}:
@@ -857,6 +972,8 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
 
 __all__ = [
     "INVOICE_ISSUE",
+    "PRICE_ADJUST",
+    "discount_adjustment",
     "MEASUREMENTS_CORRECT",
     "MILES_SOURCES",
     "correct_odometer_reading",

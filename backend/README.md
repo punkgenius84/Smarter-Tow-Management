@@ -195,7 +195,17 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Lineage is enforced by the database.** A quote's source estimate, and every price link, must belong to the same job (composite `(id, company_id, job_id)` FKs). An accepted quote must copy a sent estimate, and a link's role must match its snapshot type (triggers).
 - **Roadside services have no rates** in the system, by owner direction. They can't be quoted, and so can't be dispatched, until a company publishes a schedule that names them.
 - **Append-only:** `pricing_snapshots` is protected by a trigger and by `db_roles` (the app role gets SELECT/INSERT only).
-- Test fixtures in `tests/pricing_fixtures.py` hold the first company's tow schedule ($125 incl. 5 mi + $7.00/mi). It's **test data only**; nothing seeds it.
+- `tests/pricing_fixtures.py` holds a **fictitious** $125 + $7.00/mi test schedule. It isn't anyone's price, and nothing seeds it. Real company rates are rate sheets (step 5c, below).
+
+## Company pricing configuration (dispatch step 5c)
+
+- **Rate sheets** (`app/rate_sheets/`): one company's agreed rates in the engine's rule format, e.g. `big_jays.json` (owner-confirmed 2026-11-29; see `docs/PRICING_ENGINE.md` §6). A sheet is **never** a platform default. `python -m app.rate_sheets apply big_jays --company <slug> --as <email> --effective-from <ISO time> [--publish]` drafts it for exactly that company, through the normal schedule service (permission checked and audited).
+- **Per-item changes, no code:** `revise_schedule_item(schedule_key, rule_id, amount= | rate= | included_qty=, effective_from, reason)` drafts the next version from the latest published one with only that item changed (audited with before/after values and the reason). It takes effect when published. Accepted quotes and invoices keep their own version.
+- **Distinct measurements** on quotes (`measurements={"deadhead_miles": {"value", "source"}, ...}`): `loaded_miles`, `deadhead_miles`, `service_distance_miles` (dispatcher-entered or routing estimate), `winch_feet` and `skates_dollies` (0/1, dispatcher-entered). Exact decimals, no floats; none substitutes for another.
+- **Optional add-ons:** a rule can apply only when a measurement is recorded and positive (engine 0.2.0, `AppliesWhen.measurements`). Winching and skates/dollies use it; required quantities (loaded, deadhead, distance from the shop) still fail closed when missing.
+- **Roadside invoices:** issued without a miles source; billed on the quoted distance from the shop.
+- **Percentage discount on an invoice:** `issue_invoice(..., discount_percent=, discount_reason=)` needs `pricing.quote.adjust`. It is recorded as its own adjustment line, with the subtotal, percentage, amount (half-up, once), total, actor and reason; it's audited and checked by `verify_invoice`. Must be more than 0% and less than 100%, at most 2 decimals. No approval threshold (D6 open).
+- **For now, final bills use the quoted deadhead, winch footage and skates/dollies.** They're listed in the invoice's `measurements_from_quote`. Capturing the actual on-scene values is an open owner question.
 
 ## Job invoicing (dispatch step 5b)
 

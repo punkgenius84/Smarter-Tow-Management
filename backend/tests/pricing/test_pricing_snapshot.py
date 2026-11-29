@@ -122,3 +122,21 @@ def test_pricing_package_contains_no_float_literals_or_float_calls() -> None:
                        for x in (node.left, node.right)):
                     offenders.append(f"{path.name}:{node.lineno} int/int division")
     assert offenders == []
+
+
+def test_gated_rule_replays_and_older_rule_encoding_still_decodes() -> None:
+    from app.pricing import AppliesWhen
+    from app.pricing.snapshot import decode_schedule_definition, encode_schedule_definition
+
+    gate = AppliesWhen(measurements=frozenset({"winch_feet"}))
+    schedule = base(flat("h", "hookup", "125.00"), flat("w", "winch", "185.00", applies_when=gate))
+    context = ctx(winch_feet="80")
+    snap = build_snapshot(context, [schedule], [], price(context, [schedule]))
+    assert replay(json.loads(json.dumps(snap))).total_minor == 31000
+    definition = encode_schedule_definition(schedule)
+    for rule in definition["rules"]:  # a 5a-era definition has no "measurements" key
+        del rule["applies_when"]["measurements"]
+    decoded = decode_schedule_definition(
+        definition, schedule_id="s", version_id="v", version=1, currency="USD"
+    )
+    assert all(r.applies_when.measurements == frozenset() for r in decoded.rules)

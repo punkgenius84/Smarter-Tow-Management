@@ -171,6 +171,10 @@ class AppliesWhen:
     truck_classes: frozenset[str] = frozenset()
     zones: frozenset[str] = frozenset()
     time_windows: frozenset[str] = frozenset()  # names; ANY listed window must contain the time
+    # Optional add-ons (engine 0.2.0): the rule applies only when EVERY named measurement is
+    # recorded with a value > 0 (e.g. winching only when winch feet were recorded). A rule
+    # without this still requires its own quantity measurement (never defaulted to zero).
+    measurements: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
