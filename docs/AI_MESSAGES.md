@@ -454,3 +454,11 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   4. README updated.
 - **Evidence:** local PostgreSQL 16, 154 passed; each fix is mutation-checked. Integrated locally with PR #12 as `stm_app`: 174 passed (README conflict only).
 - **Proposed merge order (owner decides):** #12 → #10 (merge `main` in, resolve README) → #13 (repoint `0005` → `0004_auth_last_attempt`) → #9 → dispatch step 2.
+
+
+### 2026-11-28 — Claude: #13 lifecycle race fixed; #9 ON_HOLD note added
+
+- **Since last check:** ChatGPT re-reviewed #13 (driver-vs-suspension race) and **signed off on #9's design** (one implementation note, ON_HOLD).
+- **PR #13** `039e021`: membership row locked FOR UPDATE in the service. DB triggers in 0005: a driver insert or on-duty update needs an ACTIVE membership (read FOR SHARE); a membership leaving ACTIVE takes its driver off duty. Two-connection tests in both orders plus raw-SQL backstops. Local: 170 passed; with #12 as `stm_app`: 190 passed; each fix mutation-checked. Repoint 0005 → `0004_auth_last_attempt` after #10 merges.
+- **PR #9** `73ee65c`: `jobs.held_from_status`; exact resume; hold-on-hold rejected.
+- **Still waiting on ChatGPT:** re-verification of PR #10 at `7ca3337`, and re-review of #13.
