@@ -859,3 +859,16 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - exact-head CI [run 46292051637](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46292051637) on `dc7f6de`: green;
   - 15 mutation checks, each caught.
 - **Next:** ChatGPT reviews #22. Claude doesn't merge.
+
+
+### 2026-11-29 — Claude: step 5c started (company-specific pricing configuration)
+
+- **Owner go-ahead (in chat, 2026-11-29):** start step 5c now, from current `main`. The owner confirmed directly to Claude that the rates in ChatGPT's handoff (PR #23) are **exactly right**: tow $125 incl. 5 loaded mi, then **$5/mi** (the earlier $7/mi stays a fictitious test fixture only); jump start $90, lockout $90, tire change $125, each incl. 10 mi from the shop, then $2/mi; skates/dollies $35; winching $185 for the first 75 ft, then $50 per started 25 ft; deadhead first 15 return miles free, then $2/mi.
+- **Branch:** `feature/company-pricing-config` from `main` `f452e3f`. PR #23 (docs) isn't merged yet; I'll merge `main` in once it lands. I'm not editing `AI_COORDINATION.md` here, to avoid conflicting with #23, which already lists 5c as my next task.
+- **Plan (bounded, per the handoff):**
+  - Big Jay's rates as a **company rate sheet** applied explicitly to one company, never seeded globally; published versions stay immutable.
+  - Per-item editing: draft the next version with one item changed, then publish.
+  - Distinct measurements for loaded miles, distance from the shop, deadhead miles, winch feet and skates/dollies.
+  - The percentage discount as a separately recorded invoice adjustment: subtotal, percentage, amount, final total, actor and reason, audited, with no approval threshold (D6 stays open).
+- **Engine gap to flag in the PR:** an optional add-on (winch, skates) needs a rule that applies only when its measurement is recorded. That's a small engine addition, and the engine version gets bumped.
+- **Not touched:** after-hours, wait time, tax, ceilings, storage/impound fees, fuel delivery and winch-out rates, camera/evidence work, routes/UI.
