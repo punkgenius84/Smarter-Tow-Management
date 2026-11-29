@@ -15,9 +15,9 @@
 Fails closed (owner direction, 2026-11-29): no applicable published schedule, a missing
 measurement, a malformed schedule, or a result with no charge or a $0 total is a
 ``PricingUnavailable`` error, never a $0 quote. ``has_priced_estimate`` is true only for a
-current accepted quote whose pricing basis still matches the job (service type, tow
-authority, vehicle class). Ceilings aren't evaluated yet (D4) and no tax applies (D7);
-every snapshot records that explicitly.
+current accepted quote whose pricing basis (``pricing_basis``: service type, tow authority,
+vehicle class, requested time, company timezone) still matches the job. Ceilings aren't
+evaluated yet (D4) and no tax applies (D7); every snapshot records that explicitly.
 """
 
 from __future__ import annotations
@@ -310,9 +310,17 @@ def price_job(
     return _run(context, row)[0]
 
 
-def _snapshot_payload(context, schedule, result) -> tuple[dict[str, Any], str]:
+_EXTRA_KEYS = ("ceiling_evaluation", "taxes", "pricing_basis")
+
+
+def _snapshot_payload(context, schedule, result, basis) -> tuple[dict[str, Any], str]:
     built = build_snapshot(context, [schedule], [], result)
-    payload = {**built["payload"], "ceiling_evaluation": CEILING_NOT_EVALUATED, "taxes": []}
+    payload = {
+        **built["payload"],
+        "ceiling_evaluation": CEILING_NOT_EVALUATED,
+        "taxes": [],
+        "pricing_basis": basis,
+    }
     return payload, payload_sha256(payload)
 
 
@@ -336,7 +344,7 @@ def send_estimate(
         priced_at=priced_at,
     )
     result, schedule = _run(context, row)
-    payload, digest = _snapshot_payload(context, schedule, result)
+    payload, digest = _snapshot_payload(context, schedule, result, pricing_basis(db, job))
     snapshot = PricingSnapshot(
         company_id=actor.company_id,
         job_id=job.id,
@@ -375,30 +383,37 @@ def send_estimate(
     return snapshot
 
 
-def _basis(job: Job, vehicle_class: str | None) -> dict[str, Any]:
-    return {
-        "service_type": job.service_type,
-        "tow_authority": job.tow_authority,
-        "vehicle_class": vehicle_class,
-    }
+def pricing_basis(db: Session, job: Job) -> dict[str, Any]:
+    """Every job input that feeds the pricing context, in one canonical form.
 
-
-def _snapshot_basis(snapshot: PricingSnapshot) -> dict[str, Any]:
-    ctx = snapshot.payload["context"]
-    return {k: ctx.get(k) for k in ("service_type", "tow_authority", "vehicle_class")}
-
-
-def _job_vehicle_class(db: Session, job: Job) -> str | None:
-    return db.scalar(
+    Stored on each snapshot and compared on quote acceptance and at dispatch, so a quote
+    stops counting as soon as anything it was priced on changes: service type, tow
+    authority, vehicle class, requested service time (rate windows), company timezone.
+    Measurements (loaded miles) aren't job state; they're recorded inside the snapshot.
+    """
+    vehicle_class = db.scalar(
         select(JobVehicle.vehicle_class).where(
             JobVehicle.company_id == job.company_id, JobVehicle.job_id == job.id
         )
     )
+    timezone = db.scalar(select(Company.timezone).where(Company.id == job.company_id))
+    return {
+        "service_type": job.service_type,
+        "tow_authority": job.tow_authority,
+        "vehicle_class": vehicle_class,
+        "requested_for": job.requested_for.isoformat() if job.requested_for else None,
+        "company_timezone": timezone,
+    }
+
+
+def _same_basis(snapshot: PricingSnapshot, basis: dict[str, Any]) -> bool:
+    recorded = snapshot.payload.get("pricing_basis")
+    return recorded is not None and canonical_json(recorded) == canonical_json(basis)
 
 
 def verify_snapshot(snapshot: PricingSnapshot) -> PriceResult:
     """Re-price from the stored snapshot alone; raises ``SnapshotMismatch`` if it differs."""
-    core = {k: v for k, v in snapshot.payload.items() if k not in ("ceiling_evaluation", "taxes")}
+    core = {k: v for k, v in snapshot.payload.items() if k not in _EXTRA_KEYS}
     if payload_sha256(snapshot.payload) != snapshot.payload_sha256:
         from app.pricing.snapshot import SnapshotMismatch
 
@@ -441,10 +456,10 @@ def accept_quote(
     )
     if estimate is None or estimate.document_type != DocumentType.ESTIMATE_SENT.value:
         raise JobError("Estimate not found on this job.")
-    if _snapshot_basis(estimate) != _basis(job, _job_vehicle_class(db, job)):
+    if not _same_basis(estimate, pricing_basis(db, job)):
         raise PricingUnavailable(
-            "The job's service, tow authority or vehicle class changed after this estimate "
-            "was sent. Send a new estimate."
+            "Something this estimate was priced on (service, tow authority, vehicle class, "
+            "requested time or company timezone) changed after it was sent. Send a new one."
         )
     verify_snapshot(estimate)
 
@@ -533,9 +548,7 @@ def has_priced_estimate(db: Session, job: Job) -> bool:
     """True only for a current accepted quote that still matches the job's pricing basis."""
     quote = current_quote(db, job)
     return (
-        quote is not None
-        and quote.total_minor > 0
-        and _snapshot_basis(quote) == _basis(job, _job_vehicle_class(db, job))
+        quote is not None and quote.total_minor > 0 and _same_basis(quote, pricing_basis(db, job))
     )
 
 
@@ -562,6 +575,7 @@ __all__ = [
     "has_priced_estimate",
     "job_pricing_history",
     "price_job",
+    "pricing_basis",
     "publish_schedule",
     "send_estimate",
     "verify_snapshot",

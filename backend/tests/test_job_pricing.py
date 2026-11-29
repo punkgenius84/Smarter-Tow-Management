@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine, select, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.assignments import assign_job
@@ -43,6 +43,7 @@ from app.pricing_models import JobPriceLink, PricingSnapshot
 from tests.pricing_fixtures import (
     EPOCH,
     OWNER_TOW_RULES,
+    day_night_tow_rules,
     publish_owner_tow_schedule,
     quote_job,
 )
@@ -107,7 +108,10 @@ def test_roadside_jobs_have_no_price_and_never_borrow_the_tow_schedule(db, shop,
             price_job(db, shop.disp, job_id=job.id)
         with pytest.raises(PricingUnavailable):
             send_estimate(db, shop.disp, job_id=job.id)
-    assert db.scalar(select(PricingSnapshot.id)) is None
+    assert (
+        db.scalar(select(PricingSnapshot.id).where(PricingSnapshot.company_id == shop.company.id))
+        is None
+    )
 
 
 def test_no_published_schedule_means_no_price(db: Session, shop: Shop) -> None:
@@ -417,7 +421,7 @@ def test_quote_must_match_the_job(db, shop: Shop, tow_schedule) -> None:
         changes={"tow_authority": "law_enforcement"},
     )
     db.refresh(job)
-    with pytest.raises(PricingUnavailable, match="changed after this estimate"):
+    with pytest.raises(PricingUnavailable, match="changed after it was sent"):
         accept_quote(
             db, shop.disp, job_id=job.id, estimate_id=estimate.id, expected_version=job.version
         )
@@ -510,3 +514,177 @@ def test_quote_permissions_and_tenancy(db, shop: Shop, tow_schedule) -> None:
 def test_pricing_uses_company_timezone_and_decimal(db, shop: Shop, tow_schedule) -> None:
     result = miles(db, shop, shop.tow(), Decimal("12.345"))
     assert result.total_minor == 12500 + 5142  # 7.345 × $7.00 = $51.415 → $51.42 half-up
+
+
+# ------------------------------------------------------------------ pricing basis (review)
+
+
+def _windowed_schedule(db, shop):
+    rules, windows = day_night_tow_rules()
+    draft = create_schedule_draft(
+        db,
+        shop.owner,
+        schedule_key="day-night-tow",
+        service_types=["tow"],
+        effective_from=EPOCH,
+        rules=rules,
+        time_windows=windows,
+    )
+    return publish_schedule(db, shop.owner, version_id=draft.id)
+
+
+def test_quote_stops_counting_when_requested_time_moves_to_another_rate_window(db, shop: Shop):
+    _windowed_schedule(db, shop)
+    # 10:00 Eastern = day rate; 22:00 Eastern = night rate (company timezone America/New_York)
+    day = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+    night = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+    job = shop.tow(**KNOWN_CAR)
+    db.refresh(job)
+    update_job_details(
+        db, shop.disp, job_id=job.id, expected_version=job.version, changes={"requested_for": day}
+    )
+    db.refresh(job)
+    assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
+    _, quote = quote_job(db, shop.disp, job, miles="5")
+    assert quote.total_minor == 12500  # day hookup
+    update_job_details(
+        db, shop.disp, job_id=job.id, expected_version=job.version, changes={"requested_for": night}
+    )
+    db.refresh(job)
+    assert not has_priced_estimate(db, job)
+    with pytest.raises(StatusChangeRejected) as exc:
+        change_job_status(
+            db, shop.disp, job_id=job.id, expected_version=job.version, to_status="dispatched"
+        )
+    assert exc.value.code == "quote_required"
+    _, requote = quote_job(db, shop.disp, job, miles="5")
+    assert requote.total_minor == 17500  # night hookup
+    assert (
+        change_job_status(
+            db, shop.disp, job_id=job.id, expected_version=job.version, to_status="dispatched"
+        ).status
+        == "dispatched"
+    )
+
+
+def test_company_timezone_change_invalidates_the_quote(db, shop: Shop, tow_schedule) -> None:
+    job = shop.tow()
+    quote_job(db, shop.disp, job)
+    assert has_priced_estimate(db, job)
+    shop.company.timezone = "America/Chicago"
+    db.flush()
+    assert not has_priced_estimate(db, job)
+
+
+def test_estimate_records_its_pricing_basis(db, shop: Shop, tow_schedule) -> None:
+    job = shop.tow(**KNOWN_CAR)
+    estimate = send_estimate(
+        db, shop.disp, job_id=job.id, loaded_miles="7", loaded_miles_source="dispatcher_entered"
+    )
+    assert estimate.payload["pricing_basis"] == {
+        "service_type": "tow",
+        "tow_authority": "consent",
+        "vehicle_class": "light",
+        "requested_for": None,
+        "company_timezone": "America/New_York",
+    }
+
+
+# ------------------------------------------------------------- lineage in the database (review)
+
+_SNAPSHOT_SQL = (
+    "INSERT INTO pricing_snapshots (id, company_id, job_id, schedule_version_id, "
+    "source_snapshot_id, document_type, schema_version, engine_version, payload, "
+    "payload_sha256, total_minor, currency) VALUES (gen_random_uuid(), :c, :j, :sv, :src, "
+    ":doc, 1, '0.1.0', '{}', repeat('a', 64), 100, 'USD')"
+)
+
+
+def _estimate(db, shop, job):
+    return send_estimate(
+        db, shop.disp, job_id=job.id, loaded_miles="7", loaded_miles_source="dispatcher_entered"
+    )
+
+
+def test_db_rejects_a_quote_sourced_from_another_jobs_estimate(db, shop, tow_schedule) -> None:
+    a, b = shop.tow(), shop.tow()
+    est_a = _estimate(db, shop, a)
+    with pytest.raises(IntegrityError, match="fk_snapshot_source_same_job"):
+        with db.begin_nested():
+            db.execute(
+                text(_SNAPSHOT_SQL),
+                {
+                    "c": shop.company.id,
+                    "j": b.id,
+                    "sv": tow_schedule.id,
+                    "src": est_a.id,
+                    "doc": "quote_accepted",
+                },
+            )
+
+
+def test_db_rejects_a_quote_sourced_from_another_quote(db, shop, tow_schedule) -> None:
+    job = shop.tow()
+    _, quote = quote_job(db, shop.disp, job)
+    with pytest.raises(DBAPIError, match="must come from a sent estimate"):
+        with db.begin_nested():
+            db.execute(
+                text(_SNAPSHOT_SQL),
+                {
+                    "c": shop.company.id,
+                    "j": job.id,
+                    "sv": tow_schedule.id,
+                    "src": quote.id,
+                    "doc": "quote_accepted",
+                },
+            )
+
+
+def test_db_rejects_a_quote_without_a_source(db, shop, tow_schedule) -> None:
+    job = shop.tow()
+    with pytest.raises(IntegrityError, match="ck_snapshot_quote_has_source"):
+        with db.begin_nested():
+            db.execute(
+                text(_SNAPSHOT_SQL),
+                {
+                    "c": shop.company.id,
+                    "j": job.id,
+                    "sv": tow_schedule.id,
+                    "src": None,
+                    "doc": "quote_accepted",
+                },
+            )
+
+
+def test_db_rejects_a_link_to_another_jobs_snapshot(db, shop, tow_schedule) -> None:
+    a, b = shop.tow(), shop.tow()
+    est_a = _estimate(db, shop, a)
+    # Free the snapshot's one link slot so only the same-job rule is under test.
+    db.execute(text("DELETE FROM job_price_links WHERE snapshot_id = :s"), {"s": est_a.id})
+    with pytest.raises(IntegrityError, match="fk_price_link_snapshot_same_job"):
+        with db.begin_nested():
+            db.add(
+                JobPriceLink(
+                    company_id=shop.company.id, job_id=b.id, snapshot_id=est_a.id, role="estimate"
+                )
+            )
+            db.flush()
+
+
+def test_db_rejects_a_link_whose_role_doesnt_match_the_snapshot(db, shop, tow_schedule) -> None:
+    job = shop.tow()
+    est = send_estimate(
+        db, shop.disp, job_id=job.id, loaded_miles="7", loaded_miles_source="dispatcher_entered"
+    )
+    db.execute(text("DELETE FROM job_price_links WHERE snapshot_id = :s"), {"s": est.id})
+    with pytest.raises(DBAPIError, match="does not match snapshot type"):
+        with db.begin_nested():
+            db.add(
+                JobPriceLink(
+                    company_id=shop.company.id,
+                    job_id=job.id,
+                    snapshot_id=est.id,
+                    role="accepted_quote",
+                )
+            )
+            db.flush()

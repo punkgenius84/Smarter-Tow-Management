@@ -135,13 +135,16 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["source_snapshot_id", "company_id"],
-            ["pricing_snapshots.id", "pricing_snapshots.company_id"],
-            name="fk_snapshot_source_company",
+            ["source_snapshot_id", "company_id", "job_id"],
+            ["pricing_snapshots.id", "pricing_snapshots.company_id", "pricing_snapshots.job_id"],
+            name="fk_snapshot_source_same_job",
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("id", "company_id", name="uq_pricing_snapshot_id_company"),
+        sa.UniqueConstraint(
+            "id", "company_id", "job_id", name="uq_pricing_snapshot_id_company_job"
+        ),
     )
     op.create_index(
         op.f("ix_pricing_snapshots_company_id"), "pricing_snapshots", ["company_id"], unique=False
@@ -172,9 +175,9 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["snapshot_id", "company_id"],
-            ["pricing_snapshots.id", "pricing_snapshots.company_id"],
-            name="fk_price_link_snapshot_company",
+            ["snapshot_id", "company_id", "job_id"],
+            ["pricing_snapshots.id", "pricing_snapshots.company_id", "pricing_snapshots.job_id"],
+            name="fk_price_link_snapshot_same_job",
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id"),
@@ -201,6 +204,16 @@ def upgrade() -> None:
         "CREATE TRIGGER rate_schedule_versions_published_immutable "
         "BEFORE UPDATE OR DELETE ON rate_schedule_versions "
         "FOR EACH ROW EXECUTE FUNCTION rate_schedule_versions_guard()"
+    )
+    op.execute(LINEAGE_GUARD_SQL)
+    op.execute(
+        "CREATE TRIGGER pricing_snapshots_quote_lineage BEFORE INSERT ON pricing_snapshots "
+        "FOR EACH ROW EXECUTE FUNCTION pricing_snapshots_check_lineage()"
+    )
+    op.execute(LINK_GUARD_SQL)
+    op.execute(
+        "CREATE TRIGGER job_price_links_role_matches BEFORE INSERT OR UPDATE OF role, "
+        "snapshot_id ON job_price_links FOR EACH ROW EXECUTE FUNCTION job_price_links_check_role()"
     )
     op.execute(SNAPSHOT_GUARD_SQL)
     op.execute(
@@ -245,6 +258,51 @@ END;
 $$;
 """
 
+# An accepted quote must copy a sent estimate (the FK already pins it to the same job).
+LINEAGE_GUARD_SQL = """
+CREATE FUNCTION pricing_snapshots_check_lineage() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    source_type text;
+BEGIN
+    -- A missing source is the CHECK's job, another job's source the FK's; this trigger
+    -- only rejects a same-job source of the wrong type (e.g. a quote copying a quote).
+    IF NEW.document_type = 'quote_accepted' AND NEW.source_snapshot_id IS NOT NULL THEN
+        SELECT document_type INTO source_type FROM pricing_snapshots
+         WHERE id = NEW.source_snapshot_id AND company_id = NEW.company_id
+           AND job_id = NEW.job_id;
+        IF FOUND AND source_type <> 'estimate_sent' THEN
+            RAISE EXCEPTION 'an accepted quote must come from a sent estimate on the same job'
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+"""
+
+# A link's role must match its snapshot's document type.
+LINK_GUARD_SQL = """
+CREATE FUNCTION job_price_links_check_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    doc text;
+BEGIN
+    SELECT document_type INTO doc FROM pricing_snapshots
+     WHERE id = NEW.snapshot_id AND company_id = NEW.company_id AND job_id = NEW.job_id;
+    IF NOT FOUND THEN
+        RETURN NEW;  -- another job's (or no) snapshot: the composite FK rejects it
+    END IF;
+    IF NOT ((NEW.role = 'estimate' AND doc = 'estimate_sent')
+            OR (NEW.role = 'accepted_quote' AND doc = 'quote_accepted')) THEN
+        RAISE EXCEPTION 'price link role % does not match snapshot type %', NEW.role, doc
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+"""
+
 SNAPSHOT_GUARD_SQL = """
 CREATE FUNCTION pricing_snapshots_reject_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -260,6 +318,10 @@ def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS pricing_snapshots_no_truncate ON pricing_snapshots")
     op.execute("DROP TRIGGER IF EXISTS pricing_snapshots_append_only ON pricing_snapshots")
     op.execute("DROP FUNCTION IF EXISTS pricing_snapshots_reject_mutation()")
+    op.execute("DROP TRIGGER IF EXISTS job_price_links_role_matches ON job_price_links")
+    op.execute("DROP FUNCTION IF EXISTS job_price_links_check_role()")
+    op.execute("DROP TRIGGER IF EXISTS pricing_snapshots_quote_lineage ON pricing_snapshots")
+    op.execute("DROP FUNCTION IF EXISTS pricing_snapshots_check_lineage()")
     op.execute(
         "DROP TRIGGER IF EXISTS rate_schedule_versions_published_immutable "
         "ON rate_schedule_versions"

@@ -191,7 +191,8 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
   - makes it the job's current quote (a re-quote before dispatch supersedes the old one, which stays in history);
   - moves a `new` job to `quoted` in the same transaction.
 - **Fails closed** with `PricingUnavailable`: no applicable published schedule, a missing measurement, a malformed schedule, or a result with no charge or a $0 total. A $0 quote is never issued.
-- **Quotes must stay current.** The quote counts only while its pricing basis (service type, tow authority, vehicle class) still matches the job. Dispatching from `quoted` now also requires a current, matching quote.
+- **Quotes must stay current.** Every snapshot records its `pricing_basis`: service type, tow authority, vehicle class, requested service time (rate windows) and company timezone. A quote counts only while that basis still matches the job, and dispatching from `quoted` requires a current, matching quote.
+- **Lineage is enforced by the database.** A quote's source estimate, and every price link, must belong to the same job (composite `(id, company_id, job_id)` FKs). An accepted quote must copy a sent estimate, and a link's role must match its snapshot type (triggers).
 - **Roadside services have no rates** in the system, by owner direction. They can't be quoted, and so can't be dispatched, until a company publishes a schedule that names them.
 - **Append-only:** `pricing_snapshots` is protected by a trigger and by `db_roles` (the app role gets SELECT/INSERT only).
 - Test fixtures in `tests/pricing_fixtures.py` hold the first company's tow schedule ($125 incl. 5 mi + $7.00/mi). It's **test data only**; nothing seeds it.

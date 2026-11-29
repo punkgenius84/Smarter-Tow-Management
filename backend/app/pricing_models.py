@@ -141,10 +141,12 @@ class PricingSnapshot(Base):
             name="fk_snapshot_schedule_company",
             ondelete="RESTRICT",
         ),
+        # Same-job lineage: a quote's source estimate belongs to the same job.
+        UniqueConstraint("id", "company_id", "job_id", name="uq_pricing_snapshot_id_company_job"),
         ForeignKeyConstraint(
-            ["source_snapshot_id", "company_id"],
-            ["pricing_snapshots.id", "pricing_snapshots.company_id"],
-            name="fk_snapshot_source_company",
+            ["source_snapshot_id", "company_id", "job_id"],
+            ["pricing_snapshots.id", "pricing_snapshots.company_id", "pricing_snapshots.job_id"],
+            name="fk_snapshot_source_same_job",
             ondelete="RESTRICT",
         ),
         CheckConstraint(_in("document_type", DocumentType), name="ck_snapshot_document_type"),
@@ -188,9 +190,9 @@ class JobPriceLink(Base):
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
-            ["snapshot_id", "company_id"],
-            ["pricing_snapshots.id", "pricing_snapshots.company_id"],
-            name="fk_price_link_snapshot_company",
+            ["snapshot_id", "company_id", "job_id"],
+            ["pricing_snapshots.id", "pricing_snapshots.company_id", "pricing_snapshots.job_id"],
+            name="fk_price_link_snapshot_same_job",
             ondelete="RESTRICT",
         ),
         UniqueConstraint("snapshot_id", name="uq_price_link_snapshot"),

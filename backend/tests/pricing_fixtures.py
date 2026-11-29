@@ -6,17 +6,19 @@ billed exactly to the decimal. **Test data only**: nothing in the app seeds or a
 and there are deliberately no roadside rates here (owner direction, 2026-11-29).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from decimal import Decimal
 
 from app.job_pricing import accept_quote, create_schedule_draft, publish_schedule, send_estimate
 from app.pricing.model import (
+    AppliesWhen,
     Computation,
     Layer,
     QtyRounding,
     QuantityRule,
     RateRule,
     ScheduleVersion,
+    TimeWindow,
 )
 from app.pricing.snapshot import encode_schedule_definition
 
@@ -75,3 +77,38 @@ def quote_job(db, actor, job, *, miles="7.30"):
     )
     db.refresh(job)
     return estimate, quote
+
+
+def day_night_tow_rules():
+    """A fictitious two-window tow schedule for time-window tests ($125 day, $175 night).
+
+    Not owner rates: it exists only to prove that a quote follows its rate window.
+    """
+    day = TimeWindow(name="day", start=time(7, 0), end=time(19, 0))
+    night = TimeWindow(name="night", start=time(19, 0), end=time(7, 0))
+    schedule = ScheduleVersion(
+        layer=Layer.COMPANY_BASE,
+        schedule_id="fixture",
+        version_id="fixture",
+        version=1,
+        currency="USD",
+        rules=(
+            RateRule(
+                id="hookup_day",
+                charge_code="hookup",
+                computation=Computation.FLAT,
+                amount=Decimal("125.00"),
+                applies_when=AppliesWhen(time_windows=frozenset({"day"})),
+            ),
+            RateRule(
+                id="hookup_night",
+                charge_code="hookup",
+                computation=Computation.FLAT,
+                amount=Decimal("175.00"),
+                applies_when=AppliesWhen(time_windows=frozenset({"night"})),
+            ),
+        ),
+        time_windows=(day, night),
+    )
+    encoded = encode_schedule_definition(schedule)
+    return encoded["rules"], encoded["time_windows"]
