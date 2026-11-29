@@ -43,8 +43,8 @@ Statuses follow `PROJECT_CONTEXT.md` §5.1. **Not every service type goes throug
 ```
 NEW ──quote──► QUOTED ──dispatch──► DISPATCHED ──accept──► ACCEPTED ──► EN_ROUTE ──► ON_SCENE
                                          │                                              │
-                                (auto-accept if                     ┌─────── tow ───────┴─────── roadside ───────┐
-                                 acceptance disabled)               ▼                                            ▼
+                                (drivers always accept              ┌─────── tow ───────┴─────── roadside ───────┐
+                                 explicitly; DD1)                   ▼                                            ▼
                                                                 LOADED ──► EN_ROUTE_TO_DEST ──► AT_DEST ──► COMPLETED ◄── (service done)
 
 Any non-terminal ──► ON_HOLD ──► (back to the prior status)
@@ -61,7 +61,8 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 | `jump_start`, `lockout`, `tire_change`, `fuel_delivery`, `winch_out` | `→ COMPLETED` |
 
 **Transition rules (enforced server-side, one pure function plus the service):**
-- `NEW → QUOTED` requires a priced estimate (pricing snapshot) unless the company allows dispatch without a quote (setting, default off for customer-pay).
+- `NEW → QUOTED` requires a priced estimate (pricing snapshot).
+- `NEW → DISPATCHED` (skipping the quote) is allowed only when the job's **billing customer account** is explicitly configured to allow dispatch without a quote (DD2). It's off by default for every customer type, and never implied by a type such as motor club or police.
 - `→ DISPATCHED` requires an active assignment with a driver **on duty** and a truck **in service**. The truck must be suitable (§4) or carry a dispatcher override with a reason.
 - Driver-initiated transitions require the actor to be the current assignee. A dispatcher acting on a driver's behalf must supply a reason, recorded in the event.
 - `COMPLETED`, `CANCELLED`, `UNABLE_TO_SERVICE` are terminal. Corrections after a terminal state are events plus a supervisor permission, never status rewinds.
@@ -145,8 +146,8 @@ A client-supplied company ID selects a candidate and never establishes authority
 
 | # | Decision | Recommendation |
 |---|---|---|
-| DD1 | Driver accept/decline step: on or off by default? | **Decided by owner (2026-11-25): on** (company can disable for auto-accept) |
-| DD2 | Can a job be dispatched without a quote (customer-pay)? | **Decided (2026-11-25): off by default for customer-pay**; on for motor-club/police jobs where rates come from the program |
+| DD1 | Driver accept/decline step: on or off by default? | **Decided by owner (2026-11-29): drivers always explicitly accept jobs. No automatic acceptance in this implementation.** (Supersedes the 2026-11-25 note "company can disable for auto-accept".) |
+| DD2 | Can a job be dispatched without a quote? | **Decided by owner (2026-11-29): a quote is required by default for every customer type** (customer-pay, motor club, police/government, contracted commercial). Skipping the quote is a deliberate **per-customer-account** setting, never inferred from the customer type and never a company-wide switch, to avoid unexpected billing or authorization problems. (Supersedes the 2026-11-25 "on for motor-club/police".) Implementation: the step 3 guard `dispatch_without_quote_allowed` stays False until the account setting exists. |
 | DD3 | Driver active jobs: exactly one, or one active + queued? | **Decided (2026-11-25): one active + queued** |
 | DD4 | Job number format | **Decided (2026-11-25): per-company sequence, e.g. `2027-000123`** |
 | DD5 | Which service types are in the MVP? | **Decided (2026-11-25): tow, jump start, lockout, tire change, fuel delivery, winch-out** |
