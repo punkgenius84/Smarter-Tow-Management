@@ -173,3 +173,25 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Off duty:** a driver can't go off duty while holding an active job.
 - **Concurrency:** rows are locked in a fixed order, **job → driver → truck**, so concurrent dispatchers serialize; the loser gets `JobConflict` or `AssignmentRejected`, not a deadlock. `assign_job` takes an optional idempotency key. Every change writes one `assignment_changed` event.
 - **Still closed until step 5:** quoting needs a priced estimate, and dispatching from `new` needs the per-account setting (DD2). In practice a job reaches `dispatched` only from `quoted`, and `quoted` needs pricing.
+
+## Job pricing (dispatch step 5a)
+
+`app/job_pricing.py`, with models in `app/pricing_models.py` (migration `0008_dispatch_pricing`), handles rate schedules, estimates and accepted quotes. It uses the pure engine in `app/pricing`.
+
+- **Schedules:**
+  - Drafted (`pricing.schedule.edit_draft`) for an **explicit list of service types**, validated against the engine, then published (`pricing.schedule.publish`).
+  - Published versions are immutable (trigger); a draft can only be published, never edited. New prices mean a new version.
+  - The schedule used is the latest published version in effect that **names the job's service type**. There's no fallback, so a lockout is never priced from a tow schedule.
+- **Estimates:**
+  - `price_job` previews a price without storing anything.
+  - `send_estimate` stores an append-only, hashed `estimate_sent` snapshot: rules copied in full, with `ceiling_evaluation: not_evaluated` (D4) and `taxes: []` (D7).
+  - Loaded miles are a Decimal (never a float) with a recorded source (`dispatcher_entered` / `routing_estimate`), billed exactly (D8).
+- **Accepted quote:** `accept_quote`
+  - copies the accepted estimate into a `quote_accepted` snapshot;
+  - makes it the job's current quote (a re-quote before dispatch supersedes the old one, which stays in history);
+  - moves a `new` job to `quoted` in the same transaction.
+- **Fails closed** with `PricingUnavailable`: no applicable published schedule, a missing measurement, a malformed schedule, or a result with no charge or a $0 total. A $0 quote is never issued.
+- **Quotes must stay current.** The quote counts only while its pricing basis (service type, tow authority, vehicle class) still matches the job. Dispatching from `quoted` now also requires a current, matching quote.
+- **Roadside services have no rates** in the system, by owner direction. They can't be quoted, and so can't be dispatched, until a company publishes a schedule that names them.
+- **Append-only:** `pricing_snapshots` is protected by a trigger and by `db_roles` (the app role gets SELECT/INSERT only).
+- Test fixtures in `tests/pricing_fixtures.py` hold the first company's tow schedule ($125 incl. 5 mi + $7.00/mi). It's **test data only**; nothing seeds it.

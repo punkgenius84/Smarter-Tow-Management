@@ -44,6 +44,7 @@ from app.jobs import (
 )
 from app.models import Company, CompanyMembership, MembershipRole, Role, User
 from app.tenant import TenantContext, load_active_membership
+from tests.pricing_fixtures import publish_owner_tow_schedule, quote_job
 
 
 @pytest.fixture
@@ -336,7 +337,8 @@ def test_full_tow_with_assignment_then_queue_promotes(db: Session, shop: Shop) -
     nxt = shop.job()
     assign_job(db, shop.disp, job_id=job.id, driver_id=dee.id, truck_id=shop.light.id)
     queued = assign_job(db, shop.disp, job_id=nxt.id, driver_id=dee.id, truck_id=shop.light2.id)
-    force(db, job, "quoted")  # pricing arrives in step 5
+    publish_owner_tow_schedule(db, shop.owner)
+    quote_job(db, shop.disp, job)
     move(db, shop.disp, job, "dispatched")
     with pytest.raises(StatusChangeRejected) as exc:  # DD1: only the driver accepts
         move(db, shop.disp, job, "accepted", reason="said yes on radio")
@@ -359,8 +361,9 @@ def test_full_tow_with_assignment_then_queue_promotes(db: Session, shop: Shop) -
 
 
 def test_dispatch_needs_a_ready_assignment(db: Session, shop: Shop) -> None:
-    job = shop.job()
-    force(db, job, "quoted")
+    job = shop.tow(**KNOWN_CAR)
+    publish_owner_tow_schedule(db, shop.owner)
+    quote_job(db, shop.disp, job)
     with pytest.raises(StatusChangeRejected) as exc:
         move(db, shop.disp, job, "dispatched")
     assert exc.value.code == "assignment_required"
@@ -377,19 +380,20 @@ def test_dispatch_needs_a_ready_assignment(db: Session, shop: Shop) -> None:
     assert move(db, shop.disp, job, "dispatched").status == "dispatched"
 
 
-def test_quoted_jobs_still_cannot_be_quoted_without_pricing(db: Session, shop: Shop) -> None:
+def test_jobs_cannot_be_quoted_without_an_accepted_quote(db: Session, shop: Shop) -> None:
     job = shop.job()
     with pytest.raises(StatusChangeRejected) as exc:
-        move(db, shop.disp, job, "quoted")
-    assert exc.value.code == "quote_required"  # step 5
+        move(db, shop.disp, job, "quoted")  # only accept_quote can quote a job
+    assert exc.value.code == "quote_required"
 
 
 def test_driver_declines_and_queue_promotes(db: Session, shop: Shop) -> None:
     dee, dee_ctx = shop.drivers[0], shop.driver_ctx[0]
-    job, nxt = shop.job(), shop.job()
+    job, nxt = shop.tow(**KNOWN_CAR), shop.job()
     assign_job(db, shop.disp, job_id=job.id, driver_id=dee.id, truck_id=shop.light.id)
     queued = assign_job(db, shop.disp, job_id=nxt.id, driver_id=dee.id, truck_id=shop.light.id)
-    force(db, job, "quoted")
+    publish_owner_tow_schedule(db, shop.owner)
+    quote_job(db, shop.disp, job)
     move(db, shop.disp, job, "dispatched")
     with pytest.raises(StatusChangeRejected):  # the other driver can't decline it
         move(db, shop.driver_ctx[1], job, "new", reason="not mine")
@@ -679,10 +683,11 @@ def test_qualification_checked_on_truck_change(db: Session, shop: Shop) -> None:
 
 
 def test_revoked_qualification_blocks_dispatch(db: Session, shop: Shop) -> None:
-    job = shop.job()
+    job = shop.tow(**KNOWN_CAR)
     assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
+    publish_owner_tow_schedule(db, shop.owner)
+    quote_job(db, shop.disp, job)
     can_operate(db, shop.drivers[0], light=False)
-    force(db, job, "quoted")
     with pytest.raises(StatusChangeRejected) as exc:
         move(db, shop.disp, job, "dispatched")
     assert exc.value.code == "assignment_required"

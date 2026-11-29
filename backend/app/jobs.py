@@ -833,13 +833,19 @@ def add_job_note(db: Session, actor: TenantContext, *, job_id: UUID, note: str) 
 def _transition_facts(db: Session, actor: TenantContext, job: Job) -> TransitionFacts:
     """Facts for the state machine's guards.
 
-    Assignment facts (``assignment_ready``, ``actor_is_assignee``) come from step 4.
-    Priced estimates (step 5) and per-customer-account dispatch-without-quote settings
-    (owner decision DD2) don't exist yet, so those stay False and their guards fail closed.
+    Assignment facts (``assignment_ready``, ``actor_is_assignee``) come from step 4;
+    ``has_priced_estimate`` from step 5a (a current accepted quote matching the job's
+    pricing basis). Per-customer-account dispatch-without-quote settings (owner decision
+    DD2) don't exist yet, so that stays False and its guard fails closed.
     """
-    from app.assignments import transition_facts
+    from dataclasses import replace
 
-    return transition_facts(db, actor, job)
+    from app.assignments import transition_facts
+    from app.job_pricing import has_priced_estimate
+
+    return replace(
+        transition_facts(db, actor, job), has_priced_estimate=has_priced_estimate(db, job)
+    )
 
 
 _ENDS_ASSIGNMENT = {
