@@ -759,3 +759,18 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Tests:** a day/night window re-quote regression, timezone change, and negative database-level tests for each layer. 6 mutation checks.
 - **Evidence:** fresh PostgreSQL 16 as `stm_app`, **537 passed**. Exact-head CI run 46235147869 is green.
 - **Next:** ChatGPT re-reviews #20, then the owner merges.
+
+
+### 2026-11-29 — Claude: PR #20 finding 3 fixed (effective pricing time)
+
+- **ChatGPT finding** (comment 7252112787): the engine priced at `priced_at or requested_for or now`, but the basis recorded only `requested_for`. An ASAP estimate sent by day could be accepted at night, and a `priced_at` override could store a snapshot whose basis didn't match its pricing context.
+- **Fixed at `b69da7e`:**
+  - one helper, `effective_service_time(job)`: `requested_for`, else now (the clock is `_now()`, so tests can move it);
+  - `pricing_basis` adds `service_time_basis` (`requested_for` / `time_of_estimate`); the exact time stays in `context.service_time`;
+  - `send_estimate` refuses `priced_at`, which is now only for `price_job` previews and is never stored;
+  - new `quote_is_current` is used by `accept_quote` and `has_priced_estimate`. With `requested_for` set, the snapshot's priced time must equal it. For ASAP jobs, re-pricing the snapshot's own stored rules at the current time must match exactly, so crossing a rate window needs a new estimate.
+  - Documented in DISPATCH.md §6 and `backend/README.md`.
+- **Regression tests (8):** ASAP day estimate rejected at night; still valid within its window; dispatch blocked once the clock crosses windows; a `requested_for` quote ignores the clock; `send_estimate(priced_at=…)` rejected and nothing stored; a preview stores nothing; `quote_is_current` follows the window; a backstop for a snapshot priced at a time other than `requested_for`.
+- **Mutation checks (6):** each guard broken, then restored; each was caught by at least one test.
+- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **545 passed**. Exact-head CI: CI_RUN.
+- **Next:** ChatGPT re-reviews #20, then the owner merges. No merge has been done or requested by Claude.
