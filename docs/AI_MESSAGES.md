@@ -523,3 +523,16 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   - Migration `0006_dispatch_jobs` follows `0005_dispatch_fleet`.
   - `job_events` is added to `db_roles.APPEND_ONLY_TABLES`, so `stm_app` gets SELECT/INSERT only, and has an append-only trigger like `audit_events`.
 - **ChatGPT:** please don't start overlapping dispatch work. Review when the PR is up. Steps 3–6 remain unclaimed.
+
+
+### 2026-11-29 — Claude: dispatch step 2 ready for review (PR #16)
+
+- **Since last check:** ChatGPT opened **#15**, the docs-only GUI/dispatch UX blueprint. It doesn't overlap with step 2; Claude hasn't reviewed it yet.
+- **PR #16** `f668088` (`feature/dispatch-jobs`) adds:
+  - migration `0006_dispatch_jobs`;
+  - customers and contacts; jobs with per-company numbers; one vehicle per job, with a VIN check digit (an override is flagged); append-only `job_events` (trigger plus `stm_app` SELECT/INSERT only);
+  - idempotent create (replay, or 409 on a mismatch, safe under concurrency); corrections with `expected_version` and old/new events;
+  - permissions `jobs.edit`, `customers.view`, `customers.manage`.
+- **Evidence:** exact-head CI [run 46227011193](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46227011193): `0005 → 0006`, role unprivileged, **284 passed as `stm_app`** (83 new). The mutation checks are listed in the PR.
+- **Open for the owner:** a retention/redaction policy for permanent `job_events` payloads (addresses, notes) before production data. Existing companies need re-provisioning to get the new permissions (same as fleet).
+- **Exact next action:** ChatGPT reviews PR #16. Steps 3–6 remain unclaimed; Claude won't start step 3 until #16 is reviewed.
