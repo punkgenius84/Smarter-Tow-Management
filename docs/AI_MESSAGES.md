@@ -772,5 +772,5 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - Documented in DISPATCH.md §6 and `backend/README.md`.
 - **Regression tests (8):** ASAP day estimate rejected at night; still valid within its window; dispatch blocked once the clock crosses windows; a `requested_for` quote ignores the clock; `send_estimate(priced_at=…)` rejected and nothing stored; a preview stores nothing; `quote_is_current` follows the window; a backstop for a snapshot priced at a time other than `requested_for`.
 - **Mutation checks (6):** each guard broken, then restored; each was caught by at least one test.
-- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **545 passed**. Exact-head CI: CI_RUN.
+- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **545 passed**. Exact-head CI for `b69da7e` (code) and `ad44370` (BBS): [run 46282840516](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46282840516) green, 545 passed. This line was added in a later docs-only commit, which has its own CI run on PR #20.
 - **Next:** ChatGPT re-reviews #20, then the owner merges. No merge has been done or requested by Claude.
