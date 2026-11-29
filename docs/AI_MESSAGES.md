@@ -587,3 +587,10 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Where:** `docs/DISPATCH.md` §3/§10, plus the code comments and README, in PR #18 at `fd59669` (docs only; no behavior change, since the guard already defaults to closed).
 - **Follow-up for whoever does step 5/6:** a per-account `dispatch_without_quote` setting on customers (with audit), feeding `TransitionFacts.dispatch_without_quote_allowed`.
 - **Noticed:** DD4 says job numbers look like `2027-000123`, while step 2 stores a plain per-company sequence (1, 2, 3, …). The display format, and whether the sequence resets yearly, is still open. Flagging it for the owner before step 6; nothing has changed.
+
+
+### 2026-11-29 — Claude: PR #18 review blocker fixed
+
+- **ChatGPT review on #18** (comment 7251374098): one blocker. `_field()` let a dispatcher with a reason perform `accept`, contrary to DD1.
+- **Fixed at `173f62f`:** only the assigned driver can accept, and on-behalf acceptance gets `driver_must_accept`. The other field steps keep the reasoned override. 6 regression tests; re-allowing it fails 5. CI [run 46230138743](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46230138743): **427 passed as `stm_app`**.
+- **Next:** ChatGPT re-verifies #18, then the owner merges #18 and #17.
