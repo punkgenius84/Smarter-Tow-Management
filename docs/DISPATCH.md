@@ -30,7 +30,7 @@
 | `drivers` | Driver profile **for a company membership** | `(membership_id, company_id)` composite FK; license class, endorsements, availability (`on_duty`/`off_duty`), can-operate truck classes |
 | `jobs` | One service request through completion | number (per-company sequence), source (phone/walk_in/police/motor_club/commercial/web), service_type, tow_authority (consent/private_property_nonconsent/law_enforcement/rotation), pickup + destination (address, lat/lng, notes), requested time, urgency, **status**, `version` (optimistic lock), customer, billing party |
 | `job_vehicles` | The vehicle on the job, **as recorded on this job** | VIN (optional; validated check digit), year/make/model/color/plate/state, drivable/keys, condition notes, and later the vehicle-intelligence reference with **source + confidence** (Milestone 4; never invent clearance) |
-| `job_assignments` | Driver + truck assigned to a job | `driver_id`, `truck_id`, assigned_by, assigned_at, ended_at, end_reason (reassigned/declined/cancelled/completed); at most **one active** assignment per job (partial unique index `WHERE ended_at IS NULL`) |
+| `job_assignments` | Driver + truck assigned to a job | `driver_id`, `truck_id` (nullable while queued), `state` (`queued`/`active`/`ended`), `queue_position`, assigned_by, assigned_at, activated_at, ended_at, end_reason (reassigned/declined/cancelled/completed). Partial unique indexes `WHERE state = 'active'` on **`job_id`**, **`truck_id`** and **`driver_id`**, plus `WHERE state <> 'ended'` on `job_id` (one live assignment per job). See §4.1 |
 | `job_events` | **Append-only** history: status changes, assignments, edits, notes | `type`, `from_status`, `to_status`, actor, `occurred_at` (server), `reported_at` (device-supplied, optional), `idempotency_key`, payload JSONB; UPDATE/DELETE blocked by trigger (same pattern as `audit_events`) |
 | `job_price_links` | Job ↔ pricing snapshots | estimate/quote/invoice snapshot IDs (`pricing_snapshots`, `docs/PRICING_ENGINE.md` §10) |
 
@@ -69,15 +69,31 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 
 ## 4. Assignment and suitability
 
-- **Conflicts shown, not silently blocked:** a driver or truck with another active assignment is flagged. Default: one active job per truck, and a driver may hold one active job plus queued ones (owner decision **DD3**).
+- **Conflicts:** a truck with another **active** job can't be activated on a second one; the database enforces this (§4.1). A driver may hold one active job plus queued ones (owner decision **DD3**); the board shows the queue and any planned-truck conflicts before activation.
 - **Suitability check (MVP):** the truck's class and type cover the job's vehicle class; required capabilities match (e.g. `low_clearance_ok` for a flagged low vehicle); the vehicle weight, if known, is ≤ truck capacity. The result is `suitable` / `unsuitable(reasons)` / `unknown(missing data)`. An unknown or unsuitable truck needs a dispatcher override with a reason, recorded in the event. *"A truck being available does not mean it is suitable."*
 - Vehicle dimensions and clearance come from Milestone 4 vehicle intelligence (the Tow-App data, after licensing/provenance review), shown **with source and confidence**. Until then the dispatcher records known facts manually and nothing is guessed.
+
+### 4.1 Active vs queued assignments (DD3)
+
+- **States:** `queued` → `active` → `ended`. Only `active` assignments count as "the driver/truck is on this job". A driver may have one `active` plus any number of `queued` (DD3); a truck has at most one `active` and is **not reserved** by queued jobs. A queued assignment may name a planned truck, but it is checked and locked only at activation.
+- **Database guarantees:** one `active` per job, per truck and per driver (three partial unique indexes); one non-ended assignment per job. All are composite-FK'd within the company.
+- **Activation is atomic.** When a driver's active job ends (completed/cancelled/declined/reassigned), the same transaction:
+  1. locks the driver row (`FOR UPDATE`),
+  2. ends the current assignment,
+  3. picks the lowest `queue_position` queued assignment for that driver,
+  4. locks its truck row, checks that the truck is in service, has no other active job, and is suitable (or has an override),
+  5. marks it `active` and writes the `job_events` for both.
+  If the truck check fails, the queued job stays queued and the dispatcher is alerted. Nothing auto-picks a different truck.
+- **Activation by hand:** a dispatcher can activate a specific queued assignment or reorder the queue. The same locks and indexes apply.
 
 ## 5. Concurrency and idempotency (busy dispatch, flaky phones)
 
 - **Optimistic locking:** every job mutation sends the `version` it read and the server updates `WHERE id = :id AND version = :v`. A stale write gets `409 Conflict` with the current job, so two dispatchers can't silently overwrite each other.
-- **Assignment races:** the partial unique index (one active assignment per job) plus the version check means a second concurrent assign fails cleanly. A two-connection PostgreSQL test proves it (same pattern as `test_authz_concurrency.py`).
-- **Driver status idempotency:** each status request carries a client-generated `idempotency_key` (UUID). A retry with the same key returns the original result and never double-advances. Enforced by a unique index `(company_id, idempotency_key)` on `job_events`.
+- **Assignment races:** serialized by the database, not by `jobs.version` alone (that only protects one job). The partial unique indexes in §4.1 make a second **active** assignment for the same job, truck or driver impossible, even across two different jobs, and the service also takes `SELECT … FOR UPDATE` on the driver and truck rows so the loser gets a clean `409` instead of a constraint error. Two-connection PostgreSQL tests: (a) same job, two dispatchers; (b) **two different jobs, same truck**; (c) two different jobs, same driver, both trying to activate → exactly one wins each time.
+- **Idempotency (driver status and every other mutation with a key):** the client sends a UUID `idempotency_key`. Unique `(company_id, idempotency_key)` on `job_events`; the event stores the actor and a **canonical request hash** (SHA-256 of the canonical JSON of the endpoint, job ID and normalized body).
+  - Same key, same actor, same hash → return the **original result** (`200` with the original event/job state); nothing is applied twice.
+  - Same key with a different actor, job or payload → **`409 Conflict`** (`idempotency_key_reused`), never a silent replay.
+  - A request that failed validation writes no event, so its key isn't consumed and the client can retry.
 - **Time:** `occurred_at` is server time (authoritative). The device's `reported_at` is stored as-is for offline/late uploads and never used for ordering or pricing without review.
 
 ## 6. Pricing linkage (Milestone 2 exit criterion)
@@ -87,6 +103,16 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 - Loaded miles come from the driver's recorded `LOADED` and `AT_DEST` odometer readings or a routing estimate, **source recorded**, exact decimals (D8).
 
 ## 7. Tenant isolation and audit
+
+**Request-scoped tenant context.** `POST /auth/tenant` only validates a choice; nothing about the company is trusted from the session or client between requests. Every tenant API request runs this dependency chain:
+1. Authenticate the opaque session cookie (ADR-0006): it must be active, not expired, and belong to an active user.
+2. Read the **requested company** from the route (`/companies/{company_id}/…`) or a header. This is only a *candidate*.
+3. Call `load_active_membership(user, candidate)` on **every request**. That checks an active membership, an active company and an active user, and builds `TenantContext` server-side. If it fails, return `404`/`403` without revealing whether the company exists.
+4. `require_permission(...)`, then object scope (driver = current assignee) in the service.
+5. Mutations also require the session-bound CSRF token and a trusted `Origin` (ADR-0006).
+6. When ADR-0007 Phase 2 lands, the same dependency sets the tenant with **transaction-local** `set_config(..., true)` for RLS. It is never session-level, because pooled connections leak it.
+
+A client-supplied company ID selects a candidate and never establishes authority by itself.
 
 - Every table has `company_id`, with composite FKs for cross-references (job ↔ customer, job ↔ assignment ↔ driver/truck), so a job can't point at another company's truck. Same pattern as `membership_roles` (ADR-0004).
 - All reads go through `TenantContext` + `scope_to_company()`, plus driver-assignee filtering. RLS (ADR-0007, PR #8) adds the database backstop when approved.
@@ -107,7 +133,9 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 
 - State machine: every allowed transition per profile; every disallowed transition rejected; terminal states immutable; on-hold returns to the prior status.
 - Object-level: a driver can't view or advance another driver's job; a dispatcher on-behalf transition requires a reason.
-- Concurrency (PostgreSQL, two connections): double-assign → exactly one wins; stale `version` → 409; duplicate `idempotency_key` → single event.
+- Concurrency (PostgreSQL, two connections): double-assign the same job → exactly one wins; **two jobs racing for one truck** → exactly one active; two jobs racing to activate for one driver → exactly one active; queued→active promotion on job end is atomic; stale `version` → 409.
+- Idempotency: same key + same request → original result, single event; same key + different payload/actor/job → 409.
+- Request context: a request naming a company without an active membership → denied; a suspended membership mid-session → denied on the next request; a mutation without CSRF → rejected.
 - Tenant: company A can't reference company B's truck, driver, or customer (composite FK + service tests).
 - History: `job_events` UPDATE/DELETE rejected; corrections produce events.
 - Pricing: complete job → invoice snapshot replays exactly (`replay()`), with quote-vs-final deltas.
