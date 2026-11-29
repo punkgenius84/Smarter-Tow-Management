@@ -9,6 +9,9 @@
   accepted: rules copied in full, so replaying reproduces the lines and totals exactly.
 - ``job_price_links``: which snapshot is the job's estimate or accepted quote. A re-quote
   supersedes the previous accepted quote (kept for history); at most one is current.
+- Step 5b: ``invoice_issued`` snapshots (at most one per job; must come from a same-job
+  accepted quote on the same schedule version) and ``job_measurements``, append-only
+  odometer readings and routing estimates whose sources are stored distinctly.
 
 All tenant-owned with composite ``(x_id, company_id)`` foreign keys (docs/PRICING_ENGINE.md
 §10–§12, docs/DISPATCH.md §6).
@@ -19,6 +22,7 @@ from __future__ import annotations
 import enum
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -30,6 +34,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    Numeric,
     String,
     UniqueConstraint,
     Uuid,
@@ -49,11 +54,21 @@ class ScheduleStatus(enum.StrEnum):
 class DocumentType(enum.StrEnum):
     ESTIMATE_SENT = "estimate_sent"
     QUOTE_ACCEPTED = "quote_accepted"
+    INVOICE_ISSUED = "invoice_issued"  # step 5b
 
 
 class PriceLinkRole(enum.StrEnum):
     ESTIMATE = "estimate"
     ACCEPTED_QUOTE = "accepted_quote"
+    INVOICE = "invoice"  # step 5b
+
+
+class MeasurementKind(enum.StrEnum):
+    """Step 5b. Odometer readings and a routing estimate are different facts, kept apart."""
+
+    ODOMETER_LOADED = "odometer_loaded"
+    ODOMETER_AT_DEST = "odometer_at_dest"
+    ROUTING_ESTIMATE = "routing_estimate"
 
 
 def _in(column: str, values) -> str:
@@ -154,10 +169,17 @@ class PricingSnapshot(Base):
         CheckConstraint("total_minor > 0", name="ck_snapshot_total_positive"),
         CheckConstraint("currency = 'USD'", name="ck_snapshot_currency"),
         CheckConstraint(
-            "(document_type = 'quote_accepted') = (source_snapshot_id IS NOT NULL)",
+            "(document_type IN ('quote_accepted', 'invoice_issued')) "
+            "= (source_snapshot_id IS NOT NULL)",
             name="ck_snapshot_quote_has_source",
         ),
         Index("ix_pricing_snapshots_job", "job_id", "seq"),
+        Index(
+            "uq_snapshot_one_invoice_per_job",
+            "job_id",
+            unique=True,
+            postgresql_where=text("document_type = 'invoice_issued'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -165,7 +187,7 @@ class PricingSnapshot(Base):
     company_id: Mapped[uuid.UUID] = _company_id()
     job_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     schedule_version_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    # For an accepted quote: the sent estimate the customer accepted.
+    # Accepted quote: the sent estimate the customer accepted. Invoice: the accepted quote.
     source_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     document_type: Mapped[str] = mapped_column(String(20), nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -212,3 +234,59 @@ class JobPriceLink(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     created_at: Mapped[datetime] = _now()
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobMeasurement(Base):
+    """A recorded measurement for a job (step 5b); append-only, one per job and kind.
+
+    Values are exact decimals (at most 3 places, never rounded). An odometer reading is
+    the truck's odometer at ``LOADED`` or ``AT_DEST``; a routing estimate is loaded miles
+    from a named routing source. Invoicing names which source it uses; one is never
+    substituted for the other.
+    """
+
+    __tablename__ = "job_measurements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["job_id", "company_id"],
+            ["jobs.id", "jobs.company_id"],
+            name="fk_measurement_job_company",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("id", "company_id", name="uq_measurement_id_company"),
+        UniqueConstraint("company_id", "job_id", "kind", name="uq_measurement_job_kind"),
+        CheckConstraint(_in("kind", MeasurementKind), name="ck_measurement_kind"),
+        CheckConstraint(
+            "value >= 0 AND value < 10000000 AND scale(value) <= 3", name="ck_measurement_value"
+        ),
+        CheckConstraint(
+            "kind <> 'routing_estimate' OR value <= 2000", name="ck_measurement_routing_miles"
+        ),
+        CheckConstraint(
+            "(kind = 'routing_estimate') = (provider IS NOT NULL)",
+            name="ck_measurement_provider",
+        ),
+        CheckConstraint(
+            "provider IS NULL OR btrim(provider) <> ''", name="ck_measurement_provider_present"
+        ),
+        CheckConstraint(
+            "on_behalf_reason IS NULL OR btrim(on_behalf_reason) <> ''",
+            name="ck_measurement_reason_present",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = _company_id()
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    value: Mapped[Decimal] = mapped_column(Numeric(), nullable=False)
+    # Routing estimates only: the named routing source (e.g. the tool the miles came from).
+    provider: Mapped[str | None] = mapped_column(String(80))
+    # Set when someone other than the job's active driver recorded it.
+    on_behalf_reason: Mapped[str | None] = mapped_column(String(500))
+    recorded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    recorded_at: Mapped[datetime] = _now()
+    # Device time for late/offline uploads; stored as-is, never used for ordering or pricing.
+    reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

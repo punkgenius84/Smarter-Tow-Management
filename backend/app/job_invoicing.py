@@ -1,0 +1,735 @@
+"""Dispatch step 5b: final measurements and the issued invoice (DISPATCH.md §6).
+
+- **Measurements.** Loaded miles for the final bill come from one of two sources, which
+  are stored separately and never substituted for each other:
+  - **odometer**: the truck's odometer at ``LOADED`` and at ``AT_DEST``
+    (``record_odometer_reading``), by the job's active driver, or by dispatch staff with a
+    reason (on behalf, or a late entry after completion);
+  - **routing estimate**: loaded miles from a named routing source
+    (``record_routing_estimate``), recorded by dispatch or billing staff.
+
+  Rows are append-only, with one per job and kind. Values are exact decimals (at most
+  3 places, never rounded). Corrections aren't supported yet.
+- **Invoice.** ``issue_invoice`` re-prices the job's current accepted quote using the
+  quote's own stored context, rules and schedule versions (never the schedule published
+  today). Only the loaded-miles measurement is replaced, by the source the issuer names
+  explicitly. It stores one append-only ``invoice_issued`` snapshot per job with the
+  measurement provenance and quote-vs-final deltas per line and in total. The snapshot,
+  invoice link, ``invoice_issued`` event and job version bump are one transaction.
+
+Fails closed (``PricingUnavailable`` / ``JobError``): the job isn't completed; there's no
+current accepted quote, or its pricing basis no longer matches the job; the quote doesn't
+replay exactly; the named source's measurements are missing or inconsistent; the result
+is $0. Tax stays empty (D7) and ceilings stay ``not_evaluated`` (D4). There are no
+adjustments, wait time, after-hours re-pricing, storage or payments.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.assignments import is_assignee
+from app.authz import PermissionDenied, effective_permissions, require_permission
+from app.job_models import TOWING_SERVICES, Job, JobEvent, JobEventType, JobStatus, ServiceType
+from app.job_pricing import (
+    _EXTRA_KEYS,
+    CEILING_NOT_EVALUATED,
+    PricingUnavailable,
+    basis_still_matches,
+    current_quote,
+    verify_snapshot,
+)
+from app.jobs import (
+    _IDEMPOTENCY_KEY,
+    JOBS_DISPATCH,
+    JOBS_UPDATE_STATUS,
+    IdempotencyConflict,
+    JobConflict,
+    JobError,
+    _bump,
+    _company_job,
+    _event,
+    _request_hash,
+    _text,
+    _uuid,
+)
+from app.pricing.engine import ENGINE_VERSION, price
+from app.pricing.model import Measurement, PricingError
+from app.pricing.money import format_usd
+from app.pricing.snapshot import (
+    SCHEMA_VERSION,
+    SnapshotMismatch,
+    build_snapshot,
+    canonical_json,
+    decode_inputs,
+    payload_sha256,
+)
+from app.pricing_models import (
+    DocumentType,
+    JobMeasurement,
+    JobPriceLink,
+    MeasurementKind,
+    PriceLinkRole,
+    PricingSnapshot,
+)
+from app.tenant import TenantContext
+
+INVOICE_ISSUE = "pricing.invoice.issue"
+MILES_SOURCES = frozenset({"odometer", "routing_estimate"})
+MAX_LOADED_MILES = Decimal("2000")
+MAX_ODOMETER = Decimal("9999999.999")
+_THOUSANDTH = Decimal("0.001")
+_STAGES = {
+    "loaded": MeasurementKind.ODOMETER_LOADED,
+    "at_dest": MeasurementKind.ODOMETER_AT_DEST,
+}
+# Statuses in which each odometer reading can be recorded (plus ``completed``, staff only).
+_STAGE_STATUSES = {
+    MeasurementKind.ODOMETER_LOADED: frozenset(
+        {JobStatus.LOADED, JobStatus.EN_ROUTE_TO_DEST, JobStatus.AT_DEST}
+    ),
+    MeasurementKind.ODOMETER_AT_DEST: frozenset({JobStatus.AT_DEST}),
+}
+_CLOSED_WITHOUT_SERVICE = frozenset({JobStatus.CANCELLED, JobStatus.UNABLE_TO_SERVICE})
+
+
+# ------------------------------------------------------------------ helpers
+
+
+def _exact(value: Any, field: str, *, maximum: Decimal) -> Decimal:
+    """An exact, non-negative decimal with at most 3 places. Never rounds, never a float."""
+    if isinstance(value, bool | float) or value is None:
+        raise JobError(f"{field} must be a decimal string or Decimal (no floats).")
+    try:
+        number = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise JobError(f"{field} must be a number.") from exc
+    if not number.is_finite() or number < 0 or number > maximum:
+        raise JobError(f"{field} must be between 0 and {maximum}.")
+    if number != number.quantize(_THOUSANDTH):
+        raise JobError(f"{field} can have at most 3 decimal places (it is never rounded).")
+    if number.as_tuple().exponent < -3:  # e.g. "7.3000": drop zeros, the value is unchanged
+        number = number.quantize(_THOUSANDTH)
+    return number
+
+
+def _towing_job(job: Job) -> None:
+    if ServiceType(job.service_type) not in TOWING_SERVICES:
+        raise JobError(
+            f"Loaded miles are recorded only for towing services (this job is {job.service_type})."
+        )
+
+
+def _measurements(db: Session, job: Job) -> dict[str, JobMeasurement]:
+    rows = db.scalars(
+        select(JobMeasurement).where(
+            JobMeasurement.company_id == job.company_id, JobMeasurement.job_id == job.id
+        )
+    )
+    return {row.kind: row for row in rows}
+
+
+def current_invoice(db: Session, job: Job) -> PricingSnapshot | None:
+    return db.scalar(
+        select(PricingSnapshot).where(
+            PricingSnapshot.company_id == job.company_id,
+            PricingSnapshot.job_id == job.id,
+            PricingSnapshot.document_type == DocumentType.INVOICE_ISSUED.value,
+        )
+    )
+
+
+def _not_invoiced(db: Session, job: Job) -> None:
+    if current_invoice(db, job) is not None:
+        raise JobConflict("This job is already invoiced; its measurements can't change.")
+
+
+def _store_measurement(
+    db: Session,
+    actor: TenantContext,
+    job: Job,
+    *,
+    kind: MeasurementKind,
+    value: Decimal,
+    provider: str | None = None,
+    on_behalf_reason: str | None = None,
+    reported_at: datetime | None = None,
+) -> JobMeasurement:
+    existing = _measurements(db, job).get(kind.value)
+    if existing is not None:
+        if (
+            existing.value == value
+            and existing.provider == provider
+            and existing.recorded_by_user_id == actor.user_id
+        ):
+            return existing  # a retry of the same entry: nothing is recorded twice
+        raise JobConflict(
+            f"This job already has a {kind.value.replace('_', ' ')} recorded "
+            f"({existing.value}). Corrections aren't supported yet."
+        )
+    row = JobMeasurement(
+        company_id=actor.company_id,
+        job_id=job.id,
+        kind=kind.value,
+        value=value,
+        provider=provider,
+        on_behalf_reason=on_behalf_reason,
+        recorded_by_user_id=actor.user_id,
+        reported_at=reported_at,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError as exc:
+        if "uq_measurement_job_kind" in str(exc.orig):
+            raise JobConflict(f"Someone just recorded the {kind.value}; reload.") from exc
+        raise
+    _event(
+        db,
+        actor,
+        job,
+        JobEventType.MEASUREMENT_RECORDED,
+        {
+            "measurement_id": row.id,
+            "kind": kind.value,
+            "value": value,
+            "provider": provider,
+            "on_behalf_reason": on_behalf_reason,
+        },
+    )
+    db.flush()
+    return row
+
+
+# ------------------------------------------------------------------ recording
+
+
+def record_odometer_reading(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    stage: str,
+    reading: Any,
+    reason: str | None = None,
+    reported_at: datetime | None = None,
+) -> JobMeasurement:
+    """Record the truck's odometer at ``loaded`` or ``at_dest``.
+
+    The job's active driver records it while the job is at (or past) that stage. Dispatch
+    staff can record it on the driver's behalf, or after completion (a late entry), with a
+    reason. Each stage has exactly one reading per job.
+    """
+    kind = _STAGES.get(stage)
+    if kind is None:
+        raise JobError("stage must be 'loaded' or 'at_dest'.")
+    value = _exact(reading, "reading", maximum=MAX_ODOMETER)
+    cleaned_reason = _text(reason, "reason", max_len=500)
+    if reported_at is not None and (
+        not isinstance(reported_at, datetime) or reported_at.tzinfo is None
+    ):
+        raise JobError("reported_at must be timezone-aware.")
+    granted = effective_permissions(db, actor)
+    if JOBS_DISPATCH not in granted and JOBS_UPDATE_STATUS not in granted:
+        raise PermissionDenied(f"Missing permission {JOBS_UPDATE_STATUS}.")
+    job = _company_job(db, actor, job_id, lock=True)
+    _towing_job(job)
+    _not_invoiced(db, job)
+    status = JobStatus(job.status)
+    completed = status is JobStatus.COMPLETED
+    if not completed and status not in _STAGE_STATUSES[kind]:
+        raise JobError(f"The {stage} odometer reading can't be recorded while the job is {status}.")
+    driver = (
+        not completed
+        and JOBS_UPDATE_STATUS in granted
+        and is_assignee(db, actor, job, active_only=True)
+    )
+    if not driver:
+        if JOBS_DISPATCH not in granted:
+            raise PermissionDenied(
+                "Only the job's active driver, or dispatch staff with a reason, can record it."
+            )
+        if not cleaned_reason:
+            raise JobError(
+                "A reason is required to record a reading on the driver's behalf or after "
+                "the job is completed."
+            )
+    readings = _measurements(db, job)
+    loaded = value if kind is MeasurementKind.ODOMETER_LOADED else None
+    at_dest = value if kind is MeasurementKind.ODOMETER_AT_DEST else None
+    other = readings.get(
+        (
+            MeasurementKind.ODOMETER_AT_DEST
+            if kind is MeasurementKind.ODOMETER_LOADED
+            else MeasurementKind.ODOMETER_LOADED
+        ).value
+    )
+    if other is not None:
+        loaded = other.value if loaded is None else loaded
+        at_dest = other.value if at_dest is None else at_dest
+        _odometer_miles(loaded, at_dest)
+    return _store_measurement(
+        db,
+        actor,
+        job,
+        kind=kind,
+        value=value,
+        on_behalf_reason=None if driver else cleaned_reason,
+        reported_at=reported_at,
+    )
+
+
+def record_routing_estimate(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    loaded_miles: Any,
+    provider: str,
+) -> JobMeasurement:
+    """Record loaded miles from a named routing source (dispatch or billing staff).
+
+    A routing estimate is a different fact from odometer readings, kept separately. An
+    invoice uses it only when the issuer names ``routing_estimate`` as the source.
+    """
+    granted = effective_permissions(db, actor)
+    if JOBS_DISPATCH not in granted and INVOICE_ISSUE not in granted:
+        raise PermissionDenied(f"Missing permission {JOBS_DISPATCH} or {INVOICE_ISSUE}.")
+    value = _exact(loaded_miles, "loaded_miles", maximum=MAX_LOADED_MILES)
+    source = _text(provider, "provider", max_len=80, required=True)
+    job = _company_job(db, actor, job_id, lock=True)
+    _towing_job(job)
+    _not_invoiced(db, job)
+    if JobStatus(job.status) in _CLOSED_WITHOUT_SERVICE:
+        raise JobError(f"The job is {job.status}; there's nothing to bill.")
+    return _store_measurement(
+        db, actor, job, kind=MeasurementKind.ROUTING_ESTIMATE, value=value, provider=source
+    )
+
+
+# ------------------------------------------------------------------ final miles
+
+
+def _odometer_miles(loaded: Decimal, at_dest: Decimal) -> Decimal:
+    miles = at_dest - loaded
+    if miles < 0:
+        raise JobError(
+            f"The at-destination odometer ({at_dest}) is lower than the loaded reading "
+            f"({loaded}); loaded miles can't be negative."
+        )
+    if miles > MAX_LOADED_MILES:
+        raise JobError(f"Odometer readings give {miles} loaded miles, over {MAX_LOADED_MILES}.")
+    return miles
+
+
+def _reading(row: JobMeasurement) -> dict[str, Any]:
+    return {
+        "measurement_id": str(row.id),
+        "value": str(row.value),
+        "recorded_by_user_id": str(row.recorded_by_user_id) if row.recorded_by_user_id else None,
+        "recorded_at": row.recorded_at.isoformat(),
+        "reported_at": row.reported_at.isoformat() if row.reported_at else None,
+        "on_behalf_reason": row.on_behalf_reason,
+    }
+
+
+def _final_loaded_miles(
+    db: Session, job: Job, miles_source: str
+) -> tuple[Measurement, dict[str, Any]]:
+    """Loaded miles from exactly the named source, plus its provenance for the snapshot."""
+    rows = _measurements(db, job)
+    if miles_source == "odometer":
+        loaded = rows.get(MeasurementKind.ODOMETER_LOADED.value)
+        at_dest = rows.get(MeasurementKind.ODOMETER_AT_DEST.value)
+        missing = [name for name, row in (("loaded", loaded), ("at_dest", at_dest)) if row is None]
+        if missing:
+            raise PricingUnavailable(
+                f"Odometer reading missing ({', '.join(missing)}). Record it, or invoice from "
+                "a routing estimate explicitly; one source is never substituted for the other."
+            )
+        miles = _odometer_miles(loaded.value, at_dest.value)
+        provenance = {
+            "value": str(miles),
+            "source": "odometer",
+            "odometer": {"loaded": _reading(loaded), "at_dest": _reading(at_dest)},
+        }
+        return Measurement(miles, "odometer"), provenance
+    estimate = rows.get(MeasurementKind.ROUTING_ESTIMATE.value)
+    if estimate is None:
+        raise PricingUnavailable(
+            "No routing estimate is recorded. Record one, or invoice from the odometer "
+            "readings explicitly; one source is never substituted for the other."
+        )
+    provenance = {
+        "value": str(estimate.value),
+        "source": "routing_estimate",
+        "routing_estimate": {**_reading(estimate), "provider": estimate.provider},
+    }
+    return Measurement(estimate.value, "routing_estimate"), provenance
+
+
+# ------------------------------------------------------------------ deltas
+
+
+def _measurement_map(context: dict[str, Any]) -> dict[str, dict[str, str]]:
+    return {name: m for name, m in context["measurements"]}
+
+
+def _same_line(q: dict[str, Any], f: dict[str, Any]) -> bool:
+    """Same amount, quantities and rate, compared as numbers ("7.30" equals "7.3")."""
+    if q["amount_minor"] != f["amount_minor"]:
+        return False
+    for name in ("raw_qty", "billable_qty", "rate"):
+        a, b = q[name], f[name]
+        if (a is None) != (b is None) or (a is not None and Decimal(a) != Decimal(b)):
+            return False
+    return True
+
+
+def quote_deltas(quote_payload: dict[str, Any], final_payload: dict[str, Any]) -> dict[str, Any]:
+    """Quote-vs-final differences per measurement, per line and in total (minor units)."""
+    quoted_m = _measurement_map(quote_payload["context"])
+    final_m = _measurement_map(final_payload["context"])
+    measurements = {}
+    for name in sorted(set(quoted_m) | set(final_m)):
+        q, f = quoted_m.get(name), final_m.get(name)
+        delta = (
+            str(Decimal(f["value"]) - Decimal(q["value"]))
+            if q is not None and f is not None
+            else None
+        )
+        measurements[name] = {"quoted": q, "final": f, "delta": delta}
+
+    def key(line: dict[str, Any]) -> tuple[str, str]:
+        return line["code"], line["rule_id"]
+
+    quoted_lines = {key(line): line for line in quote_payload["lines"]}
+    final_lines = {key(line): line for line in final_payload["lines"]}
+    order = [key(line) for line in quote_payload["lines"]] + [
+        key(line) for line in final_payload["lines"] if key(line) not in quoted_lines
+    ]
+    lines = []
+    for code, rule_id in order:
+        q, f = quoted_lines.get((code, rule_id)), final_lines.get((code, rule_id))
+        quoted_amount = q["amount_minor"] if q else 0
+        final_amount = f["amount_minor"] if f else 0
+        if q is None:
+            status = "added"
+        elif f is None:
+            status = "removed"
+        elif _same_line(q, f):
+            status = "unchanged"
+        else:
+            status = "changed"
+        lines.append(
+            {
+                "code": code,
+                "rule_id": rule_id,
+                "status": status,
+                "quoted_amount_minor": quoted_amount,
+                "final_amount_minor": final_amount,
+                "delta_minor": final_amount - quoted_amount,
+                "quoted_raw_qty": q["raw_qty"] if q else None,
+                "final_raw_qty": f["raw_qty"] if f else None,
+                "quoted_billable_qty": q["billable_qty"] if q else None,
+                "final_billable_qty": f["billable_qty"] if f else None,
+            }
+        )
+    quoted_total = quote_payload["totals"]["total_minor"]
+    final_total = final_payload["totals"]["total_minor"]
+    return {
+        "measurements": measurements,
+        "lines": lines,
+        "totals": {
+            "quoted_total_minor": quoted_total,
+            "final_total_minor": final_total,
+            "delta_minor": final_total - quoted_total,
+        },
+    }
+
+
+# ------------------------------------------------------------------ issuing
+
+
+def _core(payload: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k not in _EXTRA_KEYS}
+
+
+def _final_payload(
+    quote: PricingSnapshot, miles: Measurement, provenance: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    core = copy.deepcopy(_core(quote.payload))
+    context, schedules, adjustments = decode_inputs(core)
+    replaced = False
+    measurements = []
+    for name, value in context.measurements:
+        if name == "loaded_miles":
+            measurements.append((name, miles))
+            replaced = True
+        else:
+            measurements.append((name, value))
+    if not replaced:
+        measurements.append(("loaded_miles", miles))
+    context = dataclasses.replace(context, measurements=tuple(measurements))
+    try:
+        result = price(context, schedules, adjustments)
+    except PricingError as exc:
+        raise PricingUnavailable(f"The final bill can't be priced: {exc}") from exc
+    if not result.lines or result.total_minor <= 0:
+        raise PricingUnavailable(
+            f"The final calculation has no charge (total {format_usd(result.total_minor)}). "
+            "A $0 invoice is never issued."
+        )
+    built = build_snapshot(context, schedules, adjustments, result)["payload"]
+    payload = {
+        **built,
+        "ceiling_evaluation": CEILING_NOT_EVALUATED,
+        "taxes": [],
+        "pricing_basis": quote.payload["pricing_basis"],
+        "final_measurements": {"loaded_miles": provenance},
+        "quote_deltas": quote_deltas(quote.payload, built),
+        "source_quote": {"snapshot_id": str(quote.id), "payload_sha256": quote.payload_sha256},
+    }
+    return payload, result.total_minor
+
+
+def _replay_issue(
+    db: Session, actor: TenantContext, *, key: str, request_hash: str
+) -> PricingSnapshot | None:
+    event = db.scalar(
+        select(JobEvent).where(
+            JobEvent.company_id == actor.company_id, JobEvent.idempotency_key == key
+        )
+    )
+    if event is None:
+        return None
+    if (
+        event.event_type != JobEventType.INVOICE_ISSUED.value
+        or event.actor_user_id != actor.user_id
+        or event.request_hash != request_hash
+    ):
+        raise IdempotencyConflict("This idempotency key was already used for a different request.")
+    return db.scalar(
+        select(PricingSnapshot).where(
+            PricingSnapshot.company_id == actor.company_id,
+            PricingSnapshot.id == UUID(event.payload["snapshot_id"]),
+        )
+    )
+
+
+def issue_invoice(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    expected_version: int,
+    miles_source: str,
+    idempotency_key: str | None = None,
+) -> PricingSnapshot:
+    """Issue the final invoice for a completed job from its accepted quote.
+
+    ``miles_source`` must be named explicitly: ``odometer`` (the ``LOADED`` and ``AT_DEST``
+    readings) or ``routing_estimate``. Retrying with the same ``idempotency_key`` returns the
+    original invoice; one job never gets two invoices.
+    """
+    require_permission(db, actor, INVOICE_ISSUE)
+    if miles_source not in MILES_SOURCES:
+        raise JobError(f"miles_source must be one of: {', '.join(sorted(MILES_SOURCES))}.")
+    jid = _uuid(job_id, "job_id")
+    request_hash = None
+    if idempotency_key is not None:
+        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.match(idempotency_key):
+            raise JobError("idempotency_key must be 8–80 letters, digits or . _ : -")
+        request_hash = _request_hash(
+            "issue_invoice",
+            {"job_id": jid, "expected_version": expected_version, "miles_source": miles_source},
+        )
+        existing = _replay_issue(db, actor, key=idempotency_key, request_hash=request_hash)
+        if existing is not None:
+            return existing
+
+    job = _company_job(db, actor, jid, lock=True)
+    if idempotency_key is not None:
+        # A concurrent retry may have committed while we waited for the lock: replay it.
+        existing = _replay_issue(db, actor, key=idempotency_key, request_hash=request_hash)
+        if existing is not None:
+            return existing
+    if job.version != expected_version:
+        raise JobConflict(
+            f"The job changed since you loaded it (version {job.version}, "
+            f"you had {expected_version}). Reload and try again."
+        )
+    if job.status != JobStatus.COMPLETED.value:
+        raise JobError(f"Only completed jobs can be invoiced (this one is {job.status}).")
+    already = current_invoice(db, job)
+    if already is not None:
+        raise JobConflict(f"This job is already invoiced (invoice {already.id}).")
+    quote = current_quote(db, job)
+    if quote is None:
+        raise PricingUnavailable("This job has no accepted quote to invoice from.")
+    if not basis_still_matches(db, job, quote):
+        raise PricingUnavailable(
+            "The accepted quote no longer matches the job (service, tow authority, vehicle "
+            "class, requested time or company timezone changed). It can't be invoiced as is."
+        )
+    try:
+        verify_snapshot(quote)
+    except SnapshotMismatch as exc:
+        raise PricingUnavailable(f"The accepted quote doesn't replay exactly: {exc}") from exc
+    miles, provenance = _final_loaded_miles(db, job, miles_source)
+    payload, total_minor = _final_payload(quote, miles, provenance)
+
+    invoice = PricingSnapshot(
+        company_id=actor.company_id,
+        job_id=job.id,
+        schedule_version_id=quote.schedule_version_id,
+        source_snapshot_id=quote.id,
+        document_type=DocumentType.INVOICE_ISSUED.value,
+        schema_version=SCHEMA_VERSION,
+        engine_version=ENGINE_VERSION,
+        payload=payload,
+        payload_sha256=payload_sha256(payload),
+        total_minor=total_minor,
+        currency=quote.currency,
+        created_by_user_id=actor.user_id,
+    )
+    try:
+        with db.begin_nested():
+            db.add(invoice)
+            db.flush()
+    except IntegrityError as exc:
+        if "uq_snapshot_one_invoice_per_job" in str(exc.orig):
+            raise JobConflict("This job was just invoiced by someone else; reload.") from exc
+        raise
+    db.add(
+        JobPriceLink(
+            company_id=actor.company_id,
+            job_id=job.id,
+            snapshot_id=invoice.id,
+            role=PriceLinkRole.INVOICE.value,
+        )
+    )
+    deltas = payload["quote_deltas"]["totals"]
+    _event(
+        db,
+        actor,
+        job,
+        JobEventType.INVOICE_ISSUED,
+        {
+            "snapshot_id": invoice.id,
+            "quote_id": quote.id,
+            "miles_source": miles_source,
+            "loaded_miles": miles.value,
+            "quoted_total_minor": deltas["quoted_total_minor"],
+            "total_minor": total_minor,
+            "delta_minor": deltas["delta_minor"],
+        },
+        idempotency_key=idempotency_key,
+        request_hash=request_hash,
+    )
+    _bump(job)
+    db.flush()
+    return invoice
+
+
+# ------------------------------------------------------------------ verification
+
+
+def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
+    """Check an issued invoice end to end; raises ``SnapshotMismatch`` on any difference.
+
+    Its hash and exact replay; its source quote's hash and replay; same rules, schedules,
+    adjustments and context as the quote except the loaded-miles measurement; that the
+    measurement matches the recorded rows for its source; and that the stored deltas
+    recompute exactly.
+    """
+    if invoice.document_type != DocumentType.INVOICE_ISSUED.value:
+        raise SnapshotMismatch("Not an issued invoice.")
+    verify_snapshot(invoice)
+    quote = db.scalar(
+        select(PricingSnapshot).where(
+            PricingSnapshot.company_id == invoice.company_id,
+            PricingSnapshot.job_id == invoice.job_id,
+            PricingSnapshot.id == invoice.source_snapshot_id,
+        )
+    )
+    if quote is None or quote.document_type != DocumentType.QUOTE_ACCEPTED.value:
+        raise SnapshotMismatch("The invoice's source quote is missing.")
+    verify_snapshot(quote)
+    final, quoted = invoice.payload, quote.payload
+
+    def same(a: Any, b: Any) -> bool:
+        return canonical_json({"v": a}) == canonical_json({"v": b})
+
+    for name in ("schedules", "adjustments", "currency", "pricing_basis"):
+        if not same(final[name], quoted[name]):
+            raise SnapshotMismatch(f"The invoice's {name} differ from its quote's.")
+    strip = lambda c: {k: v for k, v in c.items() if k != "measurements"}  # noqa: E731
+    if not same(strip(final["context"]), strip(quoted["context"])):
+        raise SnapshotMismatch("The invoice's pricing context differs from its quote's.")
+    final_m, quoted_m = _measurement_map(final["context"]), _measurement_map(quoted["context"])
+    if {k: v for k, v in final_m.items() if k != "loaded_miles"} != {
+        k: v for k, v in quoted_m.items() if k != "loaded_miles"
+    }:
+        raise SnapshotMismatch("The invoice changed a measurement other than loaded miles.")
+    if not same(
+        final["source_quote"],
+        {"snapshot_id": str(quote.id), "payload_sha256": quote.payload_sha256},
+    ):
+        raise SnapshotMismatch("The invoice's source-quote reference is wrong.")
+    if not same(final["quote_deltas"], quote_deltas(quoted, _core(final))):
+        raise SnapshotMismatch("The invoice's quote-vs-final deltas don't recompute.")
+
+    provenance = final["final_measurements"]["loaded_miles"]
+    used = final_m.get("loaded_miles")
+    if used is None or used != {"value": provenance["value"], "source": provenance["source"]}:
+        raise SnapshotMismatch("The invoice's loaded miles don't match its provenance.")
+    rows = {
+        str(r.id): r
+        for r in db.scalars(
+            select(JobMeasurement).where(
+                JobMeasurement.company_id == invoice.company_id,
+                JobMeasurement.job_id == invoice.job_id,
+            )
+        )
+    }
+
+    def row_value(entry: dict[str, Any], kind: MeasurementKind) -> Decimal:
+        row = rows.get(entry["measurement_id"])
+        if row is None or row.kind != kind.value or str(row.value) != entry["value"]:
+            raise SnapshotMismatch(f"The invoice's {kind.value} doesn't match the recorded row.")
+        return row.value
+
+    if provenance["source"] == "odometer":
+        loaded = row_value(provenance["odometer"]["loaded"], MeasurementKind.ODOMETER_LOADED)
+        at_dest = row_value(provenance["odometer"]["at_dest"], MeasurementKind.ODOMETER_AT_DEST)
+        if at_dest - loaded != Decimal(provenance["value"]):
+            raise SnapshotMismatch("The invoice's odometer miles don't add up.")
+    elif provenance["source"] == "routing_estimate":
+        value = row_value(provenance["routing_estimate"], MeasurementKind.ROUTING_ESTIMATE)
+        if value != Decimal(provenance["value"]):
+            raise SnapshotMismatch("The invoice's routing-estimate miles don't match.")
+    else:
+        raise SnapshotMismatch("The invoice's miles source is unknown.")
+
+
+__all__ = [
+    "INVOICE_ISSUE",
+    "MILES_SOURCES",
+    "current_invoice",
+    "issue_invoice",
+    "quote_deltas",
+    "record_odometer_reading",
+    "record_routing_estimate",
+    "verify_invoice",
+]

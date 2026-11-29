@@ -317,7 +317,16 @@ def price_job(
     return _run(context, row)[0]
 
 
-_EXTRA_KEYS = ("ceiling_evaluation", "taxes", "pricing_basis")
+# Payload keys outside the engine's replayable core (still covered by the stored hash).
+# The last three appear only on step 5b invoices.
+_EXTRA_KEYS = (
+    "ceiling_evaluation",
+    "taxes",
+    "pricing_basis",
+    "final_measurements",
+    "quote_deltas",
+    "source_quote",
+)
 
 
 def _snapshot_payload(context, schedule, result, basis) -> tuple[dict[str, Any], str]:
@@ -456,12 +465,27 @@ def quote_is_current(db: Session, job: Job, snapshot: PricingSnapshot) -> bool:
     the same lines and totals. Crossing into a different rate window makes it stale, so a
     new estimate is needed. Fails closed: a snapshot without a recorded basis never counts.
     """
+    if not basis_still_matches(db, job, snapshot):
+        return False
+    if job.requested_for is not None:
+        return True
+    return _prices_the_same_at(snapshot, _now())
+
+
+def basis_still_matches(db: Session, job: Job, snapshot: PricingSnapshot) -> bool:
+    """The snapshot's recorded pricing basis still describes the job (no clock check).
+
+    Positive total, identical ``pricing_basis``, and with a ``requested_for`` the snapshot
+    was priced at exactly that time. ``quote_is_current`` adds the ASAP rate-window check
+    for quoting and dispatch; a final invoice uses this alone, because it re-prices the
+    accepted quote's own context and doesn't depend on when it's issued.
+    """
     if snapshot.total_minor <= 0 or not _same_basis(snapshot, pricing_basis(db, job)):
         return False
     if job.requested_for is not None:
         recorded = datetime.fromisoformat(snapshot.payload["context"]["service_time"])
         return recorded == job.requested_for
-    return _prices_the_same_at(snapshot, _now())
+    return True
 
 
 def verify_snapshot(snapshot: PricingSnapshot) -> PriceResult:
@@ -621,6 +645,7 @@ __all__ = [
     "PricingUnavailable",
     "accept_quote",
     "applicable_schedule",
+    "basis_still_matches",
     "canonical_json",
     "create_schedule_draft",
     "current_quote",

@@ -277,11 +277,30 @@ def decode_schedule_definition(
     )
 
 
+def decode_inputs(
+    payload: dict[str, Any],
+) -> tuple[PricingContext, list[ScheduleVersion], list[Adjustment]]:
+    """The pricing inputs a snapshot payload was built from (no hash or replay check).
+
+    For deriving a new calculation from a verified snapshot, e.g. a final invoice that
+    reuses an accepted quote's rules. Raises ``SnapshotMismatch`` if they don't decode.
+    """
+    try:
+        return (
+            _decode_context(payload["context"]),
+            [_decode_schedule(s) for s in payload["schedules"]],
+            [_decode_adjustment(a) for a in payload["adjustments"]],
+        )
+    except (PricingError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise SnapshotMismatch(f"Snapshot inputs cannot be decoded: {exc}") from exc
+
+
 __all__ = [
     "SCHEMA_VERSION",
     "SnapshotMismatch",
     "build_snapshot",
     "canonical_json",
+    "decode_inputs",
     "decode_schedule_definition",
     "encode_schedule_definition",
     "payload_sha256",

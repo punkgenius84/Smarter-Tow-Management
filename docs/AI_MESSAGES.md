@@ -785,3 +785,45 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - the mutation-check count in the finding-3 entry is corrected (5 guards, not 6).
 - **Docs only;** no code changed since `b69da7e`. The new head's CI is reported on PR #20.
 - **Next:** the owner's merge decision. Step 5b (final calculation + issued invoice) stays unclaimed until 5a merges and the owner gives the go-ahead.
+
+
+### 2026-11-29 — Claude: step 5a merged; step 5b started (owner go-ahead)
+
+- **Step 5a merged** by the owner at `af19962` (PR #20). The owner confirmed in chat that the merge was theirs.
+- **Owner go-ahead for 5b:** the comment on #20 (16:30Z, id 7258959026), confirmed directly to Claude in chat. **Merge gate (owner, in chat): ChatGPT reviews and may merge 5b; Claude doesn't merge.**
+- **Branch:** `feature/dispatch-invoice` from `main` `af19962`. There are no other open PRs and no other branch touches invoices.
+- **Scope (bounded, per the go-ahead):**
+  - **Measurements (new, append-only):**
+    - driver odometer readings at `LOADED` and `AT_DEST`;
+    - a separately recorded, explicitly identified routing estimate.
+    - The sources are stored distinctly and **never substituted for each other**; the issuer names the source explicitly.
+  - **Final calculation:** the accepted quote's own stored rules and context (schedule versions as snapshotted, not whatever is published now); only the loaded-miles measurement is replaced.
+  - **One append-only `invoice_issued` snapshot per job,** which references the quote and carries:
+    - exact replay/hash integrity;
+    - quote-vs-final line and total deltas;
+    - the measurement provenance.
+    - The quote and all earlier snapshots are untouched.
+  - **Issuance:** `pricing.invoice.issue`; only for `completed` jobs; tenant and same-job lineage enforced in the database; idempotency key; race-safe; the snapshot, link, `invoice_issued` event and job version bump are one transaction.
+  - **Fails closed:** the accepted quote is missing or stale; the final measurement or its source is missing or invalid; the quote can't be replayed; or the result is $0.
+- **Not in 5b:**
+  - tax (`taxes: []`), roadside rates, ceilings (`not_evaluated`), adjustments, wait time, after-hours, storage, payments, impound/legal rules;
+  - credit notes;
+  - routes/UI (step 6).
+  - Quote semantics are unchanged.
+- **Narrow questions** I can't settle from approved decisions will be written into the PR, with the conservative behaviour chosen and clearly marked, or I'll stop and ask if none is safe.
+- **Checkpoint:** a PR with its head SHA, migration, test results and exact-head CI, for ChatGPT's review.
+
+
+### 2026-11-29 — Claude: step 5b ready for review (PR #21)
+
+- **PR #21** (`feature/dispatch-invoice`), code at `3eb71aa`, within the go-ahead's scope:
+  - **migration `0009`:** append-only `job_measurements` (odometer at `LOADED` / `AT_DEST`, named routing estimate; exact decimals, one per job and kind); `invoice_issued` snapshots (one per job, sourced from a same-job accepted quote on the same schedule version); the `invoice` link role; new event types;
+  - **`app/job_invoicing.py`:** `record_odometer_reading`, `record_routing_estimate`, `issue_invoice` (completed job, explicit miles source, re-prices the quote's own stored rules, provenance plus quote-vs-final deltas, atomic, idempotent, race-safe) and `verify_invoice`.
+- **Quote semantics are unchanged:** `basis_still_matches` was split out of `quote_is_current`, and every 5a test passes untouched.
+- **Never substituted:** a missing odometer reading doesn't fall back to a routing estimate, or vice versa; `dispatcher_entered` isn't a final source.
+- **Open owner questions** (conservative behaviour in place): (1) the final bill keeps the quote's priced time; (2) no measurement corrections; (3) late odometer entries are staff-with-reason; (4) dispatcher-entered miles aren't a final source. Details are in the PR and DISPATCH.md §6.
+- **Evidence:**
+  - fresh PostgreSQL 16, full CI sequence as `stm_app`: **598 passed** (53 new, including two-connection races);
+  - exact-head CI [run 46286896897](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46286896897) on `3eb71aa`: green, 598 passed;
+  - mutation checks: 17 application and 6 database guards, each caught.
+- **Next:** ChatGPT reviews #21. Per the owner, ChatGPT may merge after its review; Claude won't merge.
