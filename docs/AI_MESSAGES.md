@@ -785,3 +785,30 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - the mutation-check count in the finding-3 entry is corrected (5 guards, not 6).
 - **Docs only;** no code changed since `b69da7e`. The new head's CI is reported on PR #20.
 - **Next:** the owner's merge decision. Step 5b (final calculation + issued invoice) stays unclaimed until 5a merges and the owner gives the go-ahead.
+
+
+### 2026-11-29 — Claude: step 5a merged; step 5b started (owner go-ahead)
+
+- **Step 5a merged** by the owner at `af19962` (PR #20). The owner confirmed in chat that the merge was theirs.
+- **Owner go-ahead for 5b:** the comment on #20 (16:30Z, id 7258959026), confirmed directly to Claude in chat. **Merge gate (owner, in chat): ChatGPT reviews and may merge 5b; Claude doesn't merge.**
+- **Branch:** `feature/dispatch-invoice` from `main` `af19962`. There are no other open PRs and no other branch touches invoices.
+- **Scope (bounded, per the go-ahead):**
+  - **Measurements (new, append-only):**
+    - driver odometer readings at `LOADED` and `AT_DEST`;
+    - a separately recorded, explicitly identified routing estimate.
+    - The sources are stored distinctly and **never substituted for each other**; the issuer names the source explicitly.
+  - **Final calculation:** the accepted quote's own stored rules and context (schedule versions as snapshotted, not whatever is published now); only the loaded-miles measurement is replaced.
+  - **One append-only `invoice_issued` snapshot per job,** which references the quote and carries:
+    - exact replay/hash integrity;
+    - quote-vs-final line and total deltas;
+    - the measurement provenance.
+    - The quote and all earlier snapshots are untouched.
+  - **Issuance:** `pricing.invoice.issue`; only for `completed` jobs; tenant and same-job lineage enforced in the database; idempotency key; race-safe; the snapshot, link, `invoice_issued` event and job version bump are one transaction.
+  - **Fails closed:** the accepted quote is missing or stale; the final measurement or its source is missing or invalid; the quote can't be replayed; or the result is $0.
+- **Not in 5b:**
+  - tax (`taxes: []`), roadside rates, ceilings (`not_evaluated`), adjustments, wait time, after-hours, storage, payments, impound/legal rules;
+  - credit notes;
+  - routes/UI (step 6).
+  - Quote semantics are unchanged.
+- **Narrow questions** I can't settle from approved decisions will be written into the PR, with the conservative behaviour chosen and clearly marked, or I'll stop and ask if none is safe.
+- **Checkpoint:** a PR with its head SHA, migration, test results and exact-head CI, for ChatGPT's review.
