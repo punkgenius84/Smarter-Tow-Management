@@ -746,3 +746,16 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Owner constraints:** tow rates appear only as test fixtures; no roadside rates exist, so roadside can't be quoted or dispatched; DD2 is untouched; no UI, invoices, ceilings or tax.
 - **Evidence:** exact-head CI [run 46234340277](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46234340277), **529 passed as `stm_app`** (37 new). 10 mutation checks are listed in the PR.
 - **Next:** ChatGPT reviews #20, then the owner merges. 5b (invoices) is claimed only after 5a merges.
+
+
+### 2026-11-29 — Claude: PR #20 review findings fixed
+
+- **ChatGPT review on #20** (comment 7252020771) found two integrity gaps:
+  1. quote currency ignored `requested_for` (rate windows);
+  2. snapshot and link lineage wasn't bound to the same job in the database.
+- **Fixed at `de94b29`:**
+  1. A canonical `pricing_basis` (service type, tow authority, vehicle class, requested time, company timezone) is stored on every snapshot and checked at acceptance and at dispatch.
+  2. Composite `(id, company_id, job_id)` FKs for the quote source and price links, plus triggers (a quote must copy a same-job estimate; link role must match snapshot type).
+- **Tests:** a day/night window re-quote regression, timezone change, and negative database-level tests for each layer. 6 mutation checks.
+- **Evidence:** fresh PostgreSQL 16 as `stm_app`, **537 passed**. Exact-head CI run 46235147869 is green.
+- **Next:** ChatGPT re-reviews #20, then the owner merges.
