@@ -3,9 +3,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import auth
@@ -199,9 +200,10 @@ def test_trusted_device_cookie_is_signed_user_bound_and_http_only(db: Session) -
     assert "HttpOnly" in set_cookie
     assert "Secure" in set_cookie
     assert "SameSite=strict" in set_cookie
-    assert auth._has_trusted_device(cookie, user.id)
-    assert not auth._has_trusted_device(cookie + "tampered", user.id)
-    assert not auth._has_trusted_device(cookie, uuid4())
+    assert auth._has_trusted_device(cookie, user)
+    assert not auth._has_trusted_device(cookie + "tampered", user)
+    other = User(id=uuid4(), email="other@example.test", password_hash=user.password_hash)
+    assert not auth._has_trusted_device(cookie, other)
     app.dependency_overrides.clear()
 
 
@@ -355,4 +357,101 @@ def test_csrf_key_rotation_refreshes_token_without_revoking_session(
     )
     assert current.status_code == 200
     assert client.get("/api/v1/auth/me").status_code == 200
+    app.dependency_overrides.clear()
+
+
+def test_parallel_burst_cannot_bypass_account_wide_delay(pg_engine) -> None:
+    """Concurrent in-flight logins from many IPs must queue on the account delay.
+
+    Regression for the burst bypass found in review: the delay decision used the last
+    *finalized* failure, so every request reserved before any finished passed together.
+    """
+    factory = sessionmaker(bind=pg_engine)
+    email = f"burst-{uuid4()}@example.test"
+    with factory() as session:
+        for index in range(5):
+            keys = auth._reserve_login_attempt(
+                session, email=email, client_ip=f"192.0.2.{index}", trusted_device=False
+            )
+            auth._finalize_failed_login(session, keys)
+        account = auth._login_rate_limit_keys(email, "x")["account"]
+        # The previous failures are old enough that the next delay has elapsed.
+        session.execute(
+            text(
+                "UPDATE auth_rate_limits SET last_attempt_at = now() - interval '6 minutes' "
+                "WHERE key_hash = :k"
+            ),
+            {"k": account},
+        )
+        session.commit()
+
+    def reserve(index: int):
+        with factory() as session:
+            try:
+                return auth._reserve_login_attempt(
+                    session, email=email, client_ip=f"198.18.{index // 250}.{index % 250}",
+                    trusted_device=False,
+                )
+            except HTTPException as exc:
+                assert exc.status_code == 429
+                return None
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(reserve, range(40)))
+    admitted = [keys for keys in results if keys is not None]
+    assert len(admitted) == 1, f"{len(admitted)} parallel attempts passed the account delay"
+    with factory() as session:
+        for keys in admitted:
+            auth._release_login_reservation(session, keys)
+        # Rejected requests consumed no budget: only the admitted one was ever pending.
+        pending = session.scalar(
+            select(auth.AuthRateLimit.pending_attempts).where(
+                auth.AuthRateLimit.key_hash == account
+            )
+        )
+        assert pending == 0
+
+
+def test_trusted_device_token_expires_server_side(db: Session) -> None:
+    user, _company = seed_user(db)
+    now = int(auth.datetime.now(auth.UTC).timestamp())
+    fresh = auth._trusted_device_token(user, issued_at=now - 29 * 24 * 3600)
+    stale = auth._trusted_device_token(user, issued_at=now - 31 * 24 * 3600)
+    future = auth._trusted_device_token(user, issued_at=now + 3600)
+    assert auth._has_trusted_device(fresh, user)
+    assert not auth._has_trusted_device(stale, user)
+    assert not auth._has_trusted_device(future, user)
+    # The issued-at is covered by the signature: editing it invalidates the token.
+    user_id, _issued, nonce, signature = stale.split(".")
+    assert not auth._has_trusted_device(f"{user_id}.{now}.{nonce}.{signature}", user)
+
+
+def test_password_change_revokes_trusted_devices(db: Session) -> None:
+    user, _company = seed_user(db)
+    token = auth._trusted_device_token(user)
+    assert auth._has_trusted_device(token, user)
+    user.password_hash = password_hash.hash("a brand new passphrase")
+    db.flush()
+    assert not auth._has_trusted_device(token, user)
+
+
+def test_unexpected_error_during_verify_releases_reservation(db: Session, monkeypatch) -> None:
+    user, _company = seed_user(db)
+    client = TestClient(
+        client_for(db).app, base_url="https://testserver", client=("192.0.2.99", 1234)
+    )
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("hash backend failure")
+
+    monkeypatch.setattr(auth, "_verify_login_password", boom)
+    with pytest.raises(RuntimeError):
+        login(client, user.email)
+    keys = auth._login_rate_limit_keys(user.email, "192.0.2.99")
+    leftover = db.scalars(
+        select(auth.AuthRateLimit.pending_attempts).where(
+            auth.AuthRateLimit.key_hash.in_(keys.values())
+        )
+    ).all()
+    assert all(p == 0 for p in leftover)
     app.dependency_overrides.clear()
