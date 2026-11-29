@@ -25,14 +25,14 @@ Never redo, overwrite, or push to work the other AI already did or owns. If GitH
 
 ## Ground rules
 
-1. The project owner sets priorities and approves consequential decisions and merges.
+1. The project owner sets priorities and consequential product decisions. The owner has explicitly delegated the merge gate for reviewed implementation PRs to ChatGPT; Claude implements and reports, ChatGPT independently reviews and merges when the stated standards are met. The owner can override this delegation at any time.
 2. Read `README.md`, `docs/PROJECT_CONTEXT.md`, this file, and relevant technical documents before taking a new assignment.
 3. Inspect open pull requests, branches, recent commits, and related issues before editing.
 4. Do not assume a task is complete because another assistant discussed it. Verify its branch, commit, tests, and merge status.
 5. Claim a bounded task in the coordination log or a GitHub Issue before implementation.
 6. Avoid editing files owned by another active task. If overlap is unavoidable, coordinate first and agree on ownership.
 7. Use focused feature branches and pull requests. Do not commit directly to `main` for application implementation.
-8. Do not merge, close, force-push, delete branches, overwrite another contributor's work, or change repository settings without the project owner's explicit authorization.
+8. Do not merge, close, force-push, delete branches, overwrite another contributor's work, or change repository settings without explicit authority. The owner's standing delegation above authorizes ChatGPT to merge implementation PRs after independent review; it does not authorize unreviewed merges.
 9. Update the development log when work starts, reaches review, is blocked, or completes.
 10. Never report tests, CI, integrations, or deployments as successful unless verified from actual results.
 
@@ -82,6 +82,20 @@ For each pull request:
 - link relevant decisions and issues.
 
 The reviewer should check correctness, maintainability, authorization, tenant scoping, migration safety, tests, and documentation. Passing CI is necessary but not sufficient for approval.
+
+## Current dispatch checkpoint (2026-11-29) — authoritative
+
+The owner has delegated the implementation-PR merge gate to ChatGPT. The owner also requires the three pricing/authorization/measurement checkpoints to land in this exact order, close together, before Step 6A API routes begin:
+
+1. **PR #24 — Step 5c company pricing configuration:** merged by ChatGPT on 2026-11-29 at `2c8aad61c2eb5c6ebe9027e89da2eeb1ba9b4b48` (squash). Reviewed exact head `980466c605f9e1d9ef6e5a576bcd130f8d987681`; CI run `46296070238` passed.
+2. **PR #25 — manager/owner PIN authorization:** next in order. Exact reviewed head `86f226ca14c435a354e6385c89ae956af6f58e42`; CI run `46299556763` passed before #24 landed. Rebase/update from current `main` if required, then rerun exact-head CI and ChatGPT re-verifies before merge.
+3. **PR #26 — on-scene measurements and invoice provenance:** third. Exact reviewed head `51485ba9633b69df8384c601cb368dd8c554f4d7`; CI run `46301538843` passed before #24/#25 landed. Update from current `main` as needed, rerun exact-head CI, and ChatGPT re-verifies before merge.
+
+ChatGPT posted review comments on #24, #25, and #26 (GitHub review IDs `6104517079`, `6104517199`, `6104517323`). GitHub rejected formal APPROVE votes because the PR author is the repository owner, so these are review comments rather than approval-state votes. The substantive review supports the ordered merge plan. #25's email/SMS PIN recovery and notification integrations remain production-launch blockers until configured and tested; do not represent those as implemented.
+
+**Do not start Step 6A API routes until #24, #25, and #26 are merged and main CI is green.** The driver app and dispatcher desktop are to use the same job records and backend/API; dispatcher-entered fallback values must preserve the driver's reported identity and the dispatcher's recorder identity. Step 6B UI remains after the API contract is stable.
+
+PR #23 is this coordination-document update. Its older active-work table below is a historical snapshot and must not override this current checkpoint. The table should be reconciled as part of this docs update.
 
 ## Active work
 
