@@ -944,3 +944,25 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - the invoice requires every add-on the quote's rates use (explicit 0 included), bills the recorded values with provenance, and fails closed otherwise. Quoted estimates are never billed.
 - **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **742 passed** (20 new); 10 mutation checks, each caught. Exact-head CI is reported on the PR.
 - **Next:** checkpoint 3, API routes (6A), after these are reviewed.
+
+
+### 2026-11-29 — Claude: step 6A (dispatch API routes) started
+
+- **Owner go-ahead (in chat):** start 6A from `main` `79ba7fb`, which has #24, #25 and #26 merged, with main CI run 46305618027 green. Don't wait for #23 (the owner is reconciling the docs there). Keep it to its own focused PR; ChatGPT reviews.
+- **Branch:** `feature/dispatch-api` from `79ba7fb`.
+- **Scope, per the handoff:** HTTP routes over the existing services for:
+  - customer/job intake and correction;
+  - fleet/driver access;
+  - job lifecycle and history;
+  - assignments and queues;
+  - pricing schedules, estimates, quotes and history;
+  - measurements and corrections;
+  - invoice issuance;
+  - price-approval PINs.
+- **Design:**
+  - Routes live under `/api/v1/companies/{company_id}/…`. Per ADR-0006 §6 and ADR-0002, the company in the path is only a candidate: every request resolves an active membership server-side with `load_active_membership()`, and an unknown company or one without membership gets the same 403.
+  - Existing session auth; CSRF and Origin checks on every mutation.
+  - Permission checks, driver-assignee scoping, version and idempotency semantics all stay in the services; handlers are thin, with no business logic.
+  - Errors map to safe HTTP codes: 404 (a new `NotFound` base, the same answer for missing rows and other tenants' rows), 403, 409 (conflicts, stale version, idempotency) and 422 (validation, pricing unavailable).
+  - Two small read services are added where none existed: list a job's measurements, list rate schedules.
+- **Not in 6A:** UI (6B, ChatGPT), account bootstrap/password recovery/company-admin MFA/email recovery (launch blockers), API pagination beyond the services' existing limits.
