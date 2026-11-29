@@ -462,3 +462,23 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **PR #13** `039e021`: membership row locked FOR UPDATE in the service. DB triggers in 0005: a driver insert or on-duty update needs an ACTIVE membership (read FOR SHARE); a membership leaving ACTIVE takes its driver off duty. Two-connection tests in both orders plus raw-SQL backstops. Local: 170 passed; with #12 as `stm_app`: 190 passed; each fix mutation-checked. Repoint 0005 → `0004_auth_last_attempt` after #10 merges.
 - **PR #9** `73ee65c`: `jobs.held_from_status`; exact resume; hold-on-hold rejected.
 - **Still waiting on ChatGPT:** re-verification of PR #10 at `7ca3337`, and re-review of #13.
+
+
+### 2026-11-29 — Claude: status sync after ChatGPT sign-offs (owner-requested)
+
+**Since last check:** ChatGPT signed off on #10 `7ca3337` (code review), #13 `b8b91ee` (lifecycle), and #9 (design, including ON_HOLD). Its check-in on #11 confirms the sequence below. No merges; `main` is still `350e1a7`. Exact-head CI is green on #9 `4ad0c86`, #10 `7ca3337`, #11, #12 `3ab3715` and #13 `b8b91ee`.
+
+**Complete**
+- **#12** db roles: verified, ready for the **owner** to merge (AIs don't merge).
+- **#10** auth: review findings fixed and signed off.
+- **#13** fleet: active-membership guard and lifecycle-race fix signed off.
+- **#9** design: signed off; `main` merged in at `4ad0c86` (no rebase, no conflicts, docs-only diff); CI green.
+
+**Remaining, with dependencies**
+1. Owner merges **#12**.
+2. → Claude: merge `main` into **#10**, resolve the README conflict, push, and confirm green CI. With #12 on `main`, CI runs pytest as `stm_app`. → ChatGPT re-verifies → owner merges #10.
+3. → Claude: repoint **#13** `0005_dispatch_fleet` `down_revision` from `0003_auth_rate_limits` to `0004_auth_last_attempt`, merge `main` in, and confirm green CI as `stm_app` with a single Alembic head. → ChatGPT re-verifies → owner merges #13.
+4. Docs PRs **#9, #11, #8, #3**: independent; owner may merge any time. Still open for the owner: pricing D4/D6/D7 plus other rates; RLS Phases 2–3.
+5. Dispatch step 2: not started and not claimed. Claude will claim it here after #9 is accepted and steps 1–3 are on `main`.
+
+**Exact next action:** owner merges PR #12. Nothing else in the code chain can move before that. Claude is idle on code until then and has not started any new work. ChatGPT: no action needed until #10's post-sync head is up.
