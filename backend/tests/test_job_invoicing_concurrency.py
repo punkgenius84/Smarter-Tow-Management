@@ -193,3 +193,59 @@ def test_two_corrections_of_one_reading(engine, yard) -> None:  # noqa: F811
             select(JobMeasurement).where(JobMeasurement.supersedes_id == original_id)
         ).all()
         assert len(corrections) == 1
+
+
+def test_parallel_pin_guesses_cannot_exceed_the_budget(engine, yard, monkeypatch) -> None:  # noqa: F811
+    """10 simultaneous wrong PINs: at most MAX_FAILURES are ever checked against the hash."""
+    import app.price_approval as pa
+    from app.job_pricing import create_schedule_draft
+    from tests.pricing_fixtures import EPOCH, OWNER_TOW_RULES, approve
+
+    company = yard["company"]
+    with Session(engine) as s:
+        owner_uid = s.scalar(
+            select(CompanyMembership.user_id)
+            .join(MembershipRole, MembershipRole.membership_id == CompanyMembership.id)
+            .join(Role, Role.id == MembershipRole.role_id)
+            .where(Role.company_id == company, Role.key == "owner")
+        )
+        owner = load_active_membership(s, user_id=owner_uid, company_id=company)
+        approve(s, owner)
+        version = create_schedule_draft(
+            s,
+            owner,
+            schedule_key="burst",
+            service_types=["tow"],
+            effective_from=EPOCH,
+            rules=OWNER_TOW_RULES,
+        ).id
+        s.commit()
+    checked, lock = [], threading.Lock()
+    real = pa._hash_check
+
+    def counting(pin, stored):
+        with lock:
+            checked.append(pin)
+        return real(pin, stored)
+
+    monkeypatch.setattr(pa, "_hash_check", counting)
+    barrier = threading.Barrier(10)
+
+    def guess(_):
+        with Session(engine) as s:
+            actor = load_active_membership(s, user_id=owner_uid, company_id=company)
+            barrier.wait()
+            try:
+                from app.job_pricing import publish_schedule
+
+                publish_schedule(
+                    s, actor, version_id=version, approval=pa.PinApproval(owner_uid, "000000")
+                )
+                return "published"
+            except pa.PriceApprovalFailed:
+                return "refused"
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        out = list(pool.map(guess, range(10)))
+    assert out == ["refused"] * 10
+    assert len(checked) <= pa.MAX_FAILURES, len(checked)

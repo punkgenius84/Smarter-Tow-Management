@@ -609,7 +609,7 @@ def _final_payload(
     quote: PricingSnapshot,
     miles: Measurement | None,
     provenance: dict[str, Any] | None,
-    discount: tuple[Decimal, str, TenantContext] | None = None,
+    discount: tuple[Decimal, str, TenantContext, TenantContext] | None = None,
 ) -> tuple[dict[str, Any], int]:
     core = copy.deepcopy(_core(quote.payload))
     context, schedules, adjustments = decode_inputs(core)
@@ -629,7 +629,7 @@ def _final_payload(
         result = price(context, schedules, adjustments)
         discount_record = None
         if discount is not None:
-            percent, reason, actor = discount
+            percent, reason, actor, approver = discount
             adjustment = discount_adjustment(result.subtotal_minor, percent, reason)
             adjustments = [*adjustments, adjustment]
             result = price(context, schedules, adjustments)
@@ -639,7 +639,8 @@ def _final_payload(
                 "amount_minor": -adjustment.amount_minor,
                 "total_minor": result.total_minor,
                 "reason": reason,
-                "authorized_by_user_id": str(actor.user_id),
+                "requested_by_user_id": str(actor.user_id),
+                "approved_by_user_id": str(approver.user_id),
             }
     except PricingError as exc:
         raise PricingUnavailable(f"The final bill can't be priced: {exc}") from exc
@@ -723,6 +724,7 @@ def issue_invoice(
     idempotency_key: str | None = None,
     discount_percent: Any = None,
     discount_reason: str | None = None,
+    discount_approval: Any = None,
 ) -> PricingSnapshot:
     """Issue the final invoice for a completed job from its accepted quote.
 
@@ -731,9 +733,10 @@ def issue_invoice(
     no source is given and it's billed on its quoted measurements (distance from the shop).
 
     An optional percentage discount (``discount_percent`` with a ``discount_reason``) needs
-    ``pricing.quote.adjust``. It is recorded as a separate adjustment line (subtotal,
-    percentage, amount, final total, who authorized it and why) and audited. There's no
-    approval threshold (D6 is open).
+    ``pricing.quote.adjust`` **and** a manager/owner PIN approval (``discount_approval``,
+    verified in this call for this invoice only). It is recorded as a separate adjustment
+    line (subtotal, percentage, amount, final total, requester, approver and reason) and
+    audited. There's no amount threshold (D6 is open).
 
     Retrying with the same ``idempotency_key`` returns the original invoice; one job never
     gets two invoices.
@@ -755,6 +758,11 @@ def issue_invoice(
                 "miles_source": miles_source,
                 "discount_percent": str(percent) if percent is not None else None,
                 "discount_reason": reason,
+                "discount_approver": (
+                    str(getattr(discount_approval, "approver_user_id", ""))
+                    if percent is not None
+                    else None
+                ),
             },
         )
         existing = _replay_issue(db, actor, key=idempotency_key, request_hash=request_hash)
@@ -800,8 +808,16 @@ def issue_invoice(
             "(it's billed on its quoted distance from the shop)."
         )
     miles, provenance = _final_loaded_miles(db, job, miles_source) if towing else (None, None)
+    approver = None
+    if percent is not None:
+        from app.price_approval import verify_approval
+
+        approver = verify_approval(db, actor, discount_approval)
     payload, total_minor = _final_payload(
-        quote, miles, provenance, (percent, reason, actor) if percent is not None else None
+        quote,
+        miles,
+        provenance,
+        (percent, reason, actor, approver) if percent is not None else None,
     )
 
     invoice = PricingSnapshot(

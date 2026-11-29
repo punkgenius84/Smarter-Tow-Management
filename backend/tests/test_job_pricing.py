@@ -45,6 +45,7 @@ from app.pricing_models import JobPriceLink, PricingSnapshot
 from tests.pricing_fixtures import (
     EPOCH,
     OWNER_TOW_RULES,
+    approve,
     day_night_tow_rules,
     publish_owner_tow_schedule,
     quote_job,
@@ -140,7 +141,7 @@ def test_zero_total_is_never_a_quote(db: Session, shop: Shop) -> None:
     draft = create_schedule_draft(
         db, shop.owner, schedule_key="free", service_types=["tow"], effective_from=EPOCH, rules=free
     )
-    publish_schedule(db, shop.owner, version_id=draft.id)
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     with pytest.raises(PricingUnavailable, match=r"\$0 quote is never issued"):
         miles(db, shop, shop.tow(), "7")
 
@@ -157,7 +158,7 @@ def test_rules_that_match_nothing_are_not_a_price(db: Session, shop: Shop) -> No
         effective_from=EPOCH,
         rules=heavy_only,
     )
-    publish_schedule(db, shop.owner, version_id=draft.id)
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     with pytest.raises(PricingUnavailable, match="no charge"):
         miles(db, shop, shop.tow(**KNOWN_CAR), "7")
 
@@ -167,7 +168,9 @@ def test_rules_that_match_nothing_are_not_a_price(db: Session, shop: Shop) -> No
 
 def test_published_schedules_are_immutable(db: Session, shop: Shop, tow_schedule) -> None:
     with pytest.raises(JobConflict, match="already published"):
-        publish_schedule(db, shop.owner, version_id=tow_schedule.id)
+        publish_schedule(
+            db, shop.owner, version_id=tow_schedule.id, approval=approve(db, shop.owner)
+        )
     for sql in (
         "UPDATE rate_schedule_versions SET definition = '{}' WHERE id = :v",
         "DELETE FROM rate_schedule_versions WHERE id = :v",
@@ -207,7 +210,7 @@ def test_new_versions_and_effective_dates(db: Session, shop: Shop, tow_schedule)
         rules=raise_rate,
     )
     assert v2.version == 2
-    publish_schedule(db, shop.owner, version_id=v2.id)
+    publish_schedule(db, shop.owner, version_id=v2.id, approval=approve(db, shop.owner))
     company = shop.company.id
     assert applicable_schedule(db, company, "tow", later - timedelta(seconds=1)).version == 1
     assert applicable_schedule(db, company, "tow", later).version == 2
@@ -532,7 +535,7 @@ def _windowed_schedule(db, shop):
         rules=rules,
         time_windows=windows,
     )
-    return publish_schedule(db, shop.owner, version_id=draft.id)
+    return publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
 
 
 def test_quote_stops_counting_when_requested_time_moves_to_another_rate_window(db, shop: Shop):

@@ -204,9 +204,16 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Distinct measurements** on quotes (`measurements={"deadhead_miles": {"value", "source"}, ...}`): `loaded_miles`, `deadhead_miles`, `service_distance_miles` (dispatcher-entered or routing estimate), `winch_feet` and `skates_dollies` (0/1, dispatcher-entered). Exact decimals, no floats; none substitutes for another.
 - **Optional add-ons:** a rule can apply only when a measurement is recorded and positive (engine 0.2.0, `AppliesWhen.measurements`). Winching and skates/dollies use it; required quantities (loaded, deadhead, distance from the shop) still fail closed when missing.
 - **Roadside invoices:** issued without a miles source; billed on the quoted distance from the shop.
-- **Percentage discount on an invoice:** `issue_invoice(..., discount_percent=, discount_reason=)` needs `pricing.quote.adjust`. It is recorded as its own adjustment line, with the subtotal, percentage, amount (half-up, once), total, actor and reason; it's audited and checked by `verify_invoice`. Must be more than 0% and less than 100%, at most 2 decimals. No approval threshold (D6 open).
+- **Percentage discount on an invoice:** `issue_invoice(..., discount_percent=, discount_reason=)` needs `pricing.quote.adjust`. It is recorded as its own adjustment line, with the subtotal, percentage, amount (half-up, once), total, actor and reason; it's audited and checked by `verify_invoice`. Must be more than 0% and less than 100%, at most 2 decimals. Needs a manager/owner PIN approval (see below); no amount threshold (D6 open).
 - **Tax:** Marion County 7.5% is recorded on the rate sheet, but none of Big Jay's current charges are taxable under Florida rules (separately stated towing, labor-only roadside), so invoices carry `taxes: []`. The rate sheet's `tax` block holds the determination for each charge; jump starts still need the accountant's confirmation.
 - **For now, final bills use the quoted deadhead, winch footage and skates/dollies.** They're listed in the invoice's `measurements_from_quote`. Capturing the actual on-scene values is an open owner question.
+
+## Price-change approval (manager PIN)
+
+`app/price_approval.py` (migration `0011_price_approval_pins`; design in `docs/SECURITY.md` §5.1). `publish_schedule(..., approval=PinApproval(approver_user_id, pin))` and `issue_invoice(..., discount_approval=...)` verify a manager's or owner's personal PIN in the same call: one approval, one change.
+- Members with `pricing.price_change.approve` set their own 6-digit PIN with their account password (`set_approval_pin`). Owners/admins can revoke one (`revoke_approval_pin`).
+- Throttled (5 failures / 15 minutes) and audited with requester, approver, before/after values and the reason.
+- Emailed recovery codes and change notifications wait for an email/SMS provider (launch blocker).
 
 ## Job invoicing (dispatch step 5b)
 

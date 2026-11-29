@@ -33,7 +33,7 @@ from app.job_pricing import (
 from app.jobs import IdempotencyConflict, JobConflict, JobError, job_history
 from app.pricing.snapshot import SnapshotMismatch, payload_sha256
 from app.pricing_models import JobMeasurement, JobPriceLink, PricingSnapshot
-from tests.pricing_fixtures import OWNER_TOW_RULES, publish_owner_tow_schedule, quote_job
+from tests.pricing_fixtures import OWNER_TOW_RULES, approve, publish_owner_tow_schedule, quote_job
 from tests.test_assignments import KNOWN_CAR, Shop, catalog, move  # noqa: F401 - fixture
 
 LOADED_AT = "100198.0"
@@ -194,7 +194,7 @@ def test_invoice_uses_the_quotes_schedule_not_the_newest(db, shop, tow_schedule)
         effective_from=datetime.now(UTC) - timedelta(minutes=1),
         rules=raised,
     )
-    publish_schedule(db, shop.owner, version_id=v2.id)
+    publish_schedule(db, shop.owner, version_id=v2.id, approval=approve(db, shop.owner))
     invoice = issue(db, shop.billing, job)
     assert invoice.total_minor == 14110  # still $125, not $150
     assert invoice.schedule_version_id == tow_schedule.id != v2.id

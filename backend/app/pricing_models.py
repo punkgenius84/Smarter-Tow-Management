@@ -331,3 +331,30 @@ class JobMeasurement(Base):
     # A correction: the reading this row replaces, and why (supervisor/owner only).
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     correction_reason: Mapped[str | None] = mapped_column(String(500))
+
+
+class PriceApprovalPin(Base):
+    """A manager's or owner's personal price-approval PIN (owner requirement, 2026-11-29).
+
+    One per membership, never shared. Only an Argon2 hash is stored (``pwdlib``, the same
+    hasher as account passwords). Throttling lives in ``auth_rate_limits``; changes and
+    revocations are recorded in ``audit_events``.
+    """
+
+    __tablename__ = "price_approval_pins"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["membership_id", "company_id"],
+            ["company_memberships.id", "company_memberships.company_id"],
+            name="fk_approval_pin_membership_company",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("membership_id", name="uq_approval_pin_membership"),
+        CheckConstraint("left(pin_hash, 1) = '$'", name="ck_approval_pin_is_a_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = _company_id()
+    membership_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    pin_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    set_at: Mapped[datetime] = _now()

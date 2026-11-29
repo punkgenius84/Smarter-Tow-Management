@@ -10,7 +10,12 @@ more) are the company rate sheet ``app/rate_sheets/big_jays.json``, tested in
 from datetime import UTC, datetime, time
 from decimal import Decimal
 
+from sqlalchemy import select
+
+from app.auth import password_hash
 from app.job_pricing import accept_quote, create_schedule_draft, publish_schedule, send_estimate
+from app.models import CompanyMembership
+from app.price_approval import PinApproval
 from app.pricing.model import (
     AppliesWhen,
     Computation,
@@ -22,6 +27,7 @@ from app.pricing.model import (
     TimeWindow,
 )
 from app.pricing.snapshot import encode_schedule_definition
+from app.pricing_models import PriceApprovalPin
 
 OWNER_TOW_RULES = encode_schedule_definition(
     ScheduleVersion(
@@ -64,7 +70,36 @@ def publish_owner_tow_schedule(db, actor, *, key="standard-tow", effective_from=
         effective_from=effective_from,
         rules=OWNER_TOW_RULES,
     )
-    return publish_schedule(db, actor, version_id=draft.id)
+    return publish_schedule(db, actor, version_id=draft.id, approval=approve(db, actor))
+
+
+TEST_PIN = "482916"
+_TEST_PIN_HASH = password_hash.hash(TEST_PIN)
+
+
+def approve(db, actor, pin: str = TEST_PIN) -> PinApproval:
+    """Give ``actor`` the test price-approval PIN (if they have none) and approve as them.
+
+    Inserts the hash directly (no account password needed in tests); the real path is
+    ``app.price_approval.set_approval_pin``.
+    """
+    membership = db.scalar(
+        select(CompanyMembership).where(
+            CompanyMembership.company_id == actor.company_id,
+            CompanyMembership.user_id == actor.user_id,
+        )
+    )
+    if (
+        db.scalar(select(PriceApprovalPin).where(PriceApprovalPin.membership_id == membership.id))
+        is None
+    ):
+        db.add(
+            PriceApprovalPin(
+                company_id=actor.company_id, membership_id=membership.id, pin_hash=_TEST_PIN_HASH
+            )
+        )
+        db.flush()
+    return PinApproval(actor.user_id, pin)
 
 
 def quote_job(db, actor, job, *, miles="7.30"):

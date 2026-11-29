@@ -56,8 +56,11 @@ def apply_rate_sheet(
     name: str,
     effective_from: datetime,
     publish: bool = False,
+    approval: Any = None,
 ) -> RateScheduleVersion:
     """Draft (and optionally publish) a rate sheet as the actor's company's schedule.
+
+    Publishing needs a manager/owner PIN approval (``PinApproval``), like any publish.
 
     Permission checks, validation, versioning and audit events are the schedule service's
     (``create_schedule_draft`` / ``publish_schedule``); a sheet gets no special path.
@@ -72,7 +75,9 @@ def apply_rate_sheet(
         rules=sheet["rules"],
         time_windows=sheet.get("time_windows", []),
     )
-    return publish_schedule(db, actor, version_id=draft.id) if publish else draft
+    if not publish:
+        return draft
+    return publish_schedule(db, actor, version_id=draft.id, approval=approval)
 
 
 __all__ = ["apply_rate_sheet", "available_rate_sheets", "load_rate_sheet"]

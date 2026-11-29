@@ -64,6 +64,9 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef(
         "pricing.quote.adjust_above_threshold", C, "Approve adjustments above the threshold"
     ),
+    PermissionDef(
+        "pricing.price_change.approve", C, "Approve price changes and discounts with a personal PIN"
+    ),
     PermissionDef("pricing.invoice.issue", C, "Issue invoices"),
     PermissionDef("pricing.invoice.credit", C, "Issue credit notes"),
     PermissionDef("pricing.reprice_with_new_version", C, "Re-price under a newer schedule"),
