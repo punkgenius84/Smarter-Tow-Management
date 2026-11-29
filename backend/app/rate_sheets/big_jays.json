@@ -319,5 +319,28 @@
       "targets": []
     }
   ],
-  "time_windows": []
+  "time_windows": [],
+  "tax": {
+    "jurisdiction": "Marion County, Florida (Ocala)",
+    "rate_percent": "7.5",
+    "rate_basis": "6% Florida state sales tax + 1.5% Marion County discretionary surtax (owner-provided 2026-11-29)",
+    "applied_to": [],
+    "researched": "2026-11-29",
+    "charge_taxability": {
+      "hookup": "not taxable: separately stated wrecker/towing charge (Fla. Admin. Code R. 12A-1.006(16))",
+      "loaded_mile": "not taxable: separately stated towing charge (R. 12A-1.006(16))",
+      "deadhead_mile": "not taxable: separately stated towing charge (R. 12A-1.006(16))",
+      "winch": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "winch_extra": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "skates_dollies": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "service_call (tire_change)": "not taxable when the customer's own spare is mounted and no parts are furnished (R. 12A-1.006(7)(g)); patching/plugging a flat would be taxable (R. 12A-1.006(7)(e)) and is not on this sheet",
+      "service_call (lockout)": "not taxable: labor-only service, not an enumerated taxable service",
+      "service_call (jump_start)": "treated as not taxable (no rule taxes it; the Department rarely does); CONFIRM WITH THE COMPANY'S ACCOUNTANT before production collection",
+      "service_mile": "follows the roadside call it belongs to (not taxable above)"
+    },
+    "conditions": [
+      "Every towing charge must stay separately stated on the invoice; if a taxable item is ever billed in one lump sum with towing, the whole charge becomes taxable.",
+      "Vehicle storage (not on this sheet) is taxable unless it results from a lawful impoundment."
+    ]
+  }
 }

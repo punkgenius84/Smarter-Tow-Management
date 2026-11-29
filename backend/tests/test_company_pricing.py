@@ -623,3 +623,15 @@ def test_command_line_lists_and_refuses_unknown_targets(capsys) -> None:
                 "2026-12-01T00:00:00",
             ]
         )
+
+
+def test_rate_sheet_records_its_tax_determination(db, shop, big_jays) -> None:
+    """Marion County 7.5% is recorded, and applied to no current charge (owner asked for the
+    Ocala taxability check, 2026-11-29); invoices carry no tax lines."""
+    tax = load_rate_sheet("big_jays")["tax"]
+    assert (tax["rate_percent"], tax["applied_to"]) == ("7.5", [])
+    codes = {rule["charge_code"] for rule in load_rate_sheet("big_jays")["rules"]}
+    covered = {key.split(" ")[0] for key in tax["charge_taxability"]}
+    assert codes <= covered  # every charge on the sheet has a recorded determination
+    job = completed(db, shop, service="lockout")
+    assert invoice(db, shop.billing, job).payload["taxes"] == []

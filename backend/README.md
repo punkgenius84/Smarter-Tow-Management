@@ -205,6 +205,7 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Optional add-ons:** a rule can apply only when a measurement is recorded and positive (engine 0.2.0, `AppliesWhen.measurements`). Winching and skates/dollies use it; required quantities (loaded, deadhead, distance from the shop) still fail closed when missing.
 - **Roadside invoices:** issued without a miles source; billed on the quoted distance from the shop.
 - **Percentage discount on an invoice:** `issue_invoice(..., discount_percent=, discount_reason=)` needs `pricing.quote.adjust`. It is recorded as its own adjustment line, with the subtotal, percentage, amount (half-up, once), total, actor and reason; it's audited and checked by `verify_invoice`. Must be more than 0% and less than 100%, at most 2 decimals. No approval threshold (D6 open).
+- **Tax:** Marion County 7.5% is recorded on the rate sheet, but none of Big Jay's current charges are taxable under Florida rules (separately stated towing, labor-only roadside), so invoices carry `taxes: []`. The rate sheet's `tax` block holds the determination for each charge; jump starts still need the accountant's confirmation.
 - **For now, final bills use the quoted deadhead, winch footage and skates/dollies.** They're listed in the invoice's `measurements_from_quote`. Capturing the actual on-scene values is an open owner question.
 
 ## Job invoicing (dispatch step 5b)

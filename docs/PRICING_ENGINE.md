@@ -209,6 +209,14 @@ Tow examples (exact decimal miles; owner decision D8): **5 mi = $125.00 · 6 mi 
 
 Each quote/invoice snapshot records the raw measurements and their sources, the rounding policy, the billable quantities and the rates applied (§10).
 
+**Tax (owner asked for the Ocala check, 2026-11-29).** Marion County's rate is 7.5% (6% state + 1.5% county surtax). Florida taxes few services. **None of Big Jay's current charges are taxable**, so invoices carry `taxes: []`:
+- separately stated wrecker/towing charges are not taxable (Fla. Admin. Code R. 12A-1.006(16)), and that covers hookup, loaded miles, deadhead, winching and skates/dollies;
+- tire mounting with no parts furnished is exempt (R. 12A-1.006(7)(g));
+- a lockout is a labor-only service;
+- jump starts aren't taxed by any rule, but **should be confirmed with the company's accountant**.
+
+The determination per charge and its conditions are recorded in the rate sheet's `tax` block. The two conditions: towing must stay separately stated, and storage would be taxable unless it comes from a lawful impoundment. A tax engine (rate versions, taxable base, Florida bracket rounding) is built only when a taxable charge is added.
+
 **Percentage discount (step 5c).** An invoice can carry a percentage discount (`pricing.quote.adjust`, with a reason). It is a separate adjustment line, not an edit to any computed line: the subtotal, percentage, amount (rounded once, half-up), final total, who authorized it and why are recorded in the snapshot and the audit log. There's no approval threshold yet (D6 is open).
 
 ## 7. Regulatory rate-ceiling layer (Florida first)
@@ -373,7 +381,7 @@ These become reviewed entity definitions and migrations only after the open deci
 | D4 | Ceiling enforcement (block on counsel-approved) and platform ownership of ceiling data | Yes |
 | D5 | Which service types and charge codes are in the MVP catalog? | **Answered for the first company (owner, 2026-11-29):** Big Jay's rate sheet (§6) covers tow (with deadhead, winching, skates/dollies), jump start, lockout and tire change. Fuel delivery, winch-out, transport and accident recovery still have no rates |
 | D6 | Second-approver threshold for adjustments | Company-configurable, default off |
-| D7 | Florida sales-tax treatment of towing charges | CPA/DOR confirmation before enabling any tax rule |
+| D7 | Florida sales-tax treatment of towing charges | **Answered for Big Jay's (2026-11-29):** Marion County rate 7.5%. Per Florida rules, none of the current charges are taxable when separately stated (§6, *Tax*). Jump-start taxability still needs the accountant's confirmation; storage and any new charge need a determination before they're billed |
 | D8 | How are fractional loaded miles billed? | **Decided (2026-11-25): exactly to the decimal, no mileage rounding** (`QtyRounding.NONE`); only the resulting line amount rounds to cents per D3 |
 
 ---
