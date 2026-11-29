@@ -112,7 +112,10 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
   3. **Late readings.** Dispatch staff can record a missing reading after completion, with a reason; no supervisor approval is needed for an ordinary late entry.
   4. **Dispatcher-entered miles** stay out of final billing. Only actual odometer readings or a named routing estimate can be used.
 - **Step 5c (company pricing):** Big Jay's rates are a company rate sheet (`PRICING_ENGINE.md` §6). Quotes carry distinct measurements: loaded miles, deadhead miles, distance from the shop, winch feet, skates/dollies. A roadside invoice needs no miles source and is billed on its quoted distance from the shop. An invoice can carry an audited percentage discount (`pricing.quote.adjust`, with a reason; no threshold while D6 is open).
-- **Open question from 5c:** the final invoice re-uses the **quoted** deadhead miles, winch footage and skates/dollies (only loaded miles get an actual reading). Should the driver or dispatch record actual on-scene values for these, with their sources, before invoicing?
+- **On-scene measurements (owner decision, 2026-11-29; checkpoint 2):**
+  - **Deadhead miles:** dispatch records them after drop-off, with the source (dispatcher-entered or routing estimate).
+  - **Winch footage and skates/dollies (0 = not used, 1 = used):** reported by the **job's driver**. Either the driver enters them in the driver app (`report_method = driver_app`), or dispatch enters what the driver told them (`phone` / `radio` / `in_person`). The record keeps the driver as `reported_by` and the dispatcher as the recorder, so a dispatcher entry is never attributed to the driver.
+  - **Invoice guard:** the invoice requires every one of these that the accepted quote's rates use (an explicit 0 included), bills the recorded values with their provenance, and fails closed when one is missing. Quoted estimates are never billed as actual usage. A roadside call's distance from the shop is still billed as quoted.
 
 ## 7. Tenant isolation and audit
 

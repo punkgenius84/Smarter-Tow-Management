@@ -17,7 +17,13 @@ from sqlalchemy.orm import Session
 
 from app.assignments import assign_job
 from app.authz import PermissionDenied
-from app.job_invoicing import issue_invoice, record_odometer_reading, verify_invoice
+from app.job_invoicing import (
+    issue_invoice,
+    record_deadhead_miles,
+    record_driver_report,
+    record_odometer_reading,
+    verify_invoice,
+)
 from app.job_models import JobEvent
 from app.job_pricing import (
     PricingUnavailable,
@@ -372,8 +378,21 @@ def test_revising_needs_permission_and_a_published_schedule(db, shop) -> None:
 # ------------------------------------------------------------------ invoices
 
 
-def completed(db, shop, *, service="tow", quote_measurements=None, odometer=("1000", "1010")):
-    """Quote (Big Jay's) → assign → dispatch → driver steps → completed."""
+def completed(
+    db,
+    shop,
+    *,
+    service="tow",
+    quote_measurements=None,
+    odometer=("1000", "1010"),
+    actuals=("0", "0", "0"),
+):
+    """Quote (Big Jay's) → assign → dispatch → driver steps → completed.
+
+    For a tow, ``actuals`` = (deadhead miles, winch feet, skates/dollies) are recorded the
+    way the owner decided: the driver reports winch and skates in the app on scene, and
+    dispatch records deadhead after drop-off. ``None`` records nothing.
+    """
     job = shop.tow(**KNOWN_CAR) if service == "tow" else shop.job(service)
     assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
     if service == "tow":
@@ -401,12 +420,21 @@ def completed(db, shop, *, service="tow", quote_measurements=None, odometer=("10
     steps = ("accepted", "en_route", "on_scene")
     for step in steps:
         move(db, driver, job, step)
+    if service == "tow" and actuals is not None:
+        for kind, value in (("winch_feet", actuals[1]), ("skates_dollies", actuals[2])):
+            record_driver_report(
+                db, driver, job_id=job.id, kind=kind, value=value, report_method="driver_app"
+            )
     if service == "tow":
         move(db, driver, job, "loaded")
         record_odometer_reading(db, driver, job_id=job.id, stage="loaded", reading=odometer[0])
         move(db, driver, job, "en_route_to_dest")
         move(db, driver, job, "at_dest")
         record_odometer_reading(db, driver, job_id=job.id, stage="at_dest", reading=odometer[1])
+        if actuals is not None:
+            record_deadhead_miles(
+                db, shop.disp, job_id=job.id, miles=actuals[0], source="routing_estimate"
+            )
     move(db, driver, job, "completed")
     return job
 
@@ -432,7 +460,7 @@ def test_tow_invoice_still_needs_a_named_source(db, shop, big_jays) -> None:
         invoice(db, shop.billing, job)
 
 
-def test_tow_invoice_bills_quoted_add_ons_and_actual_miles(db, shop, big_jays) -> None:
+def test_tow_invoice_bills_actual_add_ons_not_the_quoted_ones(db, shop, big_jays) -> None:
     job = completed(
         db,
         shop,
@@ -442,21 +470,26 @@ def test_tow_invoice_bills_quoted_add_ons_and_actual_miles(db, shop, big_jays) -
             "skates_dollies": m("1"),
         },
         odometer=("1000", "1012"),
+        actuals=("40", "0", "1"),  # actual: 40 mi deadhead, no winching, skates used
     )
     issued = invoice(db, shop.billing, job, miles_source="odometer")
-    # 125 + 7×5 (12 actual loaded mi) + 170 deadhead + 285 winch + 35 skates
-    assert issued.total_minor == 65000
-    assert issued.payload["measurements_from_quote"] == [
+    # 125 + 7×5 (12 actual loaded mi) + 25×2 deadhead + 35 skates; winching not charged
+    assert issued.total_minor == 24500
+    assert issued.payload["measurements_from_quote"] == []
+    assert set(issued.payload["final_measurements"]) == {
+        "loaded_miles",
         "deadhead_miles",
-        "skates_dollies",
         "winch_feet",
-    ]
-    assert issued.payload["quote_deltas"]["totals"]["delta_minor"] == 1000
+        "skates_dollies",
+    }
+    assert issued.payload["quote_deltas"]["totals"]["delta_minor"] == 24500 - 64000  # quoted $640
     verify_invoice(db, issued)
 
 
 def test_percentage_discount_is_a_recorded_adjustment(db, shop, big_jays) -> None:
-    job = completed(db, shop, quote_measurements={"deadhead_miles": m("100")})
+    job = completed(
+        db, shop, quote_measurements={"deadhead_miles": m("100")}, actuals=("100", "0", "0")
+    )
     issued = invoice(
         db,
         shop.billing,

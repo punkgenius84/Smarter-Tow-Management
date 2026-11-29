@@ -923,3 +923,24 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Owner decision needed:** an email/SMS provider for secure PIN recovery codes and change notifications. Listed as a launch blocker (SECURITY.md §5.1/§10) rather than faked.
 - **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **722 passed** (24 new, including a 10-thread burst); 12 mutation checks, each caught. Exact-head CI is reported on #25.
 - **Next:** checkpoint 2, on-scene measurements (driver-reported winch/skates with provenance, dispatcher deadhead, required before invoice), stacked on #25.
+
+
+### 2026-11-29 — Claude: checkpoint 2, on-scene measurements, started (stacked on PR #25)
+
+- **Owner decision** (the comment on #24, and the owner's go-ahead in chat to carry on): the driver is the source of actual winch footage and skates/dollies; the dispatcher records deadhead; explicit zero/not-used values are required before an invoice; quoted estimates are never carried forward as actuals; provenance is kept.
+- **Branch:** `feature/onscene-measurements` from #25 (`86f226c`).
+- **Plan:**
+  - **`job_measurements`** gains `deadhead_miles` (dispatcher, with source `dispatcher_entered` / `routing_estimate`), plus `winch_feet` and `skates_dollies` (0/1);
+  - for the driver-reported kinds: `reported_by_user_id` (always the job's driver) and `report_method`. `driver_app` when the driver enters it, `phone` / `radio` / `in_person` when dispatch relays it. The entry actor stays `recorded_by_user_id`, so a dispatcher entry is never attributed to the driver.
+  - **The invoice requires every one of these that the accepted quote's rules use**, explicit 0 included, bills the recorded values with their provenance, and fails closed when any is missing. `verify_invoice` checks them against the recorded rows. Roadside distance from the shop stays quoted.
+
+
+### 2026-11-29 — Claude: checkpoint 2, on-scene measurements, ready for review (PR to follow)
+
+- **Branch:** `feature/onscene-measurements`, code at `21c31ba`, stacked on #25 (and so #24). Merge order: **#24 → #25 → this**.
+- **What it does:**
+  - dispatch records deadhead after drop-off, with its source;
+  - the job's driver reports winch feet and skates/dollies, either in the app or relayed by dispatch, with the driver kept as `reported_by` and the dispatcher as the recorder;
+  - the invoice requires every add-on the quote's rates use (explicit 0 included), bills the recorded values with provenance, and fails closed otherwise. Quoted estimates are never billed.
+- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **742 passed** (20 new); 10 mutation checks, each caught. Exact-head CI is reported on the PR.
+- **Next:** checkpoint 3, API routes (6A), after these are reviewed.

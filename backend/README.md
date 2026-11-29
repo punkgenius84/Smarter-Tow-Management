@@ -206,7 +206,10 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Roadside invoices:** issued without a miles source; billed on the quoted distance from the shop.
 - **Percentage discount on an invoice:** `issue_invoice(..., discount_percent=, discount_reason=)` needs `pricing.quote.adjust`. It is recorded as its own adjustment line, with the subtotal, percentage, amount (half-up, once), total, actor and reason; it's audited and checked by `verify_invoice`. Must be more than 0% and less than 100%, at most 2 decimals. Needs a manager/owner PIN approval (see below); no amount threshold (D6 open).
 - **Tax:** Marion County 7.5% is recorded on the rate sheet, but none of Big Jay's current charges are taxable under Florida rules (separately stated towing, labor-only roadside), so invoices carry `taxes: []`. The rate sheet's `tax` block holds the determination for each charge; jump starts still need the accountant's confirmation.
-- **For now, final bills use the quoted deadhead, winch footage and skates/dollies.** They're listed in the invoice's `measurements_from_quote`. Capturing the actual on-scene values is an open owner question.
+- **Actual add-ons on the final bill** (migration `0012_onscene_measurements`):
+  - dispatch records deadhead (`record_deadhead_miles`, with its source);
+  - the job's driver reports winch feet and skates/dollies (`record_driver_report`), in the app or relayed by dispatch, with `reported_by` and `report_method` kept apart from the recorder;
+  - `issue_invoice` requires every add-on the quote's rates use (explicit 0 included) and bills the recorded values, never the quoted ones. `verify_invoice` checks them against the rows.
 
 ## Price-change approval (manager PIN)
 
