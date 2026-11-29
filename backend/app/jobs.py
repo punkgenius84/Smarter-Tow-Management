@@ -45,6 +45,7 @@ from app.job_lifecycle import TransitionError, TransitionFacts, check_transition
 from app.job_models import (
     TERMINAL_STATUSES,
     TOWING_SERVICES,
+    AssignmentEndReason,
     CompanyJobCounter,
     ContactKind,
     Customer,
@@ -59,12 +60,14 @@ from app.job_models import (
     ServiceType,
     TowAuthority,
     Urgency,
+    VehicleClass,
 )
 from app.models import AuditEvent
 from app.tenant import TenantContext, scope_to_company
 
 CUSTOMERS_VIEW = "customers.view"
 CUSTOMERS_MANAGE = "customers.manage"
+JOBS_VIEW = "jobs.view"
 JOBS_VIEW_ALL = "jobs.view_all"
 JOBS_CREATE = "jobs.create"
 JOBS_EDIT = "jobs.edit"
@@ -89,6 +92,9 @@ JOB_DETAIL_FIELDS = (
     "requested_for",
 )
 VEHICLE_FIELDS = (
+    "vehicle_class",
+    "weight_lbs",
+    "low_clearance",
     "vin",
     "model_year",
     "make",
@@ -479,7 +485,15 @@ def _vehicle_values(raw: Mapping[str, Any]) -> dict[str, Any]:
             if state is not None and not re.fullmatch(r"[A-Za-z]{2}", state):
                 raise JobError("plate_state must be a 2-letter state code.")
             out[field] = state.upper() if state else None
-        elif field in ("drivable", "keys_present"):
+        elif field == "vehicle_class":
+            out[field] = None if value is None else _enum(value, VehicleClass, "vehicle class")
+        elif field == "weight_lbs":
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 200000
+            ):
+                raise JobError("weight_lbs must be a whole number of pounds (1–200000).")
+            out[field] = value
+        elif field in ("drivable", "keys_present", "low_clearance"):
             out[field] = _bool(value, field)
         elif field == "condition_notes":
             out[field] = _text(value, field, max_len=2000)
@@ -509,10 +523,22 @@ def _company_job(db: Session, actor: TenantContext, job_id: Any, *, lock: bool =
     return job
 
 
+def _readable_job(db: Session, actor: TenantContext, job_id: Any) -> Job:
+    """Dispatch staff (``jobs.view_all``) see any company job; drivers (``jobs.view``) see
+    only jobs assigned to them (active or queued). Anything else is "not found"."""
+    from app.assignments import can_view_job
+
+    granted = effective_permissions(db, actor)
+    if JOBS_VIEW_ALL not in granted and JOBS_VIEW not in granted:
+        raise PermissionDenied(f"Missing permission {JOBS_VIEW}.")
+    job = _company_job(db, actor, job_id)
+    if not can_view_job(db, actor, job):
+        raise JobError("Job not found in this company.")
+    return job
+
+
 def get_job(db: Session, actor: TenantContext, *, job_id: UUID) -> Job:
-    # Drivers' own-job access arrives with assignments (step 4).
-    require_permission(db, actor, JOBS_VIEW_ALL)
-    return _company_job(db, actor, job_id)
+    return _readable_job(db, actor, job_id)
 
 
 def list_jobs(
@@ -532,16 +558,14 @@ def list_jobs(
 
 
 def get_job_vehicle(db: Session, actor: TenantContext, *, job_id: UUID) -> JobVehicle | None:
-    require_permission(db, actor, JOBS_VIEW_ALL)
-    job = _company_job(db, actor, job_id)
+    job = _readable_job(db, actor, job_id)
     return db.scalar(
         scope_to_company(select(JobVehicle).where(JobVehicle.job_id == job.id), JobVehicle, actor)
     )
 
 
 def job_history(db: Session, actor: TenantContext, *, job_id: UUID) -> list[JobEvent]:
-    require_permission(db, actor, JOBS_VIEW_ALL)
-    job = _company_job(db, actor, job_id)
+    job = _readable_job(db, actor, job_id)
     statement = select(JobEvent).where(JobEvent.job_id == job.id).order_by(JobEvent.seq)
     return list(db.scalars(scope_to_company(statement, JobEvent, actor)))
 
@@ -809,11 +833,22 @@ def add_job_note(db: Session, actor: TenantContext, *, job_id: UUID, note: str) 
 def _transition_facts(db: Session, actor: TenantContext, job: Job) -> TransitionFacts:
     """Facts for the state machine's guards.
 
-    Step 3 has no assignments (step 4), priced estimates (step 5) or per-customer-account
-    dispatch-without-quote settings (owner decision DD2) yet, so every fact is False and
-    those guards fail closed: in the service only hold, resume and cancel are reachable.
+    Assignment facts (``assignment_ready``, ``actor_is_assignee``) come from step 4.
+    Priced estimates (step 5) and per-customer-account dispatch-without-quote settings
+    (owner decision DD2) don't exist yet, so those stay False and their guards fail closed.
     """
-    return TransitionFacts()
+    from app.assignments import transition_facts
+
+    return transition_facts(db, actor, job)
+
+
+_ENDS_ASSIGNMENT = {
+    "complete": AssignmentEndReason.COMPLETED,
+    "cancel": AssignmentEndReason.CANCELLED,
+    "unable_to_service": AssignmentEndReason.UNABLE_TO_SERVICE,
+    "return_to_queue": AssignmentEndReason.RETURNED,
+    "decline": AssignmentEndReason.DECLINED,
+}
 
 
 def change_job_status(
@@ -924,6 +959,12 @@ def change_job_status(
                 reported_at=reported_at,
             )
             db.flush()
+            if transition.name in _ENDS_ASSIGNMENT:
+                # Same transaction: end the assignment, then promote the driver's next job.
+                from app.assignments import end_job_assignment
+
+                end_job_assignment(db, actor, job, _ENDS_ASSIGNMENT[transition.name])
+                db.flush()
     except IntegrityError as exc:
         # A concurrent retry with the same key committed first: replay or 409.
         if idempotency_key is None or "uq_job_event_idempotency" not in str(exc.orig):

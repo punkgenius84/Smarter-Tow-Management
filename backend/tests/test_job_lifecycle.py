@@ -194,7 +194,7 @@ def test_office_transitions_need_dispatch_permission() -> None:
         ("new", "quoted"),
         ("new", "on_hold"),
         ("new", "cancelled"),
-        ("dispatched", "new"),
+        ("accepted", "new"),  # dispatched → new by the assignee is a decline (tested below)
     ]:
         with pytest.raises(TransitionError) as exc:
             go("tow", status, target, dispatch=False)
@@ -281,3 +281,29 @@ def test_dispatcher_cannot_accept_on_behalf_of_driver(reason, update) -> None:
 def test_assigned_driver_accepts_explicitly() -> None:
     t = go("lockout", "dispatched", "accepted", dispatch=False, reason=None)
     assert (t.name, t.kind, t.on_behalf_of_driver) == ("accept", TransitionKind.FIELD, False)
+
+
+def test_assigned_driver_can_decline_before_accepting() -> None:
+    t = go("tow", "dispatched", "new", dispatch=False, reason="Truck's too far away")
+    assert (t.name, t.kind) == ("decline", TransitionKind.FIELD)
+
+
+@pytest.mark.parametrize("reason", [None, "  "])
+def test_decline_needs_reason(reason) -> None:
+    with pytest.raises(TransitionError) as exc:
+        go("tow", "dispatched", "new", dispatch=False, reason=reason)
+    assert exc.value.code == "reason_required"
+
+
+def test_decline_only_by_the_assignee_and_only_before_accepting() -> None:
+    not_assigned = TransitionFacts(**{**EVERYTHING.__dict__, "actor_is_assignee": False})
+    with pytest.raises(TransitionError) as exc:
+        go("tow", "dispatched", "new", dispatch=False, facts=not_assigned)
+    assert exc.value.code == "forbidden"
+    with pytest.raises(TransitionError) as exc:  # after accepting, only dispatch can return it
+        go("tow", "accepted", "new", dispatch=False)
+    assert exc.value.code == "forbidden"
+
+
+def test_dispatcher_returning_a_job_is_an_office_action() -> None:
+    assert go("tow", "dispatched", "new").name == "return_to_queue"
