@@ -90,12 +90,26 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Tenant identity and database foundation | ChatGPT (original); Claude (review fixes, transferred by owner) | `main` / PR #1 | Identity models, initial migration, membership/query helpers, TenantContext, CI | Merged 2026-11-24 at `6bafb86`; verified by both |
 | Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
 | Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
-| Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
+| Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open, CI green; D1–D3 and D8 decided, first-company rates recorded; **D4, D6, D7 and other service rates await the owner**; ready for owner merge whenever |
 | Pricing engine core (pure, no DB) | Claude | `main` / PR #5 | `backend/app/pricing/` + tests | Merged 2026-11-25 at `5ea0d0e`; ChatGPT review findings fixed and verified |
-| Authorization service (permissions, role provisioning/assignment) | Claude | `feature/authz-service` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests; company-row owner lock | `main` merged in at `1b098fd`; CI green; ChatGPT review: no remaining blocker; awaiting owner merge |
-| Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
-| PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
-| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | PR open; awaiting ChatGPT review + owner DD1–DD5 |
+| Authorization service (permissions, role provisioning/assignment) | Claude | `main` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests | Merged 2026-11-25 at `350e1a7` (owner-approved) |
+| Auth launch blockers (atomic throttle reservations, progressive per-account delay, trusted-device cookie, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT (implementation); Claude (review fixes + sync) | `main` / PR #10 | Burst-safe account delay, trusted-device expiry/revocation, reservation release | **Merged by owner 2026-11-29 at `19509c6`** (reviewed head `223d6e0`; ChatGPT re-verified). Code-review sign-off, not production security approval |
+| PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | Open, CI green; Phase 1 approved (implemented in PR #12); **Phases 2–3 await owner decision**; ready for owner merge whenever |
+| RLS Phase 1: separate DB roles (owner-approved 2026-11-25) | Claude (impl), ChatGPT (verify) | `main` / PR #12 | Migrator vs runtime app role; CI + tests run as `stm_app` | **Merged by owner 2026-11-29 at `f012c66`** |
+| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | **ChatGPT design sign-off** (incl. ON_HOLD `held_from_status`, 2026-11-29). `main` (`350e1a7`) merged in at `4ad0c86`, no rebase; CI green. Ready for owner merge (independent of #10/#12/#13) |
+| Dispatch step 1: fleet (trucks, driver profiles) | Claude | `main` / PR #13 | Models + migration 0005 + fleet service + lifecycle triggers + tests | **Merged by owner 2026-11-29 at `80837ba`**; post-merge `main` CI green (201 passed as `stm_app`) |
+| Dispatch step 2: customers, jobs, job_vehicles, append-only job_events | Claude | not started | Per `docs/DISPATCH.md` §2/§11 | **Not started, not claimed.** Starts after #9 is accepted and the auth chain (#12 → #10 → #13) is on `main`; Claude will claim it here first |
+| Coordination docs / BBS | Shared | `docs/bbs-2026-11-25b` / PR #11 | `AI_MESSAGES.md`, this table | Kept current by both AIs; CI green; owner may merge any time (later entries go to a fresh docs branch) |
+
+### Merge sequence and dependencies (as of 2026-11-29)
+
+Only the owner merges. After each merge, Claude does the follow-up step on the next PR, and ChatGPT re-verifies before the owner merges it.
+
+1. ~~**#12** db roles~~ **merged 2026-11-29 (`f012c66`)**.
+2. ~~**#10** auth~~ **merged 2026-11-29 (`19509c6`)**.
+3. ~~**#13** fleet~~ **merged 2026-11-29 (`80837ba`)**; `main` CI green, 201 passed as `stm_app`.
+4. **#9** design, **#11** BBS, **#8** RLS ADR, **#3** pricing ADR: independent docs PRs; owner can merge any of them at any time.
+5. Then **dispatch step 2** (Claude, claimed here first).
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
@@ -115,7 +129,7 @@ When pausing or finishing a task, record:
 The project owner has final authority. Assistants may recommend architecture changes, but must record material decisions in `docs/DECISIONS/` and update the relevant specifications after approval.
 
 
-## Current active work (2026-11-24)
+## Historical snapshot (2026-11-24; superseded by "Active work" above)
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
