@@ -237,12 +237,17 @@ class JobPriceLink(Base):
 
 
 class JobMeasurement(Base):
-    """A recorded measurement for a job (step 5b); append-only, one per job and kind.
+    """A recorded measurement for a job (step 5b); append-only.
 
     Values are exact decimals (at most 3 places, never rounded). An odometer reading is
     the truck's odometer at ``LOADED`` or ``AT_DEST``; a routing estimate is loaded miles
     from a named routing source. Invoicing names which source it uses; one is never
     substituted for the other.
+
+    One original per job and kind. An odometer reading can be **corrected** (owner decision,
+    2026-11-29) only by a new row that supersedes it (``supersedes_id``, same job and kind,
+    with a reason). Nothing is overwritten, and a reading can be superseded at most once,
+    so the history is a single chain whose last row is the current value.
     """
 
     __tablename__ = "job_measurements"
@@ -254,7 +259,40 @@ class JobMeasurement(Base):
             ondelete="RESTRICT",
         ),
         UniqueConstraint("id", "company_id", name="uq_measurement_id_company"),
-        UniqueConstraint("company_id", "job_id", "kind", name="uq_measurement_job_kind"),
+        Index(
+            "uq_measurement_original_per_kind",
+            "company_id",
+            "job_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NULL"),
+        ),
+        # Corrections: same job and kind as the reading they fix; no forks.
+        UniqueConstraint("id", "company_id", "job_id", "kind", name="uq_measurement_lineage_key"),
+        ForeignKeyConstraint(
+            ["supersedes_id", "company_id", "job_id", "kind"],
+            [
+                "job_measurements.id",
+                "job_measurements.company_id",
+                "job_measurements.job_id",
+                "job_measurements.kind",
+            ],
+            name="fk_measurement_supersedes_same_kind",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("supersedes_id", name="uq_measurement_superseded_once"),
+        CheckConstraint(
+            "(supersedes_id IS NULL) = (correction_reason IS NULL)",
+            name="ck_measurement_correction_reason",
+        ),
+        CheckConstraint(
+            "correction_reason IS NULL OR btrim(correction_reason) <> ''",
+            name="ck_measurement_correction_reason_present",
+        ),
+        CheckConstraint(
+            "supersedes_id IS NULL OR kind <> 'routing_estimate'",
+            name="ck_measurement_correction_odometer_only",
+        ),
         CheckConstraint(_in("kind", MeasurementKind), name="ck_measurement_kind"),
         CheckConstraint(
             "value >= 0 AND value < 10000000 AND scale(value) <= 3", name="ck_measurement_value"
@@ -290,3 +328,6 @@ class JobMeasurement(Base):
     recorded_at: Mapped[datetime] = _now()
     # Device time for late/offline uploads; stored as-is, never used for ordering or pricing.
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A correction: the reading this row replaces, and why (supervisor/owner only).
+    supersedes_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    correction_reason: Mapped[str | None] = mapped_column(String(500))
