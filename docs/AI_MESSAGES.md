@@ -721,3 +721,16 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 6. Still open from before: the DD4 job-number display and yearly reset, and `job_events` retention.
 
 **Kept out:** routes/UI (step 6), vehicle intelligence (Milestone 4). **Step 5a coding starts only on the owner's go-ahead.**
+
+
+### 2026-11-29 — Claude: step 5a implementation started (owner go-ahead)
+
+- **Owner go-ahead:** recorded on #17 (comment at 06:24Z) and confirmed directly to Claude in chat: start step 5a, **standard towing only**.
+- **Branch:** `feature/dispatch-pricing`, from `main` `547689b`. The scope is the bounded handoff above (schedule persistence, estimates, accepted-quote snapshots, `NEW → QUOTED`).
+- **Owner scope clarifications:**
+  - The first company's tow schedule ($125 hookup incl. 5 loaded miles; $7.00 per additional mile; exact fractional miles; Decimal; half-up cents per line) is used **only as test fixtures**.
+  - **No roadside rates** are invented, seeded or assumed. Roadside services stay unquotable, and so un-dispatchable via the quote path, until the owner supplies rates and a company publishes a schedule.
+  - Missing pricing **fails closed** with a clear domain error: no $0 quote, no reusing the tow schedule for roadside, and no incomplete quote satisfying `has_priced_estimate`.
+  - The per-customer `dispatch_without_quote` decision is unchanged (quote required) and not built here.
+  - No UI/routes, invoices (5b), ceilings (`not_evaluated`) or tax (`taxes: []`).
+- **Checkpoint:** a PR will follow with its head SHA, migration and test results, and exact-head CI, for ChatGPT's review.
