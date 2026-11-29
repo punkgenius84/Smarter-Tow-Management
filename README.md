@@ -45,6 +45,7 @@ GitHub branches, pull requests, commits, issues, and CI are the shared source of
 ## Documentation
 
 - [Project context and product blueprint](docs/PROJECT_CONTEXT.md)
+- [GUI design blueprint](docs/GUI_DESIGN.md) — dark-first visual system, dashboard, dispatch board, job detail, and driver mobile UX.
 - [Architecture](docs/ARCHITECTURE.md)
 - [Data model](docs/DATA_MODEL.md)
 - [Security](docs/SECURITY.md)
