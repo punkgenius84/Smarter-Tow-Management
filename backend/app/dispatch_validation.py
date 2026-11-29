@@ -22,6 +22,9 @@ _WEIGHTS = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
 _VIN_SHAPE = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 _E164 = re.compile(r"^\+[1-9][0-9]{6,14}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Digits plus ordinary phone punctuation; anything else is rejected, never stripped.
+_PHONE_CHARS = re.compile(r"^\+?[0-9\s().\-]+$")
+_EXTENSION = re.compile(r"(?i)(?:\bext(?:ension)?\b|\bx\s*\d|#)")
 
 
 class InvalidValue(ValueError):
@@ -48,8 +51,18 @@ def vin_check_digit_ok(vin: str) -> bool:
 
 
 def normalize_phone(raw: str) -> str:
-    """Return E.164. Bare 10-digit (or 1 + 10-digit) numbers are read as NANP (US/Canada)."""
+    """Return E.164. Bare 10-digit (or 1 + 10-digit) numbers are read as NANP (US/Canada).
+
+    Only digits, spaces, ``( ) . -`` and a leading ``+`` are accepted. Letters are rejected
+    rather than silently dropped, and extensions get their own message (not supported yet).
+    """
     text = raw.strip()
+    if _EXTENSION.search(text):
+        raise InvalidValue("Phone extensions aren't supported yet; enter the main number only.")
+    if not _PHONE_CHARS.match(text):
+        raise InvalidValue(
+            "A phone number can only contain digits, spaces, ( ) . - and a leading +."
+        )
     digits = re.sub(r"\D", "", text)
     if text.startswith("+"):
         candidate = f"+{digits}"

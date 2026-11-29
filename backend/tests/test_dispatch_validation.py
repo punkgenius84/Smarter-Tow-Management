@@ -87,3 +87,39 @@ def test_email() -> None:
     for bad in ("pat", "pat@", "@example.com", "pat@example", "a b@c.d"):
         with pytest.raises(InvalidValue):
             normalize_email(bad)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "352-555-0142 cell",  # used to be accepted with the word silently dropped
+        "call 352 555 0142",
+        "+44 20 7946 0958 mobile",
+        "1-800-FLOWERS",
+        "352555O142",  # letter O for zero
+        "352/555/0142",
+        "+1 352 555 0142 +",
+        "",
+    ],
+)
+def test_phone_letters_and_odd_characters_rejected(raw: str) -> None:
+    with pytest.raises(InvalidValue, match="only contain digits"):
+        normalize_phone(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "352-555-0142 x12",
+        "352-555-0142 X 12",
+        "352-555-0142 ext 3",
+        "352-555-0142 ext. 3",
+        "352-555-0142 extension 3",
+        "352-555-0142 #12",
+        "+1 352 555 0142 x9",
+        "+44 20 7946 0958 ext",
+    ],
+)
+def test_phone_extensions_get_a_clear_message(raw: str) -> None:
+    with pytest.raises(InvalidValue, match="extensions aren't supported"):
+        normalize_phone(raw)
