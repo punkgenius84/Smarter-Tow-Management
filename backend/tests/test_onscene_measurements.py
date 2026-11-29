@@ -20,7 +20,7 @@ from app.job_invoicing import (
     verify_invoice,
 )
 from app.job_pricing import PricingUnavailable
-from app.jobs import JobConflict, JobError
+from app.jobs import JobConflict, JobError, JobNotFound
 from app.pricing.snapshot import SnapshotMismatch
 from app.pricing_models import JobMeasurement
 from app.rate_sheets import apply_rate_sheet
@@ -93,8 +93,8 @@ def test_driver_reports_in_the_app(db, shop, big_jays) -> None:
     )
     with pytest.raises(JobError, match="reports for themselves"):
         report(db, driver, job, "skates_dollies", "1", reported_by_user_id=shop.disp.user_id)
-    with pytest.raises(PermissionDenied, match="active driver"):
-        report(db, shop.driver_ctx[1], job, "skates_dollies", "1")  # not their job
+    with pytest.raises(JobNotFound):  # not their job: not even visible
+        report(db, shop.driver_ctx[1], job, "skates_dollies", "1")
     with pytest.raises(PermissionDenied, match="active driver"):
         report(db, shop.disp, job, "skates_dollies", "1")  # dispatch can't pose as the app
 
@@ -133,7 +133,7 @@ def test_dispatch_relays_the_driver_with_both_people_recorded(db, shop, big_jays
 
 def test_reports_follow_the_job_stage(db, shop, big_jays) -> None:
     job = completed(db, shop, actuals=None)
-    with pytest.raises(PermissionDenied):  # the driver's assignment ended at completion
+    with pytest.raises(JobNotFound):  # the driver's assignment ended at completion
         report(db, shop.driver_ctx[0], job, "winch_feet", "0")
     row = report(
         db,

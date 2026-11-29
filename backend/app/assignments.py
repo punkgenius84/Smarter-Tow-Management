@@ -48,6 +48,7 @@ from app.jobs import (
     IdempotencyConflict,
     JobConflict,
     JobError,
+    JobNotFound,
     _company_job,
     _event,
     _request_hash,
@@ -79,7 +80,7 @@ def _company_driver(db: Session, actor: TenantContext, driver_id: Any, *, lock: 
     statement = scope_to_company(select(Driver).where(Driver.id == did), Driver, actor)
     driver = db.scalar(statement.with_for_update() if lock else statement)
     if driver is None:
-        raise JobError("Driver not found in this company.")
+        raise JobNotFound("Driver not found in this company.")
     return driver
 
 
@@ -88,7 +89,7 @@ def _company_truck(db: Session, actor: TenantContext, truck_id: Any, *, lock: bo
     statement = scope_to_company(select(Truck).where(Truck.id == tid), Truck, actor)
     truck = db.scalar(statement.with_for_update() if lock else statement)
     if truck is None:
-        raise JobError("Truck not found in this company.")
+        raise JobNotFound("Truck not found in this company.")
     return truck
 
 
@@ -425,7 +426,7 @@ def activate_assignment(
         scope_to_company(select(JobAssignment).where(JobAssignment.id == aid), JobAssignment, actor)
     )
     if found is None:
-        raise JobError("Assignment not found in this company.")
+        raise JobNotFound("Assignment not found in this company.")
     job = _company_job(db, actor, found.job_id, lock=True)
     driver = _company_driver(db, actor, found.driver_id, lock=True)
     db.refresh(found)

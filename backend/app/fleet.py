@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.authz import require_permission
+from app.errors import NotFound
 from app.fleet_models import (
     Driver,
     DutyStatus,
@@ -35,6 +36,10 @@ FLEET_MANAGE = "fleet.manage"
 
 class FleetError(ValueError):
     """Invalid fleet request (not found in this company, duplicate, bad value)."""
+
+
+class FleetNotFound(FleetError, NotFound):
+    """The row isn't in this company: one answer for missing and other tenants' rows."""
 
 
 def _audit(db: Session, actor: TenantContext, action: str, target_type: str, target_id, **details):
@@ -109,7 +114,7 @@ def create_truck(
 def _company_truck(db: Session, actor: TenantContext, truck_id: UUID) -> Truck:
     truck = db.scalar(scope_to_company(select(Truck).where(Truck.id == truck_id), Truck, actor))
     if truck is None:
-        raise FleetError("Truck not found in this company.")
+        raise FleetNotFound("Truck not found in this company.")
     return truck
 
 
@@ -163,7 +168,7 @@ def create_driver_profile(
         ).with_for_update()
     )
     if membership is None:
-        raise FleetError("Membership not found in this company.")
+        raise FleetNotFound("Membership not found in this company.")
     if membership.status != MembershipStatus.ACTIVE.value:
         # Invited (not yet accepted), suspended and removed staff can't be provisioned as
         # operational drivers; same active-membership boundary as TenantContext.
@@ -195,7 +200,7 @@ def _company_driver(db: Session, actor: TenantContext, driver_id: UUID) -> Drive
         scope_to_company(select(Driver).where(Driver.id == driver_id), Driver, actor)
     )
     if driver is None:
-        raise FleetError("Driver not found in this company.")
+        raise FleetNotFound("Driver not found in this company.")
     return driver
 
 

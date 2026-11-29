@@ -26,6 +26,8 @@ Protect tenant confidentiality, operational integrity, financial accuracy, vehic
 - Audit privileged support access and provide no invisible cross-tenant browsing.
 - Add automated negative tests: Tenant A cannot read, modify, enumerate, export, or subscribe to Tenant B resources.
 
+The dispatch API (step 6A) applies this per request: the company comes from the URL path, an active membership is resolved for every request, and only then is a `TenantContext` built. Drivers get the same "not found" for writes to jobs that aren't theirs as they do for reads. See [API.md](API.md) §1–3.
+
 PostgreSQL Row-Level Security may be used as defense in depth after connection-pool and transaction-context behavior is carefully designed and tested.
 
 ## 4. Data protection

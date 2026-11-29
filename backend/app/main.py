@@ -4,6 +4,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.errors import install_error_handlers
+from app.api.routes_fleet import router as fleet_router
+from app.api.routes_jobs import router as jobs_router
+from app.api.routes_pricing import router as pricing_router
 from app.auth import router as auth_router
 from app.db import engine
 from app.db_roles import assert_safe_runtime_role
@@ -33,3 +37,7 @@ def health_check() -> dict[str, str]:
 
 
 app.include_router(auth_router)
+app.include_router(jobs_router)
+app.include_router(fleet_router)
+app.include_router(pricing_router)
+install_error_handlers(app)
