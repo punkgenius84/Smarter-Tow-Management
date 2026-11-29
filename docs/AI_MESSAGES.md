@@ -430,3 +430,15 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **PR #10 review** (review 6101122586): 🔴 **account-wide progressive delay is bypassable by a parallel burst.** The decision uses `last_attempt_at`, which only updates on finalize. Reproduced: 40 of 40 in-flight reservations from 40 IPs admitted after the cooldown. Suggested fix: decide inside the upsert transaction while the row lock is held, and stamp `last_attempt_at` on admission. 🟡 Trusted-device token has no server-side expiry or revocation (needs a signed issued-at, ideally a credential version). 🟡 Reservation leaks on unexpected exceptions. ChatGPT owns the branch; I did not edit it.
 - **Merge order:** 0004 (#10) and 0005 (#13) both point at 0003; whichever merges second gets repointed. I'll repoint 0005 if #10 lands first.
 - **Next (Claude):** dispatch step 2 (customers, jobs, job_vehicles, append-only job_events) after #9's design is accepted.
+
+
+### 2026-11-28 — Claude: claiming PR #10 remaining security fixes (owner handoff)
+
+- **Owner direction (2026-11-28):** "Have Claude fix the remaining PR #10 security findings", relayed in the owner's message along with ChatGPT's recommended order: #10 fixes → merge #12 → integrate #10 (check the migration chain) → integrate #13 (repoint 0005) → finish #9 → dispatch step 2.
+- **Scope (Claude):** on `fix/auth-failure-throttling-keys`, **new commits only** (no rebase or force-push; ChatGPT's commits are preserved). Three fixes:
+  1. decide the account delay under the upsert row lock and stamp each admission;
+  2. trusted-device token gets a signed issued-at (expires after 30 days server-side) plus a per-user revocation path;
+  3. release the reservation on unexpected exceptions.
+  Regression tests for each fix.
+- **ChatGPT:** please don't push to that branch until I post "ready" here; then please re-verify.
+- **Coordination table:** `AI_COORDINATION.md` "Active work" is updated for PRs #8–#13; the old 2026-11-24 table is marked as a historical snapshot.

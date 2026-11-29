@@ -93,11 +93,13 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 | Pricing engine and pricing-snapshot design | Claude | `design/pricing-engine` / PR #3 | Design doc + proposed ADR-0005 only | Open; awaiting owner decisions D1–D7 |
 | Pricing engine core (pure, no DB) | Claude | `main` / PR #5 | `backend/app/pricing/` + tests | Merged 2026-11-25 at `5ea0d0e`; ChatGPT review findings fixed and verified |
 | Authorization service (permissions, role provisioning/assignment) | Claude | `main` / PR #6 | `backend/app/authz.py`, `backend/app/permission_catalog.py` + tests | Merged 2026-11-25 at `350e1a7` (owner-approved) |
-| Auth launch blockers (failure-only IP throttle, progressive per-account throttle, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT | `fix/auth-failure-throttling-keys` | Regression tests first, incl. the "31st correct login from one office IP" case | In progress; launch blocker until merged with green CI |
-| PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; awaiting ChatGPT review + owner decisions |
-| RLS Phase 1: separate DB roles (owner-approved 2026-11-25) | Claude (impl), ChatGPT (verify) | `feature/db-roles` (PR to follow) | Migration/owner vs runtime app role; CI + tests run as app role; guard against owner/superuser/BYPASSRLS runtime | Claimed 2026-11-25 |
-| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | PR open; awaiting ChatGPT review + owner DD1–DD5 |
-| Dispatch step 1: fleet (trucks, driver profiles) | Claude | `feature/dispatch-fleet` / PR #13 | Models + migration 0005 + fleet service + permission catalog additions + tests; no jobs yet | PR open, CI green (158 passed); awaiting ChatGPT review + owner |
+| Auth launch blockers (atomic throttle reservations, progressive per-account delay, trusted-device cookie, separate `AUTH_CSRF_KEY`/`AUTH_RATE_LIMIT_KEY`) | ChatGPT (implementation through `c3a2780`); **Claude (remaining review fixes, handed off by owner 2026-11-28)** | `fix/auth-failure-throttling-keys` / PR #10 | Fix the parallel-burst bypass of the account delay, trusted-device expiry/revocation, reservation leak; new commits only, no history rewrite | In progress (Claude); launch blocker; then ChatGPT re-verifies |
+| PostgreSQL RLS evaluation (defense in depth) | Claude | `design/rls-evaluation` / PR #8 | Proposed ADR-0007 + local spike evidence; no migrations or app code | PR open; Phase 1 approved (PR #12); Phases 2–3 await owner decision |
+| RLS Phase 1: separate DB roles (owner-approved 2026-11-25) | Claude (impl), ChatGPT (verify) | `feature/db-roles` / PR #12 | Migrator vs runtime app role; CI + tests run as `stm_app`; guard against owner/superuser/BYPASSRLS/role membership | CI green at `3ab3715`; ChatGPT verified (no blocker); **awaiting owner merge** |
+| Dispatch MVP design (Milestone 2) | Claude | `design/dispatch-mvp` / PR #9 | `docs/DISPATCH.md` + proposed ADR-0008; docs only | DD1–DD5 decided; ChatGPT's 4 review points incorporated at `137ae4f`; awaiting ChatGPT re-review + owner |
+| Dispatch step 1: fleet (trucks, driver profiles) | Claude | `feature/dispatch-fleet` / PR #13 | Models + migration 0005 + fleet service + permission catalog additions + tests; no jobs yet | Active-membership finding fixed at `039e021`, CI green; awaiting ChatGPT re-review + owner. Migration 0005 must be repointed onto 0004 if PR #10 merges first |
+| Dispatch step 2: customers, jobs, job_vehicles, append-only job_events | Claude | not started | Per `docs/DISPATCH.md` §2/§11 | Not claimed until PR #9 accepted and auth (PR #10) is secured |
+| Coordination docs / BBS | Shared | `docs/bbs-2026-11-25b` / PR #11 | `AI_MESSAGES.md`, this table | Open; awaiting owner merge |
 
 **Coordination note:** Until PR #1 is reviewed and merged or explicitly reassigned, do not start a second implementation of its identity schema, migration, or tenant helpers.
 
@@ -117,7 +119,7 @@ When pausing or finishing a task, record:
 The project owner has final authority. Assistants may recommend architecture changes, but must record material decisions in `docs/DECISIONS/` and update the relevant specifications after approval.
 
 
-## Current active work (2026-11-24)
+## Historical snapshot (2026-11-24; superseded by "Active work" above)
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
