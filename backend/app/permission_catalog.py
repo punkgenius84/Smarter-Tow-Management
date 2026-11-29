@@ -46,6 +46,9 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     PermissionDef("jobs.create", C, "Create service calls and jobs"),
     PermissionDef("jobs.dispatch", C, "Assign drivers and trucks to jobs"),
     PermissionDef("jobs.update_status", C, "Update job status"),
+    PermissionDef("jobs.edit", C, "Correct job details and vehicle (recorded in job history)"),
+    PermissionDef("customers.view", C, "View customers and their contacts"),
+    PermissionDef("customers.manage", C, "Add and edit customers and their contacts"),
     # Fleet (docs/DISPATCH.md §2)
     PermissionDef("fleet.view", C, "View trucks and driver profiles"),
     PermissionDef("fleet.manage", C, "Add and edit trucks and driver profiles"),
@@ -81,8 +84,8 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         "Takes calls, prices jobs, and dispatches drivers",
         frozenset({
             "company.members.view", "jobs.view", "jobs.view_all", "jobs.create",
-            "jobs.dispatch", "jobs.update_status", "fleet.view", "pricing.schedule.view",
-            "pricing.quote.create",
+            "jobs.dispatch", "jobs.update_status", "jobs.edit", "customers.view",
+            "customers.manage", "fleet.view", "pricing.schedule.view", "pricing.quote.create",
         }),
     ),
     RoleTemplateDef(
@@ -96,7 +99,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         "Billing",
         "Invoices, credits, and adjustments",
         frozenset({
-            "jobs.view", "pricing.schedule.view", "pricing.quote.adjust",
+            "jobs.view", "customers.view", "pricing.schedule.view", "pricing.quote.adjust",
             "pricing.invoice.issue", "pricing.invoice.credit", "audit.view",
         }),
     ),

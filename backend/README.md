@@ -90,3 +90,34 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 ## Fleet (dispatch step 1)
 
 `app/fleet.py` with models in `app/fleet_models.py` (migration `0005_dispatch_fleet`): trucks (unit number unique per company, class, body type, winch/dollies/go-jacks/low-clearance capabilities, max tow weight, status) and driver profiles (one per company membership; Florida license class A/B/C/E; which truck classes they can operate; on/off duty). Every function takes a `TenantContext`, requires `fleet.view` / `fleet.manage` (drivers may change only their **own** duty status), returns "not found in this company" for other tenants' rows, and writes audit events. Composite foreign keys make PostgreSQL reject a driver profile pointing at another company's member. New permissions: `fleet.view`, `fleet.manage`, `jobs.view_all` (dispatcher template gains `fleet.view` + `jobs.view_all`).
+
+## Jobs (dispatch step 2)
+
+`app/jobs.py`, with models in `app/job_models.py` (migration `0006_dispatch_jobs`), covers customers and contacts, jobs, the vehicle on each job, and the append-only job history (`job_events`). Same rules as fleet: every function takes a `TenantContext`, checks a permission, pins queries to the company, and answers "not found in this company" for other tenants' rows. Composite foreign keys make PostgreSQL reject a job that points at another company's customer, or a vehicle or event attached to another company's job.
+
+- **Customers and contacts:**
+  - Customer types: individual, commercial, agency, motor club.
+  - Phones are stored as E.164. Bare 10-digit numbers are read as US/Canada.
+  - Emails are stored lower-cased.
+  - An SMS-consent flag is recorded, but nothing sends SMS yet (Milestone 6).
+  - Audit events keep IDs and counts, not contact details.
+- **Jobs:**
+  - Numbered per company (1, 2, 3, …) under a counter row lock.
+  - Fields: source, service type, tow authority (required for tow, transport and accident recovery), urgency, customer and billing customer, pickup and destination with optional coordinates, and requested time.
+  - Jobs are created `new`. Status changes come in step 3 and assignments in step 4. The `held_from_status` and `version` columns and their CHECKs are already in place.
+- **Vehicle:** one per job.
+  - The VIN is validated for shape and for the North American check digit. A VIN that fails the check digit can be accepted on purpose; it's then flagged `vin_check_digit_overridden`, since some non-North American VINs have none.
+  - Also recorded: year, make, model, color, plate and state, drivable, keys, and condition notes.
+  - No clearance or vehicle-intelligence data yet (Milestone 4).
+- **History:** `job_events` records every change in the same transaction.
+  - Corrections record old and new values plus a reason. A reason is required once a job is past `new`/`quoted`.
+  - Closed jobs can't be edited.
+  - Notes append without changing the job.
+  - Append-only is enforced twice: by a trigger that also blocks admins, and by `db_roles` granting the app role SELECT/INSERT only.
+- **Concurrency:**
+  - Edits take `expected_version` and raise `JobConflict` when it's stale.
+  - `create_job(idempotency_key=...)` stores the actor and a canonical request hash. A matching retry, even a concurrent one, returns the original job. A different request with the same key raises `IdempotencyConflict`.
+  - A rejected request doesn't use up its key.
+- **New permissions:** `jobs.edit`, `customers.view`, `customers.manage`.
+  - The dispatcher template gains all three; billing gains `customers.view`.
+  - Existing companies' roles are copied from templates when the company is provisioned, so they need re-provisioning to pick these up.
