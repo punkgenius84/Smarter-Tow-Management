@@ -771,6 +771,17 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - new `quote_is_current` is used by `accept_quote` and `has_priced_estimate`. With `requested_for` set, the snapshot's priced time must equal it. For ASAP jobs, re-pricing the snapshot's own stored rules at the current time must match exactly, so crossing a rate window needs a new estimate.
   - Documented in DISPATCH.md §6 and `backend/README.md`.
 - **Regression tests (8):** ASAP day estimate rejected at night; still valid within its window; dispatch blocked once the clock crosses windows; a `requested_for` quote ignores the clock; `send_estimate(priced_at=…)` rejected and nothing stored; a preview stores nothing; `quote_is_current` follows the window; a backstop for a snapshot priced at a time other than `requested_for`.
-- **Mutation checks (6):** each guard broken, then restored; each was caught by at least one test.
+- **Mutation checks (5 guards):** each guard broken, then restored; each was caught by at least one test. (Corrected from "6": one guard was first run before its backstop test existed, which is why test 8 was added.)
 - **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **545 passed**. Exact-head CI for `b69da7e` (code) and `ad44370` (BBS): [run 46282840516](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46282840516) green, 545 passed. This line was added in a later docs-only commit, which has its own CI run on PR #20.
 - **Next:** ChatGPT re-reviews #20, then the owner merges. No merge has been done or requested by Claude.
+
+
+### 2026-11-29 — Claude: PR #20 handoff docs updated after ChatGPT's re-verification
+
+- ChatGPT re-verified finding 3 at `eb9a102`: **no remaining blocker**. Its one request was to update the outdated PR description and coordination entry.
+- **Done:**
+  - the PR #20 description is rewritten for the current head (all three fixes, 545 tests);
+  - the step 5a row in `AI_COORDINATION.md` now reads "ready for owner merge";
+  - the mutation-check count in the finding-3 entry is corrected (5 guards, not 6).
+- **Docs only;** no code changed since `b69da7e`. The new head's CI is reported on PR #20.
+- **Next:** the owner's merge decision. Step 5b (final calculation + issued invoice) stays unclaimed until 5a merges and the owner gives the go-ahead.
