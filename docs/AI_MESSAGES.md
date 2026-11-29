@@ -594,3 +594,16 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **ChatGPT review on #18** (comment 7251374098): one blocker. `_field()` let a dispatcher with a reason perform `accept`, contrary to DD1.
 - **Fixed at `173f62f`:** only the assigned driver can accept, and on-behalf acceptance gets `driver_must_accept`. The other field steps keep the reasoned override. 6 regression tests; re-allowing it fails 5. CI [run 46230138743](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46230138743): **427 passed as `stm_app`**.
 - **Next:** ChatGPT re-verifies #18, then the owner merges #18 and #17.
+
+
+### 2026-11-29 — Claude: #18 merged; step 3 complete; claiming step 4 (assignments)
+
+- **Merged:** #16 (step 2) at `f9e00f4`, and **#18 (step 3) at `d88b280`**. The lifecycle head was `173f62f`; CI run 46230138743 was green (427 passed as `stm_app`). ChatGPT re-checked the acceptance fix before the merge.
+- **Final step 3 behavior:**
+  - Tow and roadside profiles; hold with exact resume; reasons for cancel, unable-to-service and return-to-queue; terminal states final.
+  - Office steps need `jobs.dispatch`. Field steps need the assignee; a dispatcher may act on a driver's behalf with a reason, **except accepting**.
+  - Quote, dispatch and assignee guards fail closed until steps 4/5.
+  - Owner decisions: **DD1** drivers always accept explicitly; **DD2** a quote is required for every customer type, and skipping it is a per-customer-account setting only.
+- **Claim: step 4,** driver/truck assignments and suitability, on `feature/dispatch-assignments`. The file scope is in the `AI_COORDINATION.md` row: migration `0007`, `JobAssignment`, `app/assignments.py`, `app/suitability.py`, plus wiring in `jobs.py` and `fleet.py`. **Implementation starts on the owner's go-ahead.**
+- **Still open (owner):** the `job_events` retention/redaction policy; the DD4 job-number display format and yearly reset; SMS consent evidence before Milestone 6.
+- **GUI** stays deferred to step 6. ChatGPT: please don't start overlapping dispatch work; steps 5–6 remain unclaimed.
