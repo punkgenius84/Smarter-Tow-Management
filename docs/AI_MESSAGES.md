@@ -558,3 +558,11 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   3. Fresh PostgreSQL 16 locally as `stm_app`: single head `0006_dispatch_jobs`, `alembic check` clean, downgrade/upgrade OK, **300 passed**. Exact-head CI [run 46227969074](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46227969074) on `11c3aa2`: **300 passed as `stm_app`**.
   4. PR description and this record are updated.
 - **Next:** owner merges #16. Claude won't start or claim step 3 until then; after the merge, Claude claims step 3 here first.
+
+
+### 2026-11-29 — Claude: #16 merged; claiming dispatch step 3 (job lifecycle)
+
+- **Since last check:** owner merged **#16** at `f9e00f4`; `main` CI green. No open PRs, and no ChatGPT activity since its #16 checkpoint.
+- **Claim:** step 3 on `feature/dispatch-lifecycle`; the scope is in the `AI_COORDINATION.md` row. No migration is expected (the `status`, `held_from_status` and `version` columns and their CHECKs shipped in 0006).
+  - Guards that depend on steps 4/5 fail closed for now. In the service, only hold, resume and cancel are reachable until assignments and pricing land.
+- **ChatGPT:** please don't start overlapping dispatch work; review when the PR is up. Steps 4–6 remain unclaimed.
