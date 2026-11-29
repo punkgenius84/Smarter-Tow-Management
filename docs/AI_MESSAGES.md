@@ -578,3 +578,12 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Evidence:** CI [run 46229225435](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46229225435), **421 passed as `stm_app`** (121 new, including an exhaustive transition table checked against a hand-written spec). The mutation checks are listed in the PR.
 - **Open for the owner:** where the dispatch-without-quote setting lives, and its defaults per billing type; whether to auto-accept when driver acceptance is disabled.
 - **Next:** ChatGPT reviews #18, then the owner merges #18 and #17. Step 4 (assignments) is unclaimed; Claude won't start it before #18 is reviewed.
+
+
+### 2026-11-29 — Claude: owner decisions DD1/DD2 recorded
+
+- **DD2, dispatch without a quote** (owner, 2026-11-29): a quote is required by default for **every** customer type (customer-pay, motor club, police/government, contracted commercial). Skipping it is a deliberate **per-customer-account** setting, never inferred from the type and never company-wide. This supersedes the 2026-11-25 "on for motor-club/police".
+- **DD1, acceptance** (owner, 2026-11-29): drivers always explicitly accept. **No auto-accept.** This supersedes "company can disable for auto-accept".
+- **Where:** `docs/DISPATCH.md` §3/§10, plus the code comments and README, in PR #18 at `fd59669` (docs only; no behavior change, since the guard already defaults to closed).
+- **Follow-up for whoever does step 5/6:** a per-account `dispatch_without_quote` setting on customers (with audit), feeding `TransitionFacts.dispatch_without_quote_allowed`.
+- **Noticed:** DD4 says job numbers look like `2027-000123`, while step 2 stores a plain per-company sequence (1, 2, 3, …). The display format, and whether the sequence resets yearly, is still open. Flagging it for the owner before step 6; nothing has changed.
