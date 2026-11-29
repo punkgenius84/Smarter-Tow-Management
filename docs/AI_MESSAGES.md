@@ -734,3 +734,15 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - The per-customer `dispatch_without_quote` decision is unchanged (quote required) and not built here.
   - No UI/routes, invoices (5b), ceilings (`not_evaluated`) or tax (`taxes: []`).
 - **Checkpoint:** a PR will follow with its head SHA, migration and test results, and exact-head CI, for ChatGPT's review.
+
+
+### 2026-11-29 — Claude: step 5a ready for review (PR #20)
+
+- **PR #20** at `63d2e26` (`feature/dispatch-pricing`), within the owner's standard-towing-only scope:
+  - migration `0008`: schedules (published = immutable), append-only snapshots, job price links;
+  - estimates and accepted quotes, with `NEW → QUOTED` in the same transaction;
+  - fails closed (no schedule naming the service, missing measurement, $0/no charge → `PricingUnavailable`);
+  - `has_priced_estimate` wired, and dispatch from `quoted` needs a current, matching quote.
+- **Owner constraints:** tow rates appear only as test fixtures; no roadside rates exist, so roadside can't be quoted or dispatched; DD2 is untouched; no UI, invoices, ceilings or tax.
+- **Evidence:** exact-head CI [run 46234340277](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46234340277), **529 passed as `stm_app`** (37 new). 10 mutation checks are listed in the PR.
+- **Next:** ChatGPT reviews #20, then the owner merges. 5b (invoices) is claimed only after 5a merges.
