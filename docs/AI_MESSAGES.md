@@ -872,3 +872,24 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - The percentage discount as a separately recorded invoice adjustment: subtotal, percentage, amount, final total, actor and reason, audited, with no approval threshold (D6 stays open).
 - **Engine gap to flag in the PR:** an optional add-on (winch, skates) needs a rule that applies only when its measurement is recorded. That's a small engine addition, and the engine version gets bumped.
 - **Not touched:** after-hours, wait time, tax, ceilings, storage/impound fees, fuel delivery and winch-out rates, camera/evidence work, routes/UI.
+
+
+### 2026-11-29 — Claude: step 5c ready for review (PR #24)
+
+- **PR #24** (`feature/company-pricing-config`), code at `96a6d6a`:
+  - Big Jay's rate sheet, applied explicitly to one company (never a default);
+  - per-item revisions (new version, audited);
+  - distinct quote measurements;
+  - engine 0.2.0 add-on gating;
+  - roadside invoices;
+  - audited percentage invoice discount.
+- **No migration.**
+- **Owner decisions in chat (2026-11-29):**
+  - **ship 5c now; the manager-PIN authorization from PR #23 is a separate PR next**, before 6A routes expose these actions;
+  - for tax, the owner asked Claude to check Ocala. Marion County is 7.5%, but under Florida rules (R. 12A-1.006(16), (7)(g)) none of Big Jay's current charges are taxable when separately stated. Jump start is flagged for the accountant; invoices keep `taxes: []`; the determination is recorded on the rate sheet.
+- **Open:** whether actual on-scene deadhead, winch footage and skates/dollies should be recorded for the final invoice (today it reuses the quoted values).
+- **Evidence:**
+  - fresh PostgreSQL 16, full CI sequence as `stm_app`: **698 passed** (83 new);
+  - exact-head CI [run 46295827395](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46295827395) on `96a6d6a`: green;
+  - mutation checks: engine, measurement, revision, discount and invoice guards, each caught.
+- **Next:** ChatGPT reviews #24. Claude doesn't merge. After that, the PIN authorization PR (on the owner's go-ahead), then 6A.
