@@ -6,8 +6,10 @@ missing rows and other companies' rows. Functions flush but never commit.
 
 Job history is the append-only ``job_events`` table (docs/DISPATCH.md §2). Every change to
 a job writes exactly one event in the same transaction; corrections record old and new
-values and never overwrite history. Status transitions (step 3) and assignments (step 4)
-are not implemented here: jobs are created ``new`` and stay there.
+values and never overwrite history. Status changes go through ``change_job_status``, which
+applies the pure state machine in ``app.job_lifecycle`` (step 3). Assignments (step 4) and
+pricing (step 5) will supply the facts its dispatch/quote/assignee guards need; until then
+those guards fail closed.
 
 Idempotency (DISPATCH.md §5): a job created with an ``idempotency_key`` stores the key, the
 actor and a canonical request hash on its ``job_created`` event. Retrying the same request
@@ -31,7 +33,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.authz import require_permission
+from app.authz import PermissionDenied, effective_permissions, require_permission
 from app.dispatch_validation import (
     InvalidValue,
     normalize_email,
@@ -39,6 +41,7 @@ from app.dispatch_validation import (
     normalize_vin,
     vin_check_digit_ok,
 )
+from app.job_lifecycle import TransitionError, TransitionFacts, check_transition, profile_statuses
 from app.job_models import (
     TERMINAL_STATUSES,
     TOWING_SERVICES,
@@ -65,6 +68,8 @@ CUSTOMERS_MANAGE = "customers.manage"
 JOBS_VIEW_ALL = "jobs.view_all"
 JOBS_CREATE = "jobs.create"
 JOBS_EDIT = "jobs.edit"
+JOBS_DISPATCH = "jobs.dispatch"
+JOBS_UPDATE_STATUS = "jobs.update_status"
 
 JOB_DETAIL_FIELDS = (
     "source",
@@ -111,6 +116,14 @@ class JobConflict(JobError):
 
 class IdempotencyConflict(JobConflict):
     """An idempotency key was reused for a different request: HTTP 409."""
+
+
+class StatusChangeRejected(JobError):
+    """The state machine refused the change; ``code`` is stable for API clients (HTTP 422)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 # ------------------------------------------------------------------ helpers
@@ -709,6 +722,13 @@ def update_job_details(
     diff = _diff(current, new_values)
     if not diff:
         return job
+    if "service_type" in diff:
+        where = job.held_from_status if job.status == JobStatus.ON_HOLD else job.status
+        if where not in profile_statuses(new_values["service_type"]):
+            raise JobError(
+                f"A job that is {where} can't become a {new_values['service_type']} job; "
+                "cancel it and create a new job instead."
+            )
     _validate_customers(db, actor, {f: new_values[f] for f in diff if f in new_values})
     for field in diff:
         setattr(job, field, new_values[field])
@@ -781,3 +801,142 @@ def add_job_note(db: Session, actor: TenantContext, *, job_id: UUID, note: str) 
     event = _event(db, actor, job, JobEventType.NOTE_ADDED, {"note": text_value})
     db.flush()
     return event
+
+
+# ------------------------------------------------------------------ status changes
+
+
+def _transition_facts(db: Session, actor: TenantContext, job: Job) -> TransitionFacts:
+    """Facts for the state machine's guards.
+
+    Step 3 has no assignments (step 4), priced estimates (step 5) or company dispatch
+    settings yet, so every fact is False and those guards fail closed: in the service only
+    hold, resume and cancel are reachable for now.
+    """
+    return TransitionFacts()
+
+
+def change_job_status(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    expected_version: int,
+    to_status: str,
+    reason: str | None = None,
+    idempotency_key: str | None = None,
+    reported_at: datetime | None = None,
+) -> Job:
+    """Apply one status change: state machine check, version bump, one ``status_changed`` event.
+
+    Resume a held job by passing the status it was held from. Retrying with the same
+    ``idempotency_key`` returns the job without applying anything twice; reusing the key for
+    a different change raises ``IdempotencyConflict``.
+    """
+    granted = effective_permissions(db, actor)
+    can_dispatch, can_update = JOBS_DISPATCH in granted, JOBS_UPDATE_STATUS in granted
+    if not (can_dispatch or can_update):
+        raise PermissionDenied(f"Missing permission {JOBS_UPDATE_STATUS}.")
+    target = _enum(to_status, JobStatus, "status")
+    cleaned_reason = _text(reason, "reason", max_len=500)
+    if reported_at is not None and (
+        not isinstance(reported_at, datetime) or reported_at.tzinfo is None
+    ):
+        raise JobError("reported_at must be timezone-aware.")
+    jid = _uuid(job_id, "job_id")
+
+    request_hash = None
+    if idempotency_key is not None:
+        if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.match(idempotency_key):
+            raise JobError("idempotency_key must be 8–80 letters, digits or . _ : -")
+        request_hash = _request_hash(
+            "change_job_status",
+            {
+                "job_id": jid,
+                "expected_version": expected_version,
+                "to_status": target,
+                "reason": cleaned_reason,
+                "reported_at": reported_at,
+            },
+        )
+        existing = _replay(
+            db,
+            actor,
+            key=idempotency_key,
+            request_hash=request_hash,
+            event_type=JobEventType.STATUS_CHANGED,
+        )
+        if existing is not None:
+            return existing
+
+    job = _company_job(db, actor, jid, lock=True)
+    if idempotency_key is not None:
+        # A concurrent retry may have committed while we waited for the row lock: replay it
+        # rather than reporting a version conflict for our own change.
+        existing = _replay(
+            db,
+            actor,
+            key=idempotency_key,
+            request_hash=request_hash,
+            event_type=JobEventType.STATUS_CHANGED,
+        )
+        if existing is not None:
+            return existing
+    if job.version != expected_version:
+        raise JobConflict(
+            f"The job changed since you loaded it (version {job.version}, "
+            f"you had {expected_version}). Reload and try again."
+        )
+    try:
+        transition = check_transition(
+            service_type=job.service_type,
+            status=job.status,
+            held_from_status=job.held_from_status,
+            to_status=target,
+            reason=cleaned_reason,
+            can_dispatch=can_dispatch,
+            can_update_status=can_update,
+            facts=_transition_facts(db, actor, job),
+        )
+    except TransitionError as exc:
+        raise StatusChangeRejected(exc.code, str(exc)) from exc
+
+    try:
+        with db.begin_nested():
+            job.status = transition.to_status
+            job.held_from_status = transition.held_from_status
+            _bump(job)
+            _event(
+                db,
+                actor,
+                job,
+                JobEventType.STATUS_CHANGED,
+                {
+                    "transition": transition.name,
+                    "kind": transition.kind.value,
+                    "reason": cleaned_reason,
+                    "on_behalf_of_driver": transition.on_behalf_of_driver,
+                },
+                from_status=transition.from_status,
+                to_status=transition.to_status,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+                reported_at=reported_at,
+            )
+            db.flush()
+    except IntegrityError as exc:
+        # A concurrent retry with the same key committed first: replay or 409.
+        if idempotency_key is None or "uq_job_event_idempotency" not in str(exc.orig):
+            raise
+        existing = _replay(
+            db,
+            actor,
+            key=idempotency_key,
+            request_hash=request_hash,
+            event_type=JobEventType.STATUS_CHANGED,
+        )
+        if existing is None:  # pragma: no cover - the conflicting row must exist
+            raise
+        return existing
+    db.refresh(job)
+    return job

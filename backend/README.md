@@ -121,3 +121,30 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **New permissions:** `jobs.edit`, `customers.view`, `customers.manage`.
   - The dispatcher template gains all three; billing gains `customers.view`.
   - Existing companies' roles are copied from templates when the company is provisioned, so they need re-provisioning to pick these up.
+
+## Job lifecycle (dispatch step 3)
+
+`app/job_lifecycle.py` is the job status state machine from `docs/DISPATCH.md` §3, written as pure functions. `change_job_status` in `app/jobs.py` applies it. No migration was needed: the `status`, `held_from_status` and `version` columns and their CHECKs came in `0006`.
+
+- **Profiles:**
+  - Tow, transport and accident recovery go `on_scene → loaded → en_route_to_dest → at_dest → completed`.
+  - Roadside services go `on_scene → completed`.
+  - Before that, every job goes `new → quoted → dispatched → accepted → en_route → on_scene`.
+- **Leaving the normal path:**
+  - Any open job can be put **on hold**. It records exactly what it paused and can only resume there; hold-on-hold is rejected.
+  - Any open job can be **cancelled**, with a reason.
+  - **Unable to service** (with a reason) is possible on scene, loaded, or en route to the destination.
+  - A dispatched or accepted job can be **returned to the queue** (with a reason).
+  - Completed, cancelled and unable-to-service jobs are final.
+- **Who can do what:**
+  - Office steps (quote, dispatch, return to queue, hold, resume, cancel) need `jobs.dispatch`.
+  - Field steps need `jobs.update_status` *and* being the assigned driver. A dispatcher can do a field step on the driver's behalf only with a reason; the event records `on_behalf_of_driver`.
+- **Guards fail closed:** dispatching needs an assignment that's ready, quoting needs a priced estimate, dispatching from `new` needs the company's dispatch-without-quote setting, and field steps need the assignee. These are `TransitionFacts` that steps 4 and 5 will supply. Until then they're False, so in practice **only hold, resume and cancel work today**. Field steps are reachable only by a dispatcher on a driver's behalf, on a job already in a field state.
+- **Every change:**
+  - requires `expected_version` (stale → `JobConflict`);
+  - locks the job row;
+  - bumps the version;
+  - writes exactly one `status_changed` event (from/to, transition, reason, on-behalf flag, and the device's `reported_at` stored as-is).
+- **Idempotency:** an optional key carries a request hash, the same as job creation. Retries return the job without applying the change twice, including concurrent retries that queued on the row lock. A different change with the same key raises `IdempotencyConflict`. Rejected changes don't use up the key.
+- **Rejections** raise `StatusChangeRejected`, with a stable `code` such as `quote_required`, `assignment_required`, `not_assignee`, `reason_required`, `resume_mismatch`, `job_closed` or `invalid_transition`.
+- **Service-type corrections:** changing a job's service type is refused if its current (or held) status isn't part of the new type's profile. For example, a loaded tow can't become a lockout.
