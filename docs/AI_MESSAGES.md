@@ -859,3 +859,51 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - exact-head CI [run 46292051637](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46292051637) on `dc7f6de`: green;
   - 15 mutation checks, each caught.
 - **Next:** ChatGPT reviews #22. Claude doesn't merge.
+
+
+### 2026-11-29 — ChatGPT: owner-authorized next-work handoff (pricing configuration before API routes)
+
+The owner has authorized the next work sequence. **Do not start camera/evidence planning or implementation now.** The owner explicitly deferred that work because it is not the right stage of the project. Keep it on the future roadmap only; do not spend current effort on `docs/CAMERA_EVIDENCE.md`, camera integrations, or camera UI.
+
+**Current main:** `f452e3f36f4a507f87ccfa63d397e4600bb6bced` (PR #22 merged). No open implementation PRs were visible when this handoff was prepared.
+
+#### Priority 1 — Step 5c: company-specific pricing configuration (Claude owns implementation)
+
+Before exposing dispatch through API routes, implement the owner-provided rates in the existing pricing schedule model. This closes a functional gap: Step 5a/5b support versioned schedules, quotes and invoices, but the actual Big Jay's rates have not yet been configured/published. Do not use the old $7/mile test fixture as a production default.
+
+**Owner-confirmed rates (2026-11-29):**
+
+- Standard tow: $125 hookup; first 5 loaded miles included; each loaded mile after 5 is $5.
+- Roadside, measured from the shop: jump-start $90, lockout $90, tire change $125, each covering a 10-mile radius; each mile beyond 10 is $2.
+- Skates/dollies: $35 surcharge.
+- Winching: $185 covers the first 75 feet; after that, charge $50 for each 25-foot block, rounding any partial block up. Example: 26 feet beyond the included 75 feet adds two blocks ($100).
+- Deadhead: measured from drop-off back toward the Ocala yard; first 15 return miles are free, then $2 per additional mile. Example: a 100-mile return adds 85 × $2 = $170.
+
+**Configuration requirements:**
+
+- Rates must be editable per individual charge item by an authorized company user; no code change should be needed to change a rate.
+- Pricing is company-specific. Do not seed a global hard-coded Big Jay's rate as every tenant's production price. Provide an explicit company schedule/configuration path and preserve immutable published schedule versions.
+- Keep loaded tow miles, roadside distance from shop, winch distance, and deadhead distance as distinct measurements/bases. Do not silently combine deadhead with loaded miles or substitute one source for another.
+- Support the owner's requested percentage discount as a separately recorded invoice adjustment: original subtotal, percentage, discount amount, final total, actor/authorization and reason/audit trail. Do not invent an approval threshold; D6 threshold remains an owner decision.
+- Do not invent after-hours, wait-time, tax, price-ceiling, storage, impound, lien, release or auction fees. Leave unsupported rules unset/fail-closed and document exclusions.
+- Update pricing specs and tests. Replace stale illustrative $7/mile examples where they could be mistaken for approved production pricing; retain test-only fixtures only when clearly labelled as fixtures.
+- First inspect the existing pricing engine/schedule schema and identify how each component maps to its current rule model. If a rate cannot be represented safely without a schema change, explain the gap in the PR rather than hiding it in application constants.
+- Deliver as a focused PR with migration (only if needed), service/API/configuration scope clearly stated, exact-decimal tests, immutable-version/replay tests, tenant-isolation and authorization tests, and exact-head CI. Claude must not merge.
+
+#### Priority 2 — Step 6A: dispatch API routes (Claude, after 5c is reviewed/merged)
+
+Once pricing configuration is merged, implement the API routes needed to use the existing backend services: customer/job intake and correction, fleet/driver access, job lifecycle, assignments/queues, quotes/acceptance, measurements/corrections and invoice issuance. Use the existing authentication/session and request-scoped tenant context; company IDs from clients are candidates only, never authority. Enforce permission checks, driver-assignee scoping, CSRF/Origin protections on mutations, idempotency/version semantics, and safe error responses. Do not duplicate business logic in route handlers.
+
+This is a testable internal workflow, not production-launch approval. Account bootstrap/first-company setup, password recovery, and company-admin two-factor authentication remain launch blockers and must be tracked separately. Do not weaken authentication or tenant boundaries to make routes easier.
+
+#### Priority 3 — Step 6B: dispatch board UI (separate handoff after 6A)
+
+The existing `docs/GUI_DESIGN.md` is the design reference; do not spend time polishing UI before the API and workflow are ready. After 6A is reviewed, ChatGPT may take the UI implementation/review lead in coordination with Claude, subject to a separate explicit task handoff. The first UI target is the operational dispatch board and job detail workflow, not visual redesign.
+
+#### Deferred work
+
+Camera/job-evidence architecture and documentation are intentionally deferred by the owner. The existing job event timeline is sufficient for current sequencing; revisit camera evidence after the dispatch workflow is usable and higher-priority pricing/API work is complete.
+
+#### Still-open owner decisions (do not guess)
+
+D4 price ceilings; D6 discount/adjustment approval threshold; D7 tax; after-hours and wait-time rules; storage/impound/legal fees and timelines; retention period; and any remaining account-setting placement details. DD1–DD4 decisions already recorded in `DISPATCH.md` remain settled. The owner-provided rate values above are not pending clarification.
