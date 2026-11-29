@@ -926,3 +926,16 @@ The owner approved a PIN-gated workflow for editing regular pricing fields and a
 - Do not implement a second independent authentication stack if the existing identity/session/security primitives can safely support this. Inspect current auth design first; if a dedicated PIN verifier/reset mechanism is needed, document the threat model and tests.
 
 This is an owner-approved requirement, not a request to email/text a PIN. Email/SMS may deliver one-time recovery verification only.
+
+
+#### Owner-provided tax rate — Marion County, Florida (2026-11-29)
+
+The owner supplied **7.5%** as the applicable sales-tax rate for the Big Jay's / Ocala, Marion County configuration. Florida DOR's 2026 rate schedule confirms Marion County's 1.5% discretionary surtax plus the 6% state rate = 7.5%.
+
+Implementation guardrails:
+- Record 7.5% as the initial Marion County jurisdiction rate/configuration, not as a universal Florida rate or a global default for every tenant.
+- Tax only line items/charges that are legally taxable; the owner has supplied the rate, not a blanket determination that every towing, roadside, mileage, surcharge, storage or other fee is taxable.
+- Resolve the applicable jurisdiction from the legally relevant transaction/delivery location and support other counties/rates for future tenants or jobs. Florida county surtaxes vary; do not hard-code 7.5% statewide.
+- Preserve the applied tax jurisdiction, rate, taxable base, calculation and rounding in the immutable quote/invoice snapshot. Use exact decimal arithmetic and Florida's required sales-tax rounding method.
+- Keep tax configuration/versioning and taxability rules explicit. If taxability of a charge is not established, do not silently tax or exempt it; leave it configurable/unset and flag it for owner/accountant confirmation before production collection.
+- This updates the previously open D7 tax-rate question for the initial Marion County configuration only. Taxability mapping and multi-jurisdiction handling remain open; do not invent them.
