@@ -247,4 +247,43 @@ def replay(snapshot: dict[str, Any]) -> PriceResult:
     return result
 
 
-__all__ = ["SCHEMA_VERSION", "SnapshotMismatch", "build_snapshot", "canonical_json", "replay"]
+def encode_schedule_definition(schedule: ScheduleVersion) -> dict[str, Any]:
+    """The persisted form of a schedule's rules and windows (same encoding as snapshots)."""
+    return {
+        "rules": [_encode(r) for r in schedule.rules],
+        "time_windows": [_encode(w) for w in schedule.time_windows],
+    }
+
+
+def decode_schedule_definition(
+    definition: dict[str, Any],
+    *,
+    schedule_id: str,
+    version_id: str,
+    version: int,
+    currency: str,
+    layer: Layer = Layer.COMPANY_BASE,
+) -> ScheduleVersion:
+    """Rebuild a ``ScheduleVersion``; raises ``PricingError``/``KeyError``/``TypeError``/
+    ``ValueError`` for a malformed definition (callers turn that into a domain error)."""
+    return ScheduleVersion(
+        layer=layer,
+        schedule_id=schedule_id,
+        version_id=version_id,
+        version=version,
+        currency=currency,
+        rules=tuple(_decode_rule(r) for r in definition["rules"]),
+        time_windows=tuple(_decode_window(w) for w in definition.get("time_windows", [])),
+    )
+
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "SnapshotMismatch",
+    "build_snapshot",
+    "canonical_json",
+    "decode_schedule_definition",
+    "encode_schedule_definition",
+    "payload_sha256",
+    "replay",
+]

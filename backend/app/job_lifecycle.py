@@ -160,6 +160,14 @@ def check_transition(
             "assignment_required",
             "Assign an on-duty driver and an in-service truck before dispatching.",
         )
+        if current == S.QUOTED:
+            # The accepted quote must still exist and match the job (no stale quote).
+            _require(
+                facts.has_priced_estimate,
+                "quote_required",
+                "The job's accepted quote is missing or no longer matches the job; "
+                "re-quote before dispatching.",
+            )
         return office("dispatch")
     if current in _RETURNABLE and target in (S.NEW, S.QUOTED):
         _require(has_reason, "reason_required", "Returning a job to the queue needs a reason.")

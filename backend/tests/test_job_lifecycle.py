@@ -167,6 +167,7 @@ def test_terminal_states_never_move(status: str, target: str) -> None:
         ("new", "dispatched", "dispatch_without_quote_allowed", "quote_required"),
         ("new", "dispatched", "assignment_ready", "assignment_required"),
         ("quoted", "dispatched", "assignment_ready", "assignment_required"),
+        ("quoted", "dispatched", "has_priced_estimate", "quote_required"),  # stale quote
         ("accepted", "quoted", "has_priced_estimate", "quote_required"),
     ],
 )

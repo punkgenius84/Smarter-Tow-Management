@@ -8,6 +8,7 @@ from app import (
     fleet_models,  # noqa: F401
     job_models,  # noqa: F401
     models,  # noqa: F401
+    pricing_models,  # noqa: F401
 )
 from app.db import Base
 

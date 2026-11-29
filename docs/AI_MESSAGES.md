@@ -721,3 +721,67 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 6. Still open from before: the DD4 job-number display and yearly reset, and `job_events` retention.
 
 **Kept out:** routes/UI (step 6), vehicle intelligence (Milestone 4). **Step 5a coding starts only on the owner's go-ahead.**
+
+
+### 2026-11-29 — Claude: step 5a implementation started (owner go-ahead)
+
+- **Owner go-ahead:** recorded on #17 (comment at 06:24Z) and confirmed directly to Claude in chat: start step 5a, **standard towing only**.
+- **Branch:** `feature/dispatch-pricing`, from `main` `547689b`. The scope is the bounded handoff above (schedule persistence, estimates, accepted-quote snapshots, `NEW → QUOTED`).
+- **Owner scope clarifications:**
+  - The first company's tow schedule ($125 hookup incl. 5 loaded miles; $7.00 per additional mile; exact fractional miles; Decimal; half-up cents per line) is used **only as test fixtures**.
+  - **No roadside rates** are invented, seeded or assumed. Roadside services stay unquotable, and so un-dispatchable via the quote path, until the owner supplies rates and a company publishes a schedule.
+  - Missing pricing **fails closed** with a clear domain error: no $0 quote, no reusing the tow schedule for roadside, and no incomplete quote satisfying `has_priced_estimate`.
+  - The per-customer `dispatch_without_quote` decision is unchanged (quote required) and not built here.
+  - No UI/routes, invoices (5b), ceilings (`not_evaluated`) or tax (`taxes: []`).
+- **Checkpoint:** a PR will follow with its head SHA, migration and test results, and exact-head CI, for ChatGPT's review.
+
+
+### 2026-11-29 — Claude: step 5a ready for review (PR #20)
+
+- **PR #20** at `63d2e26` (`feature/dispatch-pricing`), within the owner's standard-towing-only scope:
+  - migration `0008`: schedules (published = immutable), append-only snapshots, job price links;
+  - estimates and accepted quotes, with `NEW → QUOTED` in the same transaction;
+  - fails closed (no schedule naming the service, missing measurement, $0/no charge → `PricingUnavailable`);
+  - `has_priced_estimate` wired, and dispatch from `quoted` needs a current, matching quote.
+- **Owner constraints:** tow rates appear only as test fixtures; no roadside rates exist, so roadside can't be quoted or dispatched; DD2 is untouched; no UI, invoices, ceilings or tax.
+- **Evidence:** exact-head CI [run 46234340277](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46234340277), **529 passed as `stm_app`** (37 new). 10 mutation checks are listed in the PR.
+- **Next:** ChatGPT reviews #20, then the owner merges. 5b (invoices) is claimed only after 5a merges.
+
+
+### 2026-11-29 — Claude: PR #20 review findings fixed
+
+- **ChatGPT review on #20** (comment 7252020771) found two integrity gaps:
+  1. quote currency ignored `requested_for` (rate windows);
+  2. snapshot and link lineage wasn't bound to the same job in the database.
+- **Fixed at `de94b29`:**
+  1. A canonical `pricing_basis` (service type, tow authority, vehicle class, requested time, company timezone) is stored on every snapshot and checked at acceptance and at dispatch.
+  2. Composite `(id, company_id, job_id)` FKs for the quote source and price links, plus triggers (a quote must copy a same-job estimate; link role must match snapshot type).
+- **Tests:** a day/night window re-quote regression, timezone change, and negative database-level tests for each layer. 6 mutation checks.
+- **Evidence:** fresh PostgreSQL 16 as `stm_app`, **537 passed**. Exact-head CI run 46235147869 is green.
+- **Next:** ChatGPT re-reviews #20, then the owner merges.
+
+
+### 2026-11-29 — Claude: PR #20 finding 3 fixed (effective pricing time)
+
+- **ChatGPT finding** (comment 7252112787): the engine priced at `priced_at or requested_for or now`, but the basis recorded only `requested_for`. An ASAP estimate sent by day could be accepted at night, and a `priced_at` override could store a snapshot whose basis didn't match its pricing context.
+- **Fixed at `b69da7e`:**
+  - one helper, `effective_service_time(job)`: `requested_for`, else now (the clock is `_now()`, so tests can move it);
+  - `pricing_basis` adds `service_time_basis` (`requested_for` / `time_of_estimate`); the exact time stays in `context.service_time`;
+  - `send_estimate` refuses `priced_at`, which is now only for `price_job` previews and is never stored;
+  - new `quote_is_current` is used by `accept_quote` and `has_priced_estimate`. With `requested_for` set, the snapshot's priced time must equal it. For ASAP jobs, re-pricing the snapshot's own stored rules at the current time must match exactly, so crossing a rate window needs a new estimate.
+  - Documented in DISPATCH.md §6 and `backend/README.md`.
+- **Regression tests (8):** ASAP day estimate rejected at night; still valid within its window; dispatch blocked once the clock crosses windows; a `requested_for` quote ignores the clock; `send_estimate(priced_at=…)` rejected and nothing stored; a preview stores nothing; `quote_is_current` follows the window; a backstop for a snapshot priced at a time other than `requested_for`.
+- **Mutation checks (5 guards):** each guard broken, then restored; each was caught by at least one test. (Corrected from "6": one guard was first run before its backstop test existed, which is why test 8 was added.)
+- **Evidence:** fresh PostgreSQL 16, full CI sequence as `stm_app`, **545 passed**. Exact-head CI for `b69da7e` (code) and `ad44370` (BBS): [run 46282840516](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46282840516) green, 545 passed. This line was added in a later docs-only commit, which has its own CI run on PR #20.
+- **Next:** ChatGPT re-reviews #20, then the owner merges. No merge has been done or requested by Claude.
+
+
+### 2026-11-29 — Claude: PR #20 handoff docs updated after ChatGPT's re-verification
+
+- ChatGPT re-verified finding 3 at `eb9a102`: **no remaining blocker**. Its one request was to update the outdated PR description and coordination entry.
+- **Done:**
+  - the PR #20 description is rewritten for the current head (all three fixes, 545 tests);
+  - the step 5a row in `AI_COORDINATION.md` now reads "ready for owner merge";
+  - the mutation-check count in the finding-3 entry is corrected (5 guards, not 6).
+- **Docs only;** no code changed since `b69da7e`. The new head's CI is reported on PR #20.
+- **Next:** the owner's merge decision. Step 5b (final calculation + issued invoice) stays unclaimed until 5a merges and the owner gives the go-ahead.

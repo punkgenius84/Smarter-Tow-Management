@@ -1,0 +1,636 @@
+"""Dispatch step 5a: rate schedules, job estimates and accepted quotes (DISPATCH.md §6).
+
+- **Schedules.** A company drafts a rate schedule version (rules in the pricing engine's
+  format) for an explicit list of service types, then publishes it. Published versions
+  are immutable (database trigger); new prices mean a new version. The schedule applied to
+  a job is the latest published version, by effective date, that **names the job's
+  service type**. There is no fallback: a lockout is never priced with a tow schedule.
+- **Estimates.** ``price_job`` is a free preview (nothing stored). ``send_estimate`` stores
+  an append-only, hashed ``estimate_sent`` snapshot of exactly what the customer saw.
+- **Accepted quote.** ``accept_quote`` copies the accepted estimate into a
+  ``quote_accepted`` snapshot, makes it the job's current quote (superseding any earlier
+  one, which stays in history) and, for a ``new`` job, moves it to ``quoted`` through
+  ``change_job_status`` in the same transaction.
+
+Fails closed (owner direction, 2026-11-29): no applicable published schedule, a missing
+measurement, a malformed schedule, or a result with no charge or a $0 total is a
+``PricingUnavailable`` error, never a $0 quote. ``has_priced_estimate`` is true only for a
+current accepted quote whose pricing basis (``pricing_basis``: service type, tow authority,
+vehicle class, requested time, company timezone) still matches the job. Ceilings aren't
+evaluated yet (D4) and no tax applies (D7); every snapshot records that explicitly.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.authz import require_permission
+from app.job_models import Job, JobEventType, JobStatus, JobVehicle, ServiceType
+from app.jobs import (
+    JobConflict,
+    JobError,
+    _company_job,
+    _event,
+    _text,
+    _uuid,
+    change_job_status,
+)
+from app.models import Company
+from app.pricing.engine import ENGINE_VERSION, price
+from app.pricing.model import Measurement, PriceResult, PricingContext, PricingError
+from app.pricing.money import format_usd
+from app.pricing.snapshot import (
+    SCHEMA_VERSION,
+    SnapshotMismatch,
+    build_snapshot,
+    canonical_json,
+    decode_schedule_definition,
+    payload_sha256,
+    replay,
+)
+from app.pricing_models import (
+    DocumentType,
+    JobPriceLink,
+    PriceLinkRole,
+    PricingSnapshot,
+    RateScheduleVersion,
+    ScheduleStatus,
+)
+from app.tenant import TenantContext, scope_to_company
+
+SCHEDULE_EDIT = "pricing.schedule.edit_draft"
+SCHEDULE_PUBLISH = "pricing.schedule.publish"
+SCHEDULE_VIEW = "pricing.schedule.view"
+QUOTE_CREATE = "pricing.quote.create"
+CURRENCY = "USD"
+MILE_SOURCES = frozenset({"dispatcher_entered", "routing_estimate"})
+# Recorded on every 5a snapshot so nobody mistakes "not checked" for "checked and fine".
+CEILING_NOT_EVALUATED = {
+    "status": "not_evaluated",
+    "reason": "Regulatory rate ceilings are not configured yet (owner decision D4).",
+}
+_REQUOTABLE = frozenset({JobStatus.NEW.value, JobStatus.QUOTED.value})
+
+
+def _now() -> datetime:
+    """The service clock (a function so tests can move it)."""
+    return datetime.now(UTC)
+
+
+class PricingUnavailable(JobError):
+    """The job can't be priced (no applicable schedule, missing data, or a $0 result)."""
+
+
+# ------------------------------------------------------------------ schedules
+
+
+def _engine_schedule(row: RateScheduleVersion):
+    try:
+        return decode_schedule_definition(
+            row.definition,
+            schedule_id=row.schedule_key,
+            version_id=str(row.id),
+            version=row.version,
+            currency=row.currency,
+        )
+    except (PricingError, KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise PricingUnavailable(
+            f"Rate schedule {row.schedule_key} v{row.version} is invalid: {exc}"
+        )
+
+
+def _definition_from_rules(
+    rules: Iterable[Mapping[str, Any]], time_windows: Iterable[Mapping[str, Any]]
+) -> dict[str, Any]:
+    definition = {
+        "rules": [dict(r) for r in rules],
+        "time_windows": [dict(w) for w in time_windows],
+    }
+    if not definition["rules"]:
+        raise JobError("A rate schedule needs at least one rule.")
+    return definition
+
+
+def create_schedule_draft(
+    db: Session,
+    actor: TenantContext,
+    *,
+    schedule_key: str,
+    service_types: Iterable[str],
+    effective_from: datetime,
+    rules: Iterable[Mapping[str, Any]],
+    time_windows: Iterable[Mapping[str, Any]] = (),
+) -> RateScheduleVersion:
+    """Draft the next version of a schedule. Rules use the pricing engine's encoding."""
+    require_permission(db, actor, SCHEDULE_EDIT)
+    key = _text(schedule_key, "schedule_key", max_len=80, required=True)
+    try:
+        services = sorted({ServiceType(s).value for s in service_types or ()})
+    except ValueError as exc:
+        raise JobError(f"Unknown service type in schedule: {exc}") from exc
+    if not services:
+        raise JobError("A rate schedule must name the service types it covers.")
+    if not isinstance(effective_from, datetime) or effective_from.tzinfo is None:
+        raise JobError("effective_from must be a timezone-aware date and time.")
+    definition = _definition_from_rules(rules, time_windows)
+    probe = RateScheduleVersion(
+        schedule_key=key, version=1, currency=CURRENCY, definition=definition
+    )
+    _engine_schedule(probe)  # validates every rule now, not at pricing time
+    version = (
+        db.scalar(
+            select(func.max(RateScheduleVersion.version)).where(
+                RateScheduleVersion.company_id == actor.company_id,
+                RateScheduleVersion.schedule_key == key,
+            )
+        )
+        or 0
+    ) + 1
+    row = RateScheduleVersion(
+        company_id=actor.company_id,
+        schedule_key=key,
+        version=version,
+        currency=CURRENCY,
+        service_types=services,
+        effective_from=effective_from,
+        status=ScheduleStatus.DRAFT.value,
+        definition=definition,
+        content_sha256=payload_sha256(
+            {"services": services, "effective_from": effective_from.isoformat(), **definition}
+        ),
+        created_by_user_id=actor.user_id,
+    )
+    try:
+        with db.begin_nested():
+            db.add(row)
+            db.flush()
+    except IntegrityError as exc:
+        if "uq_schedule_version_number" in str(exc.orig):
+            raise JobConflict("Someone else just drafted this schedule version; retry.") from exc
+        raise
+    return row
+
+
+def publish_schedule(db: Session, actor: TenantContext, *, version_id: UUID) -> RateScheduleVersion:
+    require_permission(db, actor, SCHEDULE_PUBLISH)
+    vid = _uuid(version_id, "version_id")
+    row = db.scalar(
+        scope_to_company(
+            select(RateScheduleVersion).where(RateScheduleVersion.id == vid),
+            RateScheduleVersion,
+            actor,
+        ).with_for_update()
+    )
+    if row is None:
+        raise JobError("Rate schedule version not found in this company.")
+    if row.status == ScheduleStatus.PUBLISHED.value:
+        raise JobConflict(f"{row.schedule_key} v{row.version} is already published.")
+    _engine_schedule(row)
+    row.status = ScheduleStatus.PUBLISHED.value
+    row.published_at = func.now()
+    row.published_by_user_id = actor.user_id
+    db.flush()
+    db.refresh(row)
+    return row
+
+
+def applicable_schedule(
+    db: Session, company_id: UUID, service_type: str, at: datetime
+) -> RateScheduleVersion | None:
+    """Latest published version in effect at ``at`` that names this service type."""
+    return db.scalar(
+        select(RateScheduleVersion)
+        .where(
+            RateScheduleVersion.company_id == company_id,
+            RateScheduleVersion.status == ScheduleStatus.PUBLISHED.value,
+            RateScheduleVersion.effective_from <= at,
+            RateScheduleVersion.service_types.contains([service_type]),
+        )
+        .order_by(
+            RateScheduleVersion.effective_from.desc(),
+            RateScheduleVersion.version.desc(),
+            RateScheduleVersion.published_at.desc(),
+        )
+        .limit(1)
+    )
+
+
+# ------------------------------------------------------------------ pricing a job
+
+
+def _loaded_miles(value: Any, source: str | None) -> Measurement | None:
+    if value is None:
+        return None
+    if isinstance(value, bool | float):
+        raise JobError("loaded_miles must be a decimal string or Decimal (no floats).")
+    try:
+        miles = Decimal(str(value))
+    except (InvalidOperation, ValueError) as exc:
+        raise JobError("loaded_miles must be a number.") from exc
+    if not miles.is_finite() or miles < 0 or miles > 2000:
+        raise JobError("loaded_miles must be between 0 and 2000.")
+    if source not in MILE_SOURCES:
+        raise JobError(f"loaded_miles_source must be one of: {', '.join(sorted(MILE_SOURCES))}.")
+    return Measurement(miles, source)
+
+
+def _pricing_inputs(
+    db: Session,
+    job: Job,
+    *,
+    loaded_miles: Any,
+    loaded_miles_source: str | None,
+    priced_at: datetime | None,
+) -> tuple[PricingContext, RateScheduleVersion]:
+    if job.status not in _REQUOTABLE:
+        raise JobError(f"Only new or quoted jobs can be priced (this one is {job.status}).")
+    if priced_at is not None and (not isinstance(priced_at, datetime) or priced_at.tzinfo is None):
+        raise JobError("priced_at must be timezone-aware.")
+    at = priced_at or effective_service_time(job)
+    row = applicable_schedule(db, job.company_id, job.service_type, at)
+    if row is None:
+        raise PricingUnavailable(
+            f"No published rate schedule covers {job.service_type} jobs. Publish one before "
+            "quoting; nothing is priced from another service's rates."
+        )
+    vehicle = db.scalar(
+        select(JobVehicle).where(
+            JobVehicle.company_id == job.company_id, JobVehicle.job_id == job.id
+        )
+    )
+    timezone = db.scalar(select(Company.timezone).where(Company.id == job.company_id))
+    miles = _loaded_miles(loaded_miles, loaded_miles_source)
+    context = PricingContext(
+        service_type=job.service_type,
+        service_time=at,
+        company_timezone=timezone,
+        currency=CURRENCY,
+        tow_authority=job.tow_authority,
+        vehicle_class=vehicle.vehicle_class if vehicle else None,
+        measurements=(("loaded_miles", miles),) if miles else (),
+    )
+    return context, row
+
+
+def _run(context: PricingContext, row: RateScheduleVersion) -> tuple[PriceResult, Any]:
+    schedule = _engine_schedule(row)
+    try:
+        result = price(context, [schedule])
+    except PricingError as exc:
+        raise PricingUnavailable(f"This job can't be priced yet: {exc}") from exc
+    if not result.lines or result.total_minor <= 0:
+        raise PricingUnavailable(
+            f"{row.schedule_key} v{row.version} has no charge for this job "
+            f"(total {format_usd(result.total_minor)}). A $0 quote is never issued."
+        )
+    return result, schedule
+
+
+def price_job(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    loaded_miles: Any = None,
+    loaded_miles_source: str | None = None,
+    priced_at: datetime | None = None,
+) -> PriceResult:
+    """Preview a price. Nothing is stored; estimates are free to recompute."""
+    require_permission(db, actor, QUOTE_CREATE)
+    job = _company_job(db, actor, job_id)
+    context, row = _pricing_inputs(
+        db,
+        job,
+        loaded_miles=loaded_miles,
+        loaded_miles_source=loaded_miles_source,
+        priced_at=priced_at,
+    )
+    return _run(context, row)[0]
+
+
+_EXTRA_KEYS = ("ceiling_evaluation", "taxes", "pricing_basis")
+
+
+def _snapshot_payload(context, schedule, result, basis) -> tuple[dict[str, Any], str]:
+    built = build_snapshot(context, [schedule], [], result)
+    payload = {
+        **built["payload"],
+        "ceiling_evaluation": CEILING_NOT_EVALUATED,
+        "taxes": [],
+        "pricing_basis": basis,
+    }
+    return payload, payload_sha256(payload)
+
+
+def send_estimate(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    loaded_miles: Any = None,
+    loaded_miles_source: str | None = None,
+    priced_at: datetime | None = None,
+) -> PricingSnapshot:
+    """Store exactly what the customer was sent (append-only) and record it on the job.
+
+    The estimate is priced at the job's effective service time (``requested_for``, or the
+    moment it's sent for an ASAP job). ``priced_at`` is for previews only: a stored
+    estimate's recorded basis must always be the time it was actually priced at.
+    """
+    require_permission(db, actor, QUOTE_CREATE)
+    if priced_at is not None:
+        raise JobError(
+            "priced_at is for previews only. To quote a different time, set the job's "
+            "requested time and send a new estimate."
+        )
+    job = _company_job(db, actor, job_id, lock=True)
+    context, row = _pricing_inputs(
+        db,
+        job,
+        loaded_miles=loaded_miles,
+        loaded_miles_source=loaded_miles_source,
+        priced_at=priced_at,
+    )
+    result, schedule = _run(context, row)
+    payload, digest = _snapshot_payload(context, schedule, result, pricing_basis(db, job))
+    snapshot = PricingSnapshot(
+        company_id=actor.company_id,
+        job_id=job.id,
+        schedule_version_id=row.id,
+        document_type=DocumentType.ESTIMATE_SENT.value,
+        schema_version=SCHEMA_VERSION,
+        engine_version=ENGINE_VERSION,
+        payload=payload,
+        payload_sha256=digest,
+        total_minor=result.total_minor,
+        currency=CURRENCY,
+        created_by_user_id=actor.user_id,
+    )
+    db.add(snapshot)
+    db.flush()
+    db.add(
+        JobPriceLink(
+            company_id=actor.company_id,
+            job_id=job.id,
+            snapshot_id=snapshot.id,
+            role=PriceLinkRole.ESTIMATE.value,
+        )
+    )
+    _event(
+        db,
+        actor,
+        job,
+        JobEventType.ESTIMATE_SENT,
+        {
+            "snapshot_id": snapshot.id,
+            "total_minor": result.total_minor,
+            "schedule": f"{row.schedule_key} v{row.version}",
+        },
+    )
+    db.flush()
+    return snapshot
+
+
+def pricing_basis(db: Session, job: Job) -> dict[str, Any]:
+    """Every job input that feeds the pricing context, in one canonical form.
+
+    Stored on each snapshot and compared on quote acceptance and at dispatch, so a quote
+    stops counting as soon as anything it was priced on changes: service type, tow
+    authority, vehicle class, requested service time (rate windows), company timezone.
+    Measurements (loaded miles) aren't job state; they're recorded inside the snapshot.
+    """
+    vehicle_class = db.scalar(
+        select(JobVehicle.vehicle_class).where(
+            JobVehicle.company_id == job.company_id, JobVehicle.job_id == job.id
+        )
+    )
+    timezone = db.scalar(select(Company.timezone).where(Company.id == job.company_id))
+    return {
+        "service_type": job.service_type,
+        "tow_authority": job.tow_authority,
+        "vehicle_class": vehicle_class,
+        "requested_for": job.requested_for.isoformat() if job.requested_for else None,
+        # How the priced time was chosen; the exact time is the snapshot's context.service_time.
+        "service_time_basis": "requested_for" if job.requested_for else "time_of_estimate",
+        "company_timezone": timezone,
+    }
+
+
+def effective_service_time(job: Job) -> datetime:
+    """The time a job is priced for: its requested time, else now (an ASAP call)."""
+    return job.requested_for or _now()
+
+
+def _same_basis(snapshot: PricingSnapshot, basis: dict[str, Any]) -> bool:
+    recorded = snapshot.payload.get("pricing_basis")
+    return recorded is not None and canonical_json(recorded) == canonical_json(basis)
+
+
+def _prices_the_same_at(snapshot: PricingSnapshot, at: datetime) -> bool:
+    """Re-price the snapshot's own rules at ``at``; True only if every line and total match."""
+    core = copy.deepcopy({k: v for k, v in snapshot.payload.items() if k not in _EXTRA_KEYS})
+    core["context"]["service_time"] = at.isoformat()
+    try:
+        replay({"payload": core, "payload_sha256": payload_sha256(core)})
+    except SnapshotMismatch:
+        return False
+    return True
+
+
+def quote_is_current(db: Session, job: Job, snapshot: PricingSnapshot) -> bool:
+    """Does this estimate/quote still price the job as it is now?
+
+    Time basis (documented in DISPATCH.md §6): with a ``requested_for``, the snapshot is
+    tied to that exact time (it's in ``pricing_basis``; changing it makes the quote stale).
+    Without one (an ASAP call), the snapshot was priced at the moment it was sent; it stays
+    current only while re-pricing its *own stored rules* at the current time gives exactly
+    the same lines and totals. Crossing into a different rate window makes it stale, so a
+    new estimate is needed. Fails closed: a snapshot without a recorded basis never counts.
+    """
+    if snapshot.total_minor <= 0 or not _same_basis(snapshot, pricing_basis(db, job)):
+        return False
+    if job.requested_for is not None:
+        recorded = datetime.fromisoformat(snapshot.payload["context"]["service_time"])
+        return recorded == job.requested_for
+    return _prices_the_same_at(snapshot, _now())
+
+
+def verify_snapshot(snapshot: PricingSnapshot) -> PriceResult:
+    """Re-price from the stored snapshot alone; raises ``SnapshotMismatch`` if it differs."""
+    core = {k: v for k, v in snapshot.payload.items() if k not in _EXTRA_KEYS}
+    if payload_sha256(snapshot.payload) != snapshot.payload_sha256:
+        from app.pricing.snapshot import SnapshotMismatch
+
+        raise SnapshotMismatch("Stored snapshot hash doesn't match its payload.")
+    return replay({"payload": core, "payload_sha256": payload_sha256(core)})
+
+
+def accept_quote(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    estimate_id: UUID,
+    expected_version: int,
+) -> PricingSnapshot:
+    """Record that the customer accepted a sent estimate; ``new`` jobs move to ``quoted``.
+
+    The estimate must belong to the job and still match its pricing basis (service type,
+    tow authority, vehicle class). Re-quoting is allowed only before dispatch; the earlier
+    accepted quote is superseded, not deleted.
+    """
+    require_permission(db, actor, QUOTE_CREATE)
+    job = _company_job(db, actor, job_id, lock=True)
+    if job.version != expected_version:
+        raise JobConflict(
+            f"The job changed since you loaded it (version {job.version}, "
+            f"you had {expected_version}). Reload and try again."
+        )
+    if job.status not in _REQUOTABLE:
+        raise JobError(f"A quote can only be accepted before dispatch (job is {job.status}).")
+    eid = _uuid(estimate_id, "estimate_id")
+    estimate = db.scalar(
+        scope_to_company(
+            select(PricingSnapshot).where(
+                PricingSnapshot.id == eid, PricingSnapshot.job_id == job.id
+            ),
+            PricingSnapshot,
+            actor,
+        )
+    )
+    if estimate is None or estimate.document_type != DocumentType.ESTIMATE_SENT.value:
+        raise JobError("Estimate not found on this job.")
+    if not quote_is_current(db, job, estimate):
+        raise PricingUnavailable(
+            "This estimate no longer prices the job: something it was priced on (service, "
+            "tow authority, vehicle class, requested time, company timezone) changed, or for "
+            "an ASAP job the current time falls in a different rate window. Send a new one."
+        )
+    verify_snapshot(estimate)
+
+    quote = PricingSnapshot(
+        company_id=actor.company_id,
+        job_id=job.id,
+        schedule_version_id=estimate.schedule_version_id,
+        source_snapshot_id=estimate.id,
+        document_type=DocumentType.QUOTE_ACCEPTED.value,
+        schema_version=estimate.schema_version,
+        engine_version=estimate.engine_version,
+        payload=estimate.payload,
+        payload_sha256=estimate.payload_sha256,
+        total_minor=estimate.total_minor,
+        currency=estimate.currency,
+        created_by_user_id=actor.user_id,
+    )
+    db.add(quote)
+    db.flush()
+    current = db.scalar(
+        select(JobPriceLink)
+        .where(
+            JobPriceLink.company_id == actor.company_id,
+            JobPriceLink.job_id == job.id,
+            JobPriceLink.role == PriceLinkRole.ACCEPTED_QUOTE.value,
+            JobPriceLink.superseded_at.is_(None),
+        )
+        .with_for_update()
+    )
+    superseded = None
+    if current is not None:
+        current.superseded_at = func.now()
+        superseded = current.snapshot_id
+        db.flush()
+    db.add(
+        JobPriceLink(
+            company_id=actor.company_id,
+            job_id=job.id,
+            snapshot_id=quote.id,
+            role=PriceLinkRole.ACCEPTED_QUOTE.value,
+        )
+    )
+    db.flush()
+    _event(
+        db,
+        actor,
+        job,
+        JobEventType.QUOTE_ACCEPTED,
+        {
+            "snapshot_id": quote.id,
+            "estimate_id": estimate.id,
+            "total_minor": quote.total_minor,
+            "superseded_quote_id": superseded,
+        },
+    )
+    db.flush()
+    if job.status == JobStatus.NEW.value:
+        change_job_status(
+            db,
+            actor,
+            job_id=job.id,
+            expected_version=job.version,
+            to_status=JobStatus.QUOTED.value,
+        )
+    return quote
+
+
+def current_quote(db: Session, job: Job) -> PricingSnapshot | None:
+    return db.scalar(
+        select(PricingSnapshot)
+        .join(
+            JobPriceLink,
+            (JobPriceLink.snapshot_id == PricingSnapshot.id)
+            & (JobPriceLink.company_id == PricingSnapshot.company_id),
+        )
+        .where(
+            JobPriceLink.company_id == job.company_id,
+            JobPriceLink.job_id == job.id,
+            JobPriceLink.role == PriceLinkRole.ACCEPTED_QUOTE.value,
+            JobPriceLink.superseded_at.is_(None),
+        )
+    )
+
+
+def has_priced_estimate(db: Session, job: Job) -> bool:
+    """True only for a current accepted quote that still matches the job's pricing basis."""
+    quote = current_quote(db, job)
+    return quote is not None and quote_is_current(db, job, quote)
+
+
+def job_pricing_history(
+    db: Session, actor: TenantContext, *, job_id: UUID
+) -> list[PricingSnapshot]:
+    require_permission(db, actor, SCHEDULE_VIEW)
+    job = _company_job(db, actor, job_id)
+    statement = (
+        select(PricingSnapshot)
+        .where(PricingSnapshot.job_id == job.id)
+        .order_by(PricingSnapshot.seq)
+    )
+    return list(db.scalars(scope_to_company(statement, PricingSnapshot, actor)))
+
+
+__all__ = [
+    "PricingUnavailable",
+    "accept_quote",
+    "applicable_schedule",
+    "canonical_json",
+    "create_schedule_draft",
+    "current_quote",
+    "has_priced_estimate",
+    "job_pricing_history",
+    "effective_service_time",
+    "price_job",
+    "pricing_basis",
+    "quote_is_current",
+    "publish_schedule",
+    "send_estimate",
+    "verify_snapshot",
+]
