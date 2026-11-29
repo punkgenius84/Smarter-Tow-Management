@@ -845,3 +845,17 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - routing estimates and frozen (invoiced) jobs can't be corrected.
   - Decisions 1, 3 and 4: **no behaviour change.**
 - **Checkpoint:** a PR with its head SHA, migration, tests and exact-head CI, for ChatGPT's review. Claude doesn't merge.
+
+
+### 2026-11-29 — Claude: odometer corrections ready for review (PR #22)
+
+- **PR #22** (`feature/odometer-corrections`), code at `dc7f6de`:
+  - **migration `0010`:** `supersedes_id` and `correction_reason` on the append-only `job_measurements`; one original per kind; a database-enforced same-job, same-kind chain with no forks; a reason is required; odometer only;
+  - **`correct_odometer_reading`:** `jobs.measurements.correct` (owner role; grantable to a supervisor role); must name the current reading; job event plus audit event;
+  - invoices carry the correction history, and `verify_invoice` checks it.
+- Owner decisions 1, 3 and 4 are documented in DISPATCH.md §6, with **no behaviour change**.
+- **Evidence:**
+  - fresh PostgreSQL 16, full CI sequence as `stm_app`: **615 passed** (17 new, including a two-connection race);
+  - exact-head CI [run 46292051637](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46292051637) on `dc7f6de`: green;
+  - 15 mutation checks, each caught.
+- **Next:** ChatGPT reviews #22. Claude doesn't merge.
