@@ -101,7 +101,7 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
 
 ## 6. Pricing linkage (Milestone 2 exit criterion)
 
-- Estimate: the dispatcher prices the job with the pricing engine using the company schedule (e.g. the first company's $125 + $7.00/mi beyond 5, exact miles; `PRICING_ENGINE.md` §6). A sent estimate is snapshotted.
+- Estimate: the dispatcher prices the job with the pricing engine using the company schedule (e.g. Big Jay's $125 including 5 loaded miles, then $5.00/mi, exact miles; `PRICING_ENGINE.md` §6). A sent estimate is snapshotted.
 - On customer acceptance → `QUOTED` with an accepted-quote snapshot. On `COMPLETED`, the final calculation uses the quote's schedule versions plus actual measurements (odometer loaded miles, with source) → invoice snapshot with quote-vs-final deltas.
 - **Service time for pricing (step 5a).** An estimate is priced at the job's effective service time: `requested_for` when set, otherwise the moment the estimate is sent (an ASAP call). The snapshot records which (`pricing_basis.service_time_basis`) and the exact time (`context.service_time`). A quote counts toward quoting and dispatch only while it still prices the job: with `requested_for`, the recorded time must equal it (changing it makes the quote stale); for an ASAP job, re-pricing the snapshot's own stored rules at the current time must give exactly the same lines and totals, so crossing into a different rate window (e.g. day → night) requires a new estimate. A `priced_at` override is for previews only and is never stored.
 - Loaded miles come from the driver's recorded `LOADED` and `AT_DEST` odometer readings or a routing estimate, **source recorded**, exact decimals (D8).
@@ -111,6 +111,8 @@ DISPATCHED / ACCEPTED ──decline/reassign──► back to QUOTED or NEW (ass
   2. **Odometer corrections.** A wrong odometer reading can be corrected, but never overwritten. A correction is a new append-only row that supersedes the reading it fixes, recording the corrected value, the reason, who made it and when. It needs `jobs.measurements.correct` (supervisor or owner), and it is also written to the audit log. The invoice uses the latest reading and lists the correction history.
   3. **Late readings.** Dispatch staff can record a missing reading after completion, with a reason; no supervisor approval is needed for an ordinary late entry.
   4. **Dispatcher-entered miles** stay out of final billing. Only actual odometer readings or a named routing estimate can be used.
+- **Step 5c (company pricing):** Big Jay's rates are a company rate sheet (`PRICING_ENGINE.md` §6). Quotes carry distinct measurements: loaded miles, deadhead miles, distance from the shop, winch feet, skates/dollies. A roadside invoice needs no miles source and is billed on its quoted distance from the shop. An invoice can carry an audited percentage discount (`pricing.quote.adjust`, with a reason; no threshold while D6 is open).
+- **Open question from 5c:** the final invoice re-uses the **quoted** deadhead miles, winch footage and skates/dollies (only loaded miles get an actual reading). Should the driver or dispatch record actual on-scene values for these, with their sources, before invoicing?
 
 ## 7. Tenant isolation and audit
 

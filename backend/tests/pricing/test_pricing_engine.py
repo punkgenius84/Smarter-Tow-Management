@@ -466,3 +466,38 @@ def test_context_requires_aware_time_and_known_timezone() -> None:
     bad_tz = PricingContext("tow", datetime(2027, 1, 1, tzinfo=UTC), "Mars/Base", "USD")
     with pytest.raises(InvalidContext, match="Unknown timezone"):
         price(bad_tz, [base(flat("b1", "x", "1"))])
+
+
+# ------------------------------------------------------------------ optional add-ons (0.2.0)
+
+
+def _gate(*names: str) -> AppliesWhen:
+    return AppliesWhen(measurements=frozenset(names))
+
+
+def test_rule_gated_on_a_measurement_applies_only_when_recorded_and_positive() -> None:
+    schedule = base(
+        flat("hook", "hookup", "125.00"),
+        flat("winch", "winch", "185.00", applies_when=_gate("winch_feet")),
+    )
+    assert "winch" not in amounts(price(ctx(), [schedule]))  # not recorded: not charged
+    assert "winch" not in amounts(price(ctx(winch_feet="0"), [schedule]))  # zero: not charged
+    assert amounts(price(ctx(winch_feet="0.5"), [schedule]))["winch"] == 18500
+
+
+def test_gate_requires_every_named_measurement() -> None:
+    both = flat("x", "x", "10", applies_when=_gate("a", "b"))
+    assert "x" not in amounts(price(ctx(a="1"), [base(both)]))
+    assert amounts(price(ctx(a="1", b="2"), [base(both)]))["x"] == 1000
+
+
+def test_ungated_quantity_rule_still_requires_its_measurement() -> None:
+    miles = per_unit("m", "mileage", "2.00", "deadhead_miles")
+    with pytest.raises(InvalidContext, match="never defaulted to zero"):
+        price(ctx(), [base(miles)])
+
+
+def test_engine_version_marks_the_new_semantics() -> None:
+    from app.pricing import ENGINE_VERSION
+
+    assert ENGINE_VERSION == "0.2.0"

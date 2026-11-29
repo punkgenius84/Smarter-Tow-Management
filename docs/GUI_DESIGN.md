@@ -172,7 +172,7 @@ Use a guided single-page form with clear sections, not a long unstructured form 
 5. **Estimate**
    - Show applicable rate schedule and line-by-line estimate
    - Clearly distinguish estimate from final invoice
-   - Explain included miles and additional mileage; first-company base schedule must calculate $125 including first 5 miles and $7.00 per additional loaded mile, so 10 miles displays $160
+   - Explain included miles and additional mileage; with Big Jay's rate sheet a tow is $125 including the first 5 loaded miles and $5.00 per additional loaded mile, so 10 miles displays $150 (plus any deadhead, winching or skates/dollies, each shown as its own line)
 6. **Review**
    - Concise summary and create/save action
 

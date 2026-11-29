@@ -184,26 +184,40 @@ The same row of numbers, with every rule ID and version, appears in the snapshot
 
 ---
 
-### First company's standard tow schedule (owner input for D5, 2026-11-25)
+### Big Jay's rate sheet (first company; owner-confirmed 2026-11-29)
 
-Source: the project owner's comment on PR #3. These are **real rates for the first company only**. This is its **company base schedule** (§3), copied in at onboarding. It is **not** a platform-wide default, **not** a Florida regulatory ceiling (§7), and separate from any motor-club/program or customer-contract schedule (§3.2, D2).
+Source: the project owner, confirmed directly in chat on 2026-11-29 (the rates are listed in the ChatGPT handoff, PR #23). These are **real rates for one company only**. They live in `backend/app/rate_sheets/big_jays.json` and are applied explicitly to that company (`python -m app.rate_sheets apply big_jays …`, step 5c). They are **not** a platform-wide default, **not** a Florida regulatory ceiling (§7), and separate from any motor-club/program or customer-contract schedule (§3.2, D2). Staff with `pricing.schedule.edit_draft` change any single item through a new schedule version; published versions never change.
 
-| Charge code | Rule | Definition |
-|---|---|---|
-| `hookup` | `flat` | $125.00, standard customer-pay tow (includes the first 5 loaded miles) |
-| `loaded_mile` | `per_unit_with_included` | $7.00 per loaded mile beyond the first 5 (`included_qty = 5`) |
+| Charge item (rule id) | Charge code | Rule | Definition |
+|---|---|---|---|
+| `tow_hookup` | `hookup` | `flat` | $125.00, standard tow; includes the first 5 loaded miles |
+| `tow_loaded_miles` | `loaded_mile` | `per_unit_with_included` on `loaded_miles` | $5.00 per loaded mile beyond the first 5 |
+| `tow_deadhead_miles` | `deadhead_mile` | `per_unit_with_included` on `deadhead_miles` | Deadhead from drop-off back toward the Ocala yard: first 15 return miles free, then $2.00/mi |
+| `tow_skates_dollies` | `skates_dollies` | `flat`, only when `skates_dollies` = 1 | $35.00 surcharge |
+| `tow_winch_base` | `winch` | `flat`, only when `winch_feet` > 0 | $185.00, covers the first 75 feet |
+| `tow_winch_extra_feet` | `winch_extra` | `per_unit_with_included` on `winch_feet`, rounded up to 25 ft, 75 included, $2.00/ft | $50.00 per started 25-ft block beyond 75 ft (e.g. 101 ft = 2 blocks = $100) |
+| `jump_start_call` / `lockout_call` / `tire_change_call` | `service_call` | `flat` per service type | $90.00 / $90.00 / $125.00; each includes 10 miles from the shop |
+| `roadside_distance_miles` | `service_mile` | `per_unit_with_included` on `service_distance_miles` | $2.00 per mile from the shop beyond the included 10 |
 
-Formula: **$125.00 + $7.00 × (billable loaded miles − 5, minimum 0)**.
+Each charge item applies only to the service types it names. Measurements are distinct, and none is substituted for another: loaded miles, deadhead miles, distance from the shop, winch feet, and skates/dollies (0 or 1). A tow needs loaded **and** deadhead miles; a roadside call needs its distance from the shop. Winching and skates/dollies are charged only when recorded (engine 0.2.0 `AppliesWhen.measurements`). **Not priced** (they fail closed until rates are given): fuel delivery, winch-out, transport, accident recovery, after-hours, wait time, storage/impound fees, tax (D7), ceilings (D4).
 
-Verified with the merged pricing engine (`main` @ `5ea0d0e`), whole-mile inputs: **5 mi = $125.00 · 6 mi = $132.00 · 10 mi = $160.00 · 15 mi = $195.00**, matching the owner's examples.
+Tow examples (exact decimal miles; owner decision D8): **5 mi = $125.00 · 6 mi = $130.00 · 7.30 mi = $136.50 · 10 mi = $150.00 · 18.4 mi = $192.00**. With a 100-mile deadhead return add 85 × $2.00 = $170.00. With 101 ft of winching add $185.00 + $100.00.
 
-**Fractional loaded miles: decided by the owner (D8, 2026-11-25): bill exactly to the decimal.** No rounding of mileage up, down, or to the nearest mile. Formula: **$125.00 + $7.00 × max(0, exact_loaded_miles − 5.00)**, using decimal arithmetic (never binary floats). Engine configuration: `loaded_mile` rule with `QuantityRule(QtyRounding.NONE)`.
+**Fractional loaded miles (owner decision D8, 2026-11-25): bill exactly to the decimal.** No rounding of mileage. Engine configuration: `QuantityRule(QtyRounding.NONE)`. When the recorded mileage has 3+ decimal places, the line can fall between cents (e.g. 6.335 mi → 1.335 × $5.00 = $6.675). Per §5/D3 that line is rounded **once** to cents, half-up ($6.68). The mileage itself is never rounded, and the snapshot keeps the exact recorded value.
 
-Owner's examples, verified with the merged engine: **5.00 mi = $125.00 · 5.25 mi = $126.75 · 7.30 mi = $141.10 · 10.00 mi = $160.00** (and 4.2 mi = $125.00, since the included miles cover it).
+*History:* the D8 examples in 2026-11-25 used $7.00/mi. The owner confirmed $5.00/mi on 2026-11-29. A $7.00/mi schedule survives only as a fictitious, clearly labelled test fixture (`backend/tests/pricing_fixtures.py`).
 
-*Note:* when the recorded mileage has 3+ decimal places the mileage charge can fall between cents (e.g. 6.335 mi → 1.335 × $7.00 = $9.345). Per §5/D3 that line is rounded **once** to cents, half-up, giving $134.35 total. The mileage itself is never rounded. Mileage precision depends on the source (odometer tenths, GPS/routing hundredths); the snapshot keeps the exact recorded value.
+Each quote/invoice snapshot records the raw measurements and their sources, the rounding policy, the billable quantities and the rates applied (§10).
 
-Each quote/invoice snapshot records the raw miles, the mileage source (odometer, routing estimate, dispatcher-entered), the rounding policy, the billable quantity, and the $7.00 rate applied (§10).
+**Tax (owner asked for the Ocala check, 2026-11-29).** Marion County's rate is 7.5% (6% state + 1.5% county surtax). Florida taxes few services. **None of Big Jay's current charges are taxable**, so invoices carry `taxes: []`:
+- separately stated wrecker/towing charges are not taxable (Fla. Admin. Code R. 12A-1.006(16)), and that covers hookup, loaded miles, deadhead, winching and skates/dollies;
+- tire mounting with no parts furnished is exempt (R. 12A-1.006(7)(g));
+- a lockout is a labor-only service;
+- jump starts aren't taxed by any rule, but **should be confirmed with the company's accountant**.
+
+The determination per charge and its conditions are recorded in the rate sheet's `tax` block. The two conditions: towing must stay separately stated, and storage would be taxable unless it comes from a lawful impoundment. A tax engine (rate versions, taxable base, Florida bracket rounding) is built only when a taxable charge is added.
+
+**Percentage discount (step 5c).** An invoice can carry a percentage discount (`pricing.quote.adjust`, with a reason). It is a separate adjustment line, not an edit to any computed line: the subtotal, percentage, amount (rounded once, half-up), final total, who authorized it and why are recorded in the snapshot and the audit log. There's no approval threshold yet (D6 is open).
 
 ## 7. Regulatory rate-ceiling layer (Florida first)
 
@@ -365,9 +379,9 @@ These become reviewed entity definitions and migrations only after the open deci
 | D2 | One account-level schedule per job (contract **or** program)? | **Decided by owner (2026-11-25): yes**, one account-level schedule chosen by billing party |
 | D3 | Rounding convention and tax rounding | **Decided by owner (2026-11-25): per-line rounding to cents (half-up); tax per document per approved tax rule** |
 | D4 | Ceiling enforcement (block on counsel-approved) and platform ownership of ceiling data | Yes |
-| D5 | Which service types and charge codes are in the MVP catalog? | **Partly answered (2026-11-25):** first company's standard tow = $125 hookup incl. 5 loaded miles + $7.00/mile after (§6). Other service types (jump, lockout, winch, etc.) still needed |
+| D5 | Which service types and charge codes are in the MVP catalog? | **Answered for the first company (owner, 2026-11-29):** Big Jay's rate sheet (§6) covers tow (with deadhead, winching, skates/dollies), jump start, lockout and tire change. Fuel delivery, winch-out, transport and accident recovery still have no rates |
 | D6 | Second-approver threshold for adjustments | Company-configurable, default off |
-| D7 | Florida sales-tax treatment of towing charges | CPA/DOR confirmation before enabling any tax rule |
+| D7 | Florida sales-tax treatment of towing charges | **Answered for Big Jay's (2026-11-29):** Marion County rate 7.5%. Per Florida rules, none of the current charges are taxable when separately stated (§6, *Tax*). Jump-start taxability still needs the accountant's confirmation; storage and any new charge need a determination before they're billed |
 | D8 | How are fractional loaded miles billed? | **Decided (2026-11-25): exactly to the decimal, no mileage rounding** (`QtyRounding.NONE`); only the resulting line amount rounds to cents per D3 |
 
 ---

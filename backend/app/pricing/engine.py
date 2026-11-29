@@ -34,7 +34,7 @@ from app.pricing.model import (
 )
 from app.pricing.money import PRICING_CONTEXT, format_usd, minor_to_decimal, to_minor
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"  # 0.2.0: AppliesWhen.measurements (optional add-ons)
 
 # Most specific first. Exactly one account-level schedule per job (design §3.2, D2).
 _LAYER_PRECEDENCE = (Layer.ACCOUNT, Layer.COMPANY_BASE)
@@ -153,6 +153,10 @@ def _matches(
             return False
     if aw.time_windows and not any(windows[n].contains(local) for n in aw.time_windows):
         return False
+    for name in aw.measurements:
+        recorded = context.measurement(name)
+        if recorded is None or recorded.value <= 0:
+            return False
     return True
 
 

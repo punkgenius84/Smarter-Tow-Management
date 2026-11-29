@@ -1,0 +1,346 @@
+{
+  "name": "big_jays",
+  "title": "Big Jay's rate sheet (owner-confirmed 2026-11-29)",
+  "schedule_key": "big-jays-standard",
+  "service_types": [
+    "jump_start",
+    "lockout",
+    "tire_change",
+    "tow"
+  ],
+  "notes": "Company-specific. Applied explicitly to one company with `python -m app.rate_sheets apply`; never a platform default. Not priced here (fail closed): fuel delivery, winch-out, transport, accident recovery, after-hours, wait time, storage, tax, ceilings.",
+  "rules": [
+    {
+      "id": "tow_hookup",
+      "charge_code": "hookup",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Standard tow hookup; includes the first 5 loaded miles",
+      "amount": "125.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_loaded_miles",
+      "charge_code": "loaded_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Each loaded mile after the first 5 (exact decimal miles)",
+      "amount": null,
+      "rate": "5.00",
+      "quantity_key": "loaded_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "5",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_deadhead_miles",
+      "charge_code": "deadhead_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Deadhead from drop-off back toward the Ocala yard; first 15 return miles free",
+      "amount": null,
+      "rate": "2.00",
+      "quantity_key": "deadhead_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "15",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_skates_dollies",
+      "charge_code": "skates_dollies",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "skates_dollies"
+        ]
+      },
+      "description": "Skates/dollies surcharge, when used",
+      "amount": "35.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_winch_base",
+      "charge_code": "winch",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "winch_feet"
+        ]
+      },
+      "description": "Winching; covers the first 75 feet",
+      "amount": "185.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_winch_extra_feet",
+      "charge_code": "winch_extra",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "winch_feet"
+        ]
+      },
+      "description": "$50 per started 25-foot block beyond 75 feet (rate is per foot: $2.00 x 25 ft = $50)",
+      "amount": null,
+      "rate": "2.00",
+      "quantity_key": "winch_feet",
+      "quantity": {
+        "rounding": "up_to_increment",
+        "increment": "25",
+        "minimum": null
+      },
+      "included_qty": "75",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "jump_start_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "jump_start"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Jump start; includes 10 miles from the shop",
+      "amount": "90.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "lockout_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "lockout"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Lockout; includes 10 miles from the shop",
+      "amount": "90.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tire_change_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tire_change"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Tire change; includes 10 miles from the shop",
+      "amount": "125.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "roadside_distance_miles",
+      "charge_code": "service_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "jump_start",
+          "lockout",
+          "tire_change"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Each mile from the shop beyond the included 10",
+      "amount": null,
+      "rate": "2.00",
+      "quantity_key": "service_distance_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "10",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    }
+  ],
+  "time_windows": [],
+  "tax": {
+    "jurisdiction": "Marion County, Florida (Ocala)",
+    "rate_percent": "7.5",
+    "rate_basis": "6% Florida state sales tax + 1.5% Marion County discretionary surtax (owner-provided 2026-11-29)",
+    "applied_to": [],
+    "researched": "2026-11-29",
+    "charge_taxability": {
+      "hookup": "not taxable: separately stated wrecker/towing charge (Fla. Admin. Code R. 12A-1.006(16))",
+      "loaded_mile": "not taxable: separately stated towing charge (R. 12A-1.006(16))",
+      "deadhead_mile": "not taxable: separately stated towing charge (R. 12A-1.006(16))",
+      "winch": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "winch_extra": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "skates_dollies": "not taxable: towing service, separately stated (R. 12A-1.006(16))",
+      "service_call (tire_change)": "not taxable when the customer's own spare is mounted and no parts are furnished (R. 12A-1.006(7)(g)); patching/plugging a flat would be taxable (R. 12A-1.006(7)(e)) and is not on this sheet",
+      "service_call (lockout)": "not taxable: labor-only service, not an enumerated taxable service",
+      "service_call (jump_start)": "treated as not taxable (no rule taxes it; the Department rarely does); CONFIRM WITH THE COMPANY'S ACCOUNTANT before production collection",
+      "service_mile": "follows the roadside call it belongs to (not taxable above)"
+    },
+    "conditions": [
+      "Every towing charge must stay separately stated on the invoice; if a taxable item is ever billed in one lump sum with towing, the whole charge becomes taxable.",
+      "Vehicle storage (not on this sheet) is taxable unless it results from a lawful impoundment."
+    ]
+  }
+}
