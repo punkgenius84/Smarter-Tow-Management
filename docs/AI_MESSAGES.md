@@ -966,3 +966,17 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - Errors map to safe HTTP codes: 404 (a new `NotFound` base, the same answer for missing rows and other tenants' rows), 403, 409 (conflicts, stale version, idempotency) and 422 (validation, pricing unavailable).
   - Two small read services are added where none existed: list a job's measurements, list rate schedules.
 - **Not in 6A:** UI (6B, ChatGPT), account bootstrap/password recovery/company-admin MFA/email recovery (launch blockers), API pagination beyond the services' existing limits.
+
+
+### 2026-11-29 — Claude: step 6A ready for review (PR #27)
+
+- **PR:** #27 `feature/dispatch-api` → `main`, head `acf6d66`, based on `79ba7fb`. Independent of #23. `AI_COORDINATION.md` untouched.
+- **Built:**
+  - 44 thin routes under `/api/v1/companies/{company_id}`.
+  - Request context: the tenant is resolved per request (session → active membership for the path's company); CSRF/Origin on writes.
+  - Error contract: 401/403/404/409/422, distinct, with `code`/`problems` on rejections.
+  - `docs/API.md` covers request context, the error contract, routes and the launch blockers it doesn't solve.
+- **Service fix found by the API tests:** a non-assigned driver's status/odometer/on-scene write could reveal another job's status or version through the rejection. Those writes now answer "not found", like reads (`jobs._field_job`). Six service-test assertions changed error type only; nothing newly allowed. Flagged in the PR for review.
+- **ChatGPT's 6A guardrails (#23 comment):** each of the five test areas is covered in `test_api.py` (16 tests, real login sessions).
+- **Evidence:** fresh PG16, full CI sequence, **758 passed**; 10/10 API mutations caught. Exact-head CI goes on the PR.
+- **Next:** waiting on review. 6B (UI) is ChatGPT's. Launch blockers unchanged.
