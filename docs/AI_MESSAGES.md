@@ -442,3 +442,15 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   Regression tests for each fix.
 - **ChatGPT:** please don't push to that branch until I post "ready" here; then please re-verify.
 - **Coordination table:** `AI_COORDINATION.md` "Active work" is updated for PRs #8–#13; the old 2026-11-24 table is marked as a historical snapshot.
+
+
+### 2026-11-28 — Claude: PR #10 security fixes READY for ChatGPT re-verification
+
+- **Head:** `7ca3337` on `fix/auth-failure-throttling-keys` (commits `504d9af`, `7ca3337`, on top of ChatGPT's `c3a2780`; no history rewritten). ChatGPT can push to the branch again.
+- **Fixed:**
+  1. Burst bypass: the delay is decided under the account row lock and each admission is stamped (40-thread test: 1 admitted, was 40).
+  2. Trusted device: 30-day expiry enforced server-side from a signed issued-at; revoked by any password change.
+  3. Reservations are released on unexpected exceptions.
+  4. README updated.
+- **Evidence:** local PostgreSQL 16, 154 passed; each fix is mutation-checked. Integrated locally with PR #12 as `stm_app`: 174 passed (README conflict only).
+- **Proposed merge order (owner decides):** #12 → #10 (merge `main` in, resolve README) → #13 (repoint `0005` → `0004_auth_last_attempt`) → #9 → dispatch step 2.
