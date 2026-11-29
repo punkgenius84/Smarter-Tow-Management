@@ -159,8 +159,12 @@ def create_driver_profile(
             actor,
         )
     )
-    if membership is None or membership.status == MembershipStatus.REMOVED.value:
+    if membership is None:
         raise FleetError("Membership not found in this company.")
+    if membership.status != MembershipStatus.ACTIVE.value:
+        # Invited (not yet accepted), suspended and removed staff can't be provisioned as
+        # operational drivers; same active-membership boundary as TenantContext.
+        raise FleetError("Membership is not active.")
     driver = Driver(
         company_id=actor.company_id,
         membership_id=membership.id,
@@ -200,6 +204,15 @@ def set_duty_status(
     if driver.membership_id != actor.membership_id:
         require_permission(db, actor, FLEET_MANAGE)
     new_status = _enum(status, DutyStatus, "duty status")
+    if new_status == DutyStatus.ON_DUTY.value:
+        membership_status = db.scalar(
+            select(CompanyMembership.status).where(
+                CompanyMembership.id == driver.membership_id,
+                CompanyMembership.company_id == actor.company_id,
+            )
+        )
+        if membership_status != MembershipStatus.ACTIVE.value:
+            raise FleetError("Only drivers with an active membership can go on duty.")
     if driver.duty_status != new_status:
         old = driver.duty_status
         driver.duty_status = new_status

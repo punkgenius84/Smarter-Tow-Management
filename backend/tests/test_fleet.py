@@ -166,6 +166,31 @@ def test_driver_profile_for_own_company_member(db: Session, catalog) -> None:
     assert "fleet.driver_created" in actions(db, a.id)
 
 
+@pytest.mark.parametrize("status", ["invited", "suspended", "removed"])
+def test_driver_profile_requires_active_membership(db: Session, catalog, status: str) -> None:
+    a = company(db, "a-towing")
+    owner = ctx(db, member(db, a, "o@a.test", "owner"))
+    dm = member(db, a, "dr@a.test", "driver")
+    dm.status = status
+    db.flush()
+    with pytest.raises(FleetError, match="not active"):
+        create_driver_profile(db, owner, membership_id=dm.id)
+    assert db.scalar(select(Driver).where(Driver.membership_id == dm.id)) is None
+
+
+@pytest.mark.parametrize("status", ["suspended", "removed"])
+def test_inactive_member_cannot_be_put_on_duty(db: Session, catalog, status: str) -> None:
+    a = company(db, "a-towing")
+    owner = ctx(db, member(db, a, "o@a.test", "owner"))
+    dm = member(db, a, "dr@a.test", "driver")
+    d = create_driver_profile(db, owner, membership_id=dm.id)
+    dm.status = status
+    db.flush()
+    with pytest.raises(FleetError, match="active membership"):
+        set_duty_status(db, owner, driver_id=d.id, status="on_duty")
+    assert set_duty_status(db, owner, driver_id=d.id, status="off_duty").duty_status == "off_duty"
+
+
 def test_cannot_create_driver_profile_for_other_companys_member(db: Session, catalog) -> None:
     a, b = company(db, "a-towing"), company(db, "b-towing")
     owner_a = ctx(db, member(db, a, "o@a.test", "owner"))
