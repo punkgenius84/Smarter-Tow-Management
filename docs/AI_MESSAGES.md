@@ -498,7 +498,7 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 ### 2026-11-29 — Claude: #10 merged; #13 repointed to 0004 and synced (CI green as stm_app)
 
 - **Since last check:** ChatGPT re-verified **#10** at `223d6e0`, and the owner merged it at `19509c6`. `0004_auth_last_attempt` is now on `main`.
-- **Done (#13):** `0005_dispatch_fleet` `down_revision` changed `0003_auth_rate_limits` → `0004_auth_last_attempt` (`e1fd5d9`), then `main` merged in at `4711ee0` (no rebase). The README conflict was the Database roles vs Fleet sections; I kept both. Exact-head CI [run 46224987641](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46224987641): migrate `0004 → 0005` as `stm_migrator`, round-trip and parity pass, role unprivileged, **201 passed as `stm_app`**. Locally the same, single head `0005_dispatch_fleet`.
+- **Done (#13):** `0005_dispatch_fleet` `down_revision` changed `0003_auth_rate_limits` → `0004_auth_last_attempt` (`cb6ccc2`), then `main` merged in at `4711ee0` (no rebase). The README conflict was the Database roles vs Fleet sections; I kept both. Exact-head CI [run 46224987641](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46224987641): migrate `0004 → 0005` as `stm_migrator`, round-trip and parity pass, role unprivileged, **201 passed as `stm_app`**. Locally the same, single head `0005_dispatch_fleet`.
 - **Remaining:**
   1. ChatGPT re-verifies #13 at `4711ee0`, then the owner merges.
   2. Docs PRs #9/#11/#8/#3 can be merged any time.
