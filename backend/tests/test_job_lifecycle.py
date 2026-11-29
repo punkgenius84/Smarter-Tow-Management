@@ -266,3 +266,18 @@ def test_bad_inputs() -> None:
         with pytest.raises(TransitionError) as exc:
             go(**kwargs)
         assert exc.value.code == "invalid_status"
+
+
+@pytest.mark.parametrize("reason", [None, "Driver said yes on the radio"])
+@pytest.mark.parametrize("update", [True, False])
+def test_dispatcher_cannot_accept_on_behalf_of_driver(reason, update) -> None:
+    """DD1: drivers always accept explicitly; no on-behalf acceptance, even with a reason."""
+    not_assigned = TransitionFacts(**{**EVERYTHING.__dict__, "actor_is_assignee": False})
+    with pytest.raises(TransitionError) as exc:
+        go("tow", "dispatched", "accepted", update=update, facts=not_assigned, reason=reason)
+    assert exc.value.code == "driver_must_accept"
+
+
+def test_assigned_driver_accepts_explicitly() -> None:
+    t = go("lockout", "dispatched", "accepted", dispatch=False, reason=None)
+    assert (t.name, t.kind, t.on_behalf_of_driver) == ("accept", TransitionKind.FIELD, False)

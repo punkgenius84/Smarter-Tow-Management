@@ -138,7 +138,7 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
   - Completed, cancelled and unable-to-service jobs are final.
 - **Who can do what:**
   - Office steps (quote, dispatch, return to queue, hold, resume, cancel) need `jobs.dispatch`.
-  - Field steps need `jobs.update_status` *and* being the assigned driver. A dispatcher can do a field step on the driver's behalf only with a reason; the event records `on_behalf_of_driver`.
+  - Field steps need `jobs.update_status` *and* being the assigned driver. A dispatcher can do a field step on the driver's behalf only with a reason; the event records `on_behalf_of_driver`. **Accepting a job is the exception:** only the assigned driver can accept, never a dispatcher on their behalf (DD1).
 - **Guards fail closed:** dispatching needs an assignment that's ready, quoting needs a priced estimate, dispatching from `new` without a quote needs the billing customer account to be configured for it (owner decision DD2: off by default for every customer type, set per account, never by type), and field steps need the assignee. These are `TransitionFacts` that steps 4 and 5 will supply. Until then they're False, so in practice **only hold, resume and cancel work today**. Field steps are reachable only by a dispatcher on a driver's behalf, on a job already in a field state.
 - **Every change:**
   - requires `expected_version` (stale → `JobConflict`);

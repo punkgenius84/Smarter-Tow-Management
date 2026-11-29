@@ -13,7 +13,8 @@ Drivers always accept explicitly; there is no auto-accept (owner decision DD1, 2
 
 - **field** (accept → en route → on scene → … → completed, unable to service): need
   ``jobs.update_status`` *and* being the current assignee; a dispatcher (``jobs.dispatch``)
-  may act on the driver's behalf only with a reason, which is recorded.
+  may act on the driver's behalf only with a reason, which is recorded, **except accepting
+  the job**, which only the assigned driver can do (DD1).
 """
 
 from __future__ import annotations
@@ -200,6 +201,12 @@ def _field(
         can_dispatch,
         "not_assignee",
         "Only the assigned driver can update this job.",
+    )
+    # DD1: only the assigned driver can accept a job; nobody accepts on their behalf.
+    _require(
+        name != "accept",
+        "driver_must_accept",
+        "Only the assigned driver can accept a job.",
     )
     _require(
         has_reason,

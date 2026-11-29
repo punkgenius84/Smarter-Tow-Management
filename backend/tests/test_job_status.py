@@ -360,3 +360,13 @@ def test_every_status_change_writes_exactly_one_event(db: Session, shop) -> None
     )
     assert n == 5
     assert get_job(db, d, job_id=job.id).version == 6
+
+
+def test_dispatcher_cannot_accept_for_a_driver_even_with_reason(db: Session, shop) -> None:
+    d = shop["dispatcher"]
+    job = new_job(db, d)
+    force(db, job, "dispatched")
+    with pytest.raises(StatusChangeRejected) as exc:
+        move(db, d, job, "accepted", reason="Driver said yes on the radio")
+    assert exc.value.code == "driver_must_accept"
+    assert get_job(db, d, job_id=job.id).status == "dispatched"
