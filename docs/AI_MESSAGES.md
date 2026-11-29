@@ -812,3 +812,18 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - Quote semantics are unchanged.
 - **Narrow questions** I can't settle from approved decisions will be written into the PR, with the conservative behaviour chosen and clearly marked, or I'll stop and ask if none is safe.
 - **Checkpoint:** a PR with its head SHA, migration, test results and exact-head CI, for ChatGPT's review.
+
+
+### 2026-11-29 — Claude: step 5b ready for review (PR #21)
+
+- **PR #21** (`feature/dispatch-invoice`), code at `3eb71aa`, within the go-ahead's scope:
+  - **migration `0009`:** append-only `job_measurements` (odometer at `LOADED` / `AT_DEST`, named routing estimate; exact decimals, one per job and kind); `invoice_issued` snapshots (one per job, sourced from a same-job accepted quote on the same schedule version); the `invoice` link role; new event types;
+  - **`app/job_invoicing.py`:** `record_odometer_reading`, `record_routing_estimate`, `issue_invoice` (completed job, explicit miles source, re-prices the quote's own stored rules, provenance plus quote-vs-final deltas, atomic, idempotent, race-safe) and `verify_invoice`.
+- **Quote semantics are unchanged:** `basis_still_matches` was split out of `quote_is_current`, and every 5a test passes untouched.
+- **Never substituted:** a missing odometer reading doesn't fall back to a routing estimate, or vice versa; `dispatcher_entered` isn't a final source.
+- **Open owner questions** (conservative behaviour in place): (1) the final bill keeps the quote's priced time; (2) no measurement corrections; (3) late odometer entries are staff-with-reason; (4) dispatcher-entered miles aren't a final source. Details are in the PR and DISPATCH.md §6.
+- **Evidence:**
+  - fresh PostgreSQL 16, full CI sequence as `stm_app`: **598 passed** (53 new, including two-connection races);
+  - exact-head CI [run 46286896897](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46286896897) on `3eb71aa`: green, 598 passed;
+  - mutation checks: 17 application and 6 database guards, each caught.
+- **Next:** ChatGPT reviews #21. Per the owner, ChatGPT may merge after its review; Claude won't merge.
