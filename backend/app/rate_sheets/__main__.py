@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 from datetime import datetime
 
@@ -10,6 +11,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models import Company, CompanyMembership, User
+from app.price_approval import PinApproval
 from app.rate_sheets import apply_rate_sheet, available_rate_sheets
 from app.tenant import load_active_membership
 
@@ -24,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     apply.add_argument("--as", dest="email", required=True, help="Acting user's email")
     apply.add_argument("--effective-from", required=True, help="ISO time with UTC offset")
     apply.add_argument("--publish", action="store_true", help="Publish after drafting")
+    apply.add_argument(
+        "--approver", help="Approver's email (required with --publish; PIN is prompted)"
+    )
     args = parser.parse_args(argv)
 
     if args.command == "list":
@@ -49,8 +54,22 @@ def main(argv: list[str] | None = None) -> int:
             print("No such company, user, or membership.", file=sys.stderr)
             return 2
         actor = load_active_membership(db, user_id=user.id, company_id=company.id)
+        approval = None
+        if args.publish:
+            approver = args.approver and db.scalar(
+                select(User).where(User.email == args.approver.strip().lower())
+            )
+            if not approver:
+                print("--publish needs --approver <email> of a PIN holder.", file=sys.stderr)
+                return 2
+            approval = PinApproval(approver.id, getpass.getpass("Approver PIN: "))
         row = apply_rate_sheet(
-            db, actor, name=args.name, effective_from=effective_from, publish=args.publish
+            db,
+            actor,
+            name=args.name,
+            effective_from=effective_from,
+            publish=args.publish,
+            approval=approval,
         )
         db.commit()
         print(f"{row.schedule_key} v{row.version} {row.status} for {company.slug} ({row.id})")

@@ -33,7 +33,7 @@ from app.models import AuditEvent, Permission, Role, role_permissions
 from app.pricing.snapshot import SnapshotMismatch
 from app.pricing_models import RateScheduleVersion
 from app.rate_sheets import apply_rate_sheet, available_rate_sheets, load_rate_sheet
-from tests.pricing_fixtures import EPOCH
+from tests.pricing_fixtures import EPOCH, approve
 from tests.test_assignments import KNOWN_CAR, Shop, catalog, ctx, member, move  # noqa: F401
 from tests.test_job_invoicing import _fake, _version
 
@@ -47,7 +47,14 @@ def shop(db: Session, catalog) -> Shop:  # noqa: F811
 
 @pytest.fixture
 def big_jays(db: Session, shop: Shop) -> RateScheduleVersion:
-    return apply_rate_sheet(db, shop.owner, name="big_jays", effective_from=EPOCH, publish=True)
+    return apply_rate_sheet(
+        db,
+        shop.owner,
+        name="big_jays",
+        effective_from=EPOCH,
+        publish=True,
+        approval=approve(db, shop.owner),
+    )
 
 
 def m(value, source="dispatcher_entered"):
@@ -259,7 +266,7 @@ def test_applying_needs_permission_and_is_audited(db, shop) -> None:
     assert draft.status == "draft"
     with pytest.raises(PricingUnavailable):  # a draft prices nothing
         tow_price(db, shop, shop.tow(), "5")
-    publish_schedule(db, shop.owner, version_id=draft.id)
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     assert tow_price(db, shop, shop.tow(), "5").total_minor == 12500
     actions = db.scalars(
         select(AuditEvent.action).where(AuditEvent.target_id == str(draft.id))
@@ -291,7 +298,7 @@ def test_revising_one_item_makes_a_new_version(db, shop, big_jays) -> None:
     ]
     assert changed == [("tow_loaded_miles", "6.00", None)]  # only that item
     assert tow_price(db, shop, job, "10").total_minor == before.total_minor  # until published
-    publish_schedule(db, shop.owner, version_id=draft.id)
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     assert tow_price(db, shop, job, "10").total_minor == 12500 + 3000
     audit = db.scalar(
         select(AuditEvent).where(
@@ -306,7 +313,7 @@ def test_revising_one_item_makes_a_new_version(db, shop, big_jays) -> None:
 
 def test_flat_items_change_by_amount(db, shop, big_jays) -> None:
     draft = revise(db, shop.owner, rule_id="jump_start_call", amount="95.00")
-    publish_schedule(db, shop.owner, version_id=draft.id)
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     result = price_job(
         db,
         shop.disp,
@@ -330,9 +337,8 @@ def test_accepted_quotes_keep_their_version(db, shop, big_jays) -> None:
     quote = accept_quote(
         db, shop.disp, job_id=job.id, estimate_id=estimate.id, expected_version=job.version
     )
-    publish_schedule(
-        db, shop.owner, version_id=revise(db, shop.owner, rule_id="tow_hookup", amount="150").id
-    )
+    draft = revise(db, shop.owner, rule_id="tow_hookup", amount="150")
+    publish_schedule(db, shop.owner, version_id=draft.id, approval=approve(db, shop.owner))
     db.refresh(quote)
     assert quote.total_minor == 15000 and quote.schedule_version_id == big_jays.id
 
@@ -458,6 +464,7 @@ def test_percentage_discount_is_a_recorded_adjustment(db, shop, big_jays) -> Non
         miles_source="odometer",
         discount_percent="10",
         discount_reason="repeat customer",
+        discount_approval=approve(db, shop.owner),
     )
     # subtotal 125 + 25 + 170 = 320.00; 10% = 32.00
     assert issued.payload["totals"] == {
@@ -480,7 +487,8 @@ def test_percentage_discount_is_a_recorded_adjustment(db, shop, big_jays) -> Non
         "amount_minor": 3200,
         "total_minor": 28800,
         "reason": "repeat customer",
-        "authorized_by_user_id": str(shop.billing.user_id),
+        "requested_by_user_id": str(shop.billing.user_id),
+        "approved_by_user_id": str(shop.owner.user_id),
     }
     audit = db.scalar(
         select(AuditEvent).where(
@@ -508,7 +516,14 @@ def test_discount_rounds_half_up_once(db, shop, big_jays) -> None:
     job = completed(
         db, shop, service="tire_change", quote_measurements={"service_distance_miles": m("10.15")}
     )
-    issued = invoice(db, shop.billing, job, discount_percent="12.5", discount_reason="promo")
+    issued = invoice(
+        db,
+        shop.billing,
+        job,
+        discount_percent="12.5",
+        discount_reason="promo",
+        discount_approval=approve(db, shop.owner),
+    )
     # subtotal 125.00 + 0.15 × 2 = 125.30; 12.5% = 15.6625 → $15.66
     assert issued.payload["discount"]["amount_minor"] == 1566
     assert issued.total_minor == 12530 - 1566
@@ -532,7 +547,14 @@ def test_discount_rounds_half_up_once(db, shop, big_jays) -> None:
 def test_discount_validation(db, shop, big_jays, percent, reason, message) -> None:
     job = completed(db, shop, service="lockout")
     with pytest.raises(JobError, match=message):
-        invoice(db, shop.billing, job, discount_percent=percent, discount_reason=reason)
+        invoice(
+            db,
+            shop.billing,
+            job,
+            discount_percent=percent,
+            discount_reason=reason,
+            discount_approval=approve(db, shop.owner),
+        )
 
 
 def test_discount_needs_adjust_permission(db, shop, big_jays) -> None:
@@ -544,7 +566,14 @@ def test_discount_needs_adjust_permission(db, shop, big_jays) -> None:
     db.execute(role_permissions.insert(), [{"role_id": clerk_role.id, "permission_id": perm}])
     clerk = ctx(db, member(db, shop.company, "inv@a-towing.test", "invoicer"))
     with pytest.raises(PermissionDenied, match="pricing.quote.adjust"):
-        invoice(db, clerk, job, discount_percent="5", discount_reason="x")
+        invoice(
+            db,
+            clerk,
+            job,
+            discount_percent="5",
+            discount_reason="x",
+            discount_approval=approve(db, shop.owner),
+        )
     assert invoice(db, clerk, job).total_minor == 9500  # $90 + 2.5 × $2, no discount
 
 
@@ -561,6 +590,7 @@ def test_discount_is_part_of_the_idempotent_request(db, shop, big_jays) -> None:
             idempotency_key="disc-key-0001",
             discount_percent=percent,
             discount_reason="promo",
+            discount_approval=approve(db, shop.owner),
         )
 
     first = call("5")
@@ -573,7 +603,14 @@ def test_discount_never_reaches_zero(db, shop, big_jays) -> None:
     job = completed(
         db, shop, service="lockout", quote_measurements={"service_distance_miles": m("1")}
     )
-    issued = invoice(db, shop.billing, job, discount_percent="99.99", discount_reason="goodwill")
+    issued = invoice(
+        db,
+        shop.billing,
+        job,
+        discount_percent="99.99",
+        discount_reason="goodwill",
+        discount_approval=approve(db, shop.owner),
+    )
     assert issued.total_minor == 1  # $90.00 − $89.99
     assert (
         db.scalar(text("SELECT total_minor FROM pricing_snapshots WHERE id = :i"), {"i": issued.id})
@@ -583,7 +620,14 @@ def test_discount_never_reaches_zero(db, shop, big_jays) -> None:
 
 def test_discount_half_cent_rounds_up_not_down_or_to_even(db, shop, big_jays) -> None:
     job = completed(db, shop, service="jump_start")  # 12.5 mi → $95.00
-    issued = invoice(db, shop.billing, job, discount_percent="0.3", discount_reason="promo")
+    issued = invoice(
+        db,
+        shop.billing,
+        job,
+        discount_percent="0.3",
+        discount_reason="promo",
+        discount_approval=approve(db, shop.owner),
+    )
     # 0.3% of $95.00 = 28.5¢: half-up gives 29¢ (truncating or banker's rounding would give 28¢)
     assert issued.payload["discount"]["amount_minor"] == 29
     assert issued.total_minor == 9500 - 29
@@ -635,3 +679,55 @@ def test_rate_sheet_records_its_tax_determination(db, shop, big_jays) -> None:
     assert codes <= covered  # every charge on the sheet has a recorded determination
     job = completed(db, shop, service="lockout")
     assert invoice(db, shop.billing, job).payload["taxes"] == []
+
+
+def test_discount_needs_a_manager_pin_approval(db, shop, big_jays) -> None:
+    from app.price_approval import PinApproval, PriceApprovalFailed
+
+    job = completed(db, shop, service="lockout")
+    for approval in (
+        None,
+        PinApproval(shop.owner.user_id, "000000"),
+        PinApproval(shop.billing.user_id, "482916"),
+    ):  # billing can't approve
+        with pytest.raises(PriceApprovalFailed):
+            invoice(
+                db,
+                shop.billing,
+                job,
+                discount_percent="5",
+                discount_reason="promo",
+                discount_approval=approval,
+            )
+    issued = invoice(
+        db,
+        shop.billing,
+        job,
+        discount_percent="5",
+        discount_reason="promo",
+        discount_approval=approve(db, shop.owner),
+    )
+    assert issued.payload["discount"]["approved_by_user_id"] == str(shop.owner.user_id)
+    assert issued.payload["discount"]["requested_by_user_id"] == str(shop.billing.user_id)
+
+
+def test_publishing_from_the_command_line_needs_an_approver(capsys) -> None:
+    from app.rate_sheets.__main__ import main
+
+    # Fails on the unknown company before any approval is attempted.
+    assert (
+        main(
+            [
+                "apply",
+                "big_jays",
+                "--company",
+                "no-such-co",
+                "--as",
+                "x@x.test",
+                "--effective-from",
+                "2026-12-01T00:00:00-05:00",
+                "--publish",
+            ]
+        )
+        == 2
+    )

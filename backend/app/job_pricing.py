@@ -201,7 +201,37 @@ def create_schedule_draft(
     return row
 
 
-def publish_schedule(db: Session, actor: TenantContext, *, version_id: UUID) -> RateScheduleVersion:
+def _item_changes(previous: RateScheduleVersion | None, row: RateScheduleVersion) -> list:
+    """Per charge item: what changed from the previously published version (for the audit)."""
+    old = {r["id"]: r for r in (previous.definition["rules"] if previous else [])}
+    new = {r["id"]: r for r in row.definition["rules"]}
+    fields = ("amount", "rate", "included_qty")
+    changes = []
+    for rule_id in sorted(set(old) | set(new)):
+        before, after = old.get(rule_id), new.get(rule_id)
+        if before == after:
+            continue
+        changes.append(
+            {
+                "rule_id": rule_id,
+                "before": {f: before.get(f) for f in fields} if before else None,
+                "after": {f: after.get(f) for f in fields} if after else None,
+            }
+        )
+    return changes
+
+
+def publish_schedule(
+    db: Session, actor: TenantContext, *, version_id: UUID, approval: Any = None
+) -> RateScheduleVersion:
+    """Publish a draft so its prices go live: needs a manager/owner PIN approval.
+
+    The approval (``PinApproval``) is verified in this same call and covers only this
+    version. The audit event records the requester, the approver and each changed item's
+    before/after values against the previously published version.
+    """
+    from app.price_approval import verify_approval
+
     require_permission(db, actor, SCHEDULE_PUBLISH)
     vid = _uuid(version_id, "version_id")
     row = db.scalar(
@@ -216,6 +246,17 @@ def publish_schedule(db: Session, actor: TenantContext, *, version_id: UUID) -> 
     if row.status == ScheduleStatus.PUBLISHED.value:
         raise JobConflict(f"{row.schedule_key} v{row.version} is already published.")
     _engine_schedule(row)
+    approver = verify_approval(db, actor, approval)
+    previous = db.scalar(
+        select(RateScheduleVersion)
+        .where(
+            RateScheduleVersion.company_id == actor.company_id,
+            RateScheduleVersion.schedule_key == row.schedule_key,
+            RateScheduleVersion.status == ScheduleStatus.PUBLISHED.value,
+        )
+        .order_by(RateScheduleVersion.version.desc())
+        .limit(1)
+    )
     row.status = ScheduleStatus.PUBLISHED.value
     row.published_at = func.now()
     row.published_by_user_id = actor.user_id
@@ -230,6 +271,10 @@ def publish_schedule(db: Session, actor: TenantContext, *, version_id: UUID) -> 
         schedule=row.schedule_key,
         version=row.version,
         content_sha256=row.content_sha256,
+        requested_by_user_id=str(actor.user_id),
+        approved_by_user_id=str(approver.user_id),
+        previous_version=previous.version if previous else None,
+        changes=_item_changes(previous, row),
     )
     db.flush()
     return row

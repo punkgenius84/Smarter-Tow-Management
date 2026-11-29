@@ -51,6 +51,17 @@ Audit at least:
 
 Audit records should be append-only for ordinary application roles and include actor, tenant, action, target, timestamp, request/correlation ID, and reason where applicable. Do not store passwords, tokens, or full payment-card data in audit payloads.
 
+### 5.1 Price-change approval PINs (owner requirement, 2026-11-29)
+
+**What it protects:** publishing a rate schedule (when any rate edit goes live) and applying an invoice discount. Job-level price overrides will use the same gate when they exist. Implementation: `backend/app/price_approval.py`.
+
+- **Personal, never shared.** Each member with `pricing.price_change.approve` sets their own 6-digit PIN (trivial PINs refused). Setting it requires the **account password**. Only an Argon2 hash (`pwdlib`, the account-password hasher) is stored, and PINs never appear in logs, audit details or `repr`.
+- **Inline, per change.** The protected call carries the approver and PIN, and the server verifies them in that same call. No token is issued, so nothing can be replayed or left unlocked for other changes, and calling the service or API directly can't skip it.
+- **Checked at use.** The approver must be an active member of the same company and hold the permission **at that moment**. Removing the role or revoking the PIN (`company.members.manage`) takes effect immediately. An approver from another company never counts.
+- **Throttled.** Per approver in `auth_rate_limits`, committed on a separate connection so a rejected change still counts. Attempts are reserved before hashing, so a parallel burst can't exceed the budget (tested). 5 failures in 15 minutes locks the approver until the window ends. All failures share one generic message.
+- **Audited.** The requester, approver, before/after values per changed item, and the reason are recorded.
+- **Launch blockers (needs an email/SMS provider):** emailed/texted one-time recovery codes (never the PIN itself), and notifying the account holder when their PIN is set, changed or revoked. Until then, a PIN is reset by setting a new one with the account password, or by an owner/admin revoking it.
+
 ## 6. Payments and financial data
 
 Use a reputable payment processor and hosted/tokenized payment components where possible. Do not store raw card security codes. Minimize payment data handled by the application and validate applicable PCI responsibilities with the processor and qualified assessor.
@@ -90,3 +101,4 @@ Before production:
 - Data retention and privacy notices approved.
 - External integrations and payment scope reviewed.
 - Independent security review scheduled at an appropriate stage.
+- Price-approval PIN recovery by email/SMS one-time code, and PIN-change notifications (§5.1).
