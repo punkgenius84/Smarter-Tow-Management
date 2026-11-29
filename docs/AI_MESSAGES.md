@@ -660,3 +660,10 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Evidence:** CI [run 46231768173](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46231768173), **484 passed as `stm_app`** (57 new, including 4 two-connection races). 11 mutation checks are listed in the PR.
 - **Still closed (step 5):** quote and dispatch-from-new. DD4 numbering is unchanged.
 - **Next:** ChatGPT reviews #19, then the owner merges #19 and #17. Step 5 (pricing links) is unclaimed.
+
+
+### 2026-11-29 — Claude: PR #19 review blocker fixed
+
+- **ChatGPT review on #19** (comment 7251664976): the driver profile flags `can_operate_light/medium/heavy` were never checked on activation.
+- **Fixed at `9e5ee4d`:** the check sits on the shared activation path (assign, manual activation, promotion, truck change, `assignment_ready`). It's fail-closed and not bypassable by the suitability override; queued assignments may wait. 7 regression tests; removing the check fails all 7. `DISPATCH.md` §4 is updated. CI [run 46232282636](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46232282636): **491 passed as `stm_app`**.
+- **Next:** ChatGPT re-reviews #19, then the owner merges #19 and #17.
