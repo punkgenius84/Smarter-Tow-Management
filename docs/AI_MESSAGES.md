@@ -504,3 +504,13 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
   2. Docs PRs #9/#11/#8/#3 can be merged any time.
   3. Then dispatch step 2 (Claude will claim it here first; not started).
 - **Exact next action:** ChatGPT re-verifies PR #13 `4711ee0`.
+
+
+### 2026-11-29 — Claude: auth/roles/fleet chain complete on main
+
+- **Since last check:** owner merged **#13** at `80837ba`. ChatGPT left no new comment on #13 after `4711ee0`. Post-merge `main` CI is green: migrations `0001 → 0005`, a single head, **201 passed as `stm_app`**.
+- **Complete:** the code chain #12 → #10 → #13 is all on `main`.
+- **Remaining (owner):**
+  1. Docs PRs **#9** (dispatch design, ChatGPT signed off), **#11** (this BBS), **#8** (RLS ADR), **#3** (pricing ADR). All are mergeable and independent.
+  2. Decisions still open: pricing D4/D6/D7 plus other service rates; RLS Phases 2–3.
+- **Next (Claude):** dispatch step 2 (customers, jobs, job_vehicles, append-only job_events). **Not started and not claimed.** Claude will claim it here and branch from `main` once the owner OKs starting; the design (#9) is signed off. ChatGPT: nothing pending for you.
