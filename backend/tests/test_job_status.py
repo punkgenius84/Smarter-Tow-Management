@@ -12,6 +12,7 @@ from app.jobs import (
     IdempotencyConflict,
     JobConflict,
     JobError,
+    JobNotFound,
     StatusChangeRejected,
     change_job_status,
     create_job,
@@ -175,16 +176,18 @@ def test_quote_and_dispatch_blocked_until_pricing_and_assignments(db, shop, stat
 def test_driver_cannot_move_jobs_until_assignments_exist(db: Session, shop) -> None:
     job = new_job(db, shop["dispatcher"])
     force(db, job, "dispatched")
-    with pytest.raises(StatusChangeRejected) as exc:
-        change_job_status(
-            db, shop["driver"], job_id=job.id, expected_version=1, to_status="accepted"
-        )
-    assert exc.value.code == "not_assignee"
-    with pytest.raises(StatusChangeRejected) as exc:
-        change_job_status(
-            db, shop["driver"], job_id=job.id, expected_version=1, to_status="on_hold"
-        )
-    assert exc.value.code == "forbidden"
+    # A job that isn't theirs is "not found" for a driver, for writes as for reads, so a
+    # rejected change can't reveal its status or version. (The state machine's own
+    # not_assignee/forbidden codes are covered in test_job_lifecycle.)
+    for target in ("accepted", "on_hold"):
+        with pytest.raises(JobNotFound):
+            change_job_status(
+                db, shop["driver"], job_id=job.id, expected_version=1, to_status=target
+            )
+        with pytest.raises(JobNotFound):
+            change_job_status(
+                db, shop["driver"], job_id=job.id, expected_version=99, to_status=target
+            )
 
 
 def test_dispatcher_can_move_a_field_step_on_behalf_with_reason(db: Session, shop) -> None:

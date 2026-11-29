@@ -41,6 +41,7 @@ from app.dispatch_validation import (
     normalize_vin,
     vin_check_digit_ok,
 )
+from app.errors import NotFound
 from app.job_lifecycle import TransitionError, TransitionFacts, check_transition, profile_statuses
 from app.job_models import (
     TERMINAL_STATUSES,
@@ -114,6 +115,10 @@ _COORD = Decimal("0.000001")
 
 class JobError(ValueError):
     """Invalid dispatch request (not found in this company, bad value, closed job)."""
+
+
+class JobNotFound(JobError, NotFound):
+    """The row isn't in this company (or the actor can't see it): one answer for both."""
 
 
 class JobConflict(JobError):
@@ -260,7 +265,7 @@ def _company_customer(db: Session, actor: TenantContext, customer_id: Any) -> Cu
         scope_to_company(select(Customer).where(Customer.id == cid), Customer, actor)
     )
     if customer is None:
-        raise JobError("Customer not found in this company.")
+        raise JobNotFound("Customer not found in this company.")
     return customer
 
 
@@ -519,7 +524,22 @@ def _company_job(db: Session, actor: TenantContext, job_id: Any, *, lock: bool =
         statement = statement.with_for_update()
     job = db.scalar(statement)
     if job is None:
-        raise JobError("Job not found in this company.")
+        raise JobNotFound("Job not found in this company.")
+    return job
+
+
+def _field_job(db: Session, actor: TenantContext, job_id: Any, granted: frozenset | set) -> Job:
+    """Lock a job for a field update (status, odometer, on-scene report).
+
+    Dispatch staff reach any company job. Anyone else reaches only a job assigned to them
+    (active or queued); any other job is "not found", exactly as the read paths say, so a
+    driver can't learn another job's status or version from a rejected update.
+    """
+    from app.assignments import is_assignee
+
+    job = _company_job(db, actor, job_id, lock=True)
+    if JOBS_DISPATCH not in granted and not is_assignee(db, actor, job, active_only=False):
+        raise JobNotFound("Job not found in this company.")
     return job
 
 
@@ -533,7 +553,7 @@ def _readable_job(db: Session, actor: TenantContext, job_id: Any) -> Job:
         raise PermissionDenied(f"Missing permission {JOBS_VIEW}.")
     job = _company_job(db, actor, job_id)
     if not can_view_job(db, actor, job):
-        raise JobError("Job not found in this company.")
+        raise JobNotFound("Job not found in this company.")
     return job
 
 
@@ -910,7 +930,7 @@ def change_job_status(
         if existing is not None:
             return existing
 
-    job = _company_job(db, actor, jid, lock=True)
+    job = _field_job(db, actor, jid, granted)
     if idempotency_key is not None:
         # A concurrent retry may have committed while we waited for the row lock: replay it
         # rather than reporting a version conflict for our own change.

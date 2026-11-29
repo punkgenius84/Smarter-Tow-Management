@@ -74,6 +74,7 @@ from app.jobs import (
     _bump,
     _company_job,
     _event,
+    _field_job,
     _jsonable,
     _request_hash,
     _text,
@@ -275,6 +276,23 @@ def _store_measurement(
 # ------------------------------------------------------------------ recording
 
 
+def list_job_measurements(db: Session, actor: TenantContext, *, job_id: UUID) -> list:
+    """Every recorded measurement on a job, corrections included, oldest first.
+
+    Visible to whoever can see the job (``jobs.get_job``: staff, or the job's driver).
+    """
+    from app.jobs import get_job
+
+    job = get_job(db, actor, job_id=job_id)
+    return list(
+        db.scalars(
+            select(JobMeasurement)
+            .where(JobMeasurement.company_id == job.company_id, JobMeasurement.job_id == job.id)
+            .order_by(JobMeasurement.recorded_at, JobMeasurement.id)
+        )
+    )
+
+
 def record_odometer_reading(
     db: Session,
     actor: TenantContext,
@@ -303,7 +321,7 @@ def record_odometer_reading(
     granted = effective_permissions(db, actor)
     if JOBS_DISPATCH not in granted and JOBS_UPDATE_STATUS not in granted:
         raise PermissionDenied(f"Missing permission {JOBS_UPDATE_STATUS}.")
-    job = _company_job(db, actor, job_id, lock=True)
+    job = _field_job(db, actor, job_id, granted)
     _towing_job(job)
     _not_invoiced(db, job)
     status = JobStatus(job.status)
@@ -564,7 +582,7 @@ def record_driver_report(
     ):
         raise JobError("reported_at must be timezone-aware.")
     granted = effective_permissions(db, actor)
-    job = _company_job(db, actor, job_id, lock=True)
+    job = _field_job(db, actor, job_id, granted)
     _towing_job(job)
     _not_invoiced(db, job)
     status = JobStatus(job.status)
@@ -1232,6 +1250,7 @@ __all__ = [
     "record_driver_report",
     "current_invoice",
     "issue_invoice",
+    "list_job_measurements",
     "quote_deltas",
     "record_odometer_reading",
     "record_routing_estimate",

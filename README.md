@@ -49,6 +49,7 @@ GitHub branches, pull requests, commits, issues, and CI are the shared source of
 - [Architecture](docs/ARCHITECTURE.md)
 - [Data model](docs/DATA_MODEL.md)
 - [Security](docs/SECURITY.md)
+- [Dispatch HTTP API](docs/API.md): request context, error contract, routes (step 6A; not production-ready)
 - [Integrations](docs/INTEGRATIONS.md)
 - [Florida compliance research checklist](docs/FLORIDA_COMPLIANCE.md)
 

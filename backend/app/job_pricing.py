@@ -38,6 +38,7 @@ from app.job_models import Job, JobEventType, JobStatus, JobVehicle, ServiceType
 from app.jobs import (
     JobConflict,
     JobError,
+    JobNotFound,
     _audit,
     _company_job,
     _event,
@@ -242,7 +243,7 @@ def publish_schedule(
         ).with_for_update()
     )
     if row is None:
-        raise JobError("Rate schedule version not found in this company.")
+        raise JobNotFound("Rate schedule version not found in this company.")
     if row.status == ScheduleStatus.PUBLISHED.value:
         raise JobConflict(f"{row.schedule_key} v{row.version} is already published.")
     _engine_schedule(row)
@@ -742,7 +743,7 @@ def accept_quote(
         )
     )
     if estimate is None or estimate.document_type != DocumentType.ESTIMATE_SENT.value:
-        raise JobError("Estimate not found on this job.")
+        raise JobNotFound("Estimate not found on this job.")
     if not quote_is_current(db, job, estimate):
         raise PricingUnavailable(
             "This estimate no longer prices the job: something it was priced on (service, "
@@ -838,6 +839,22 @@ def has_priced_estimate(db: Session, job: Job) -> bool:
     return quote is not None and quote_is_current(db, job, quote)
 
 
+def list_schedules(
+    db: Session, actor: TenantContext, *, schedule_key: str | None = None
+) -> list[RateScheduleVersion]:
+    """The company's rate schedule versions (drafts and published), newest first."""
+    require_permission(db, actor, SCHEDULE_VIEW)
+    statement = select(RateScheduleVersion).where(
+        RateScheduleVersion.company_id == actor.company_id
+    )
+    if schedule_key is not None:
+        statement = statement.where(RateScheduleVersion.schedule_key == schedule_key)
+    statement = statement.order_by(
+        RateScheduleVersion.schedule_key, RateScheduleVersion.version.desc()
+    )
+    return list(db.scalars(statement))
+
+
 def job_pricing_history(
     db: Session, actor: TenantContext, *, job_id: UUID
 ) -> list[PricingSnapshot]:
@@ -861,6 +878,7 @@ __all__ = [
     "current_quote",
     "has_priced_estimate",
     "job_pricing_history",
+    "list_schedules",
     "effective_service_time",
     "QUOTE_MEASUREMENTS",
     "price_job",

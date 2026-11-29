@@ -30,7 +30,7 @@ from app.job_pricing import (
     job_pricing_history,
     publish_schedule,
 )
-from app.jobs import IdempotencyConflict, JobConflict, JobError, job_history
+from app.jobs import IdempotencyConflict, JobConflict, JobError, JobNotFound, job_history
 from app.pricing.snapshot import SnapshotMismatch, payload_sha256
 from app.pricing_models import JobMeasurement, JobPriceLink, PricingSnapshot
 from tests.pricing_fixtures import OWNER_TOW_RULES, approve, publish_owner_tow_schedule, quote_job
@@ -301,8 +301,8 @@ def test_routing_estimate_validation(db, shop, tow_schedule) -> None:
 def test_only_the_active_driver_or_staff_with_a_reason(db, shop, tow_schedule) -> None:
     job, _ = quoted_tow(db, shop)
     drive_to(db, shop, job, "loaded")
-    with pytest.raises(PermissionDenied, match="active driver"):
-        odometer(db, shop, job, "loaded", LOADED_AT, actor=shop.driver_ctx[1])  # not theirs
+    with pytest.raises(JobNotFound):  # not theirs: not even visible
+        odometer(db, shop, job, "loaded", LOADED_AT, actor=shop.driver_ctx[1])
     with pytest.raises(JobError, match="A reason is required"):
         odometer(db, shop, job, "loaded", LOADED_AT, actor=shop.disp)
     row = odometer(
@@ -324,7 +324,7 @@ def test_driver_reading_has_no_on_behalf_reason(db, shop, tow_schedule) -> None:
 
 def test_late_reading_after_completion_is_staff_only_with_reason(db, shop, tow_schedule) -> None:
     job, _ = completed_tow(db, shop, at_dest=None)
-    with pytest.raises(PermissionDenied):  # the driver's assignment ended at completion
+    with pytest.raises(JobNotFound):  # the driver's assignment ended at completion
         odometer(db, shop, job, "at_dest", "100205.3")
     with pytest.raises(JobError, match="A reason is required"):
         odometer(db, shop, job, "at_dest", "100205.3", actor=shop.disp)

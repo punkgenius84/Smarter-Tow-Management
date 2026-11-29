@@ -35,6 +35,7 @@ from app.jobs import (
     IdempotencyConflict,
     JobConflict,
     JobError,
+    JobNotFound,
     StatusChangeRejected,
     change_job_status,
     create_job,
@@ -395,7 +396,7 @@ def test_driver_declines_and_queue_promotes(db: Session, shop: Shop) -> None:
     publish_owner_tow_schedule(db, shop.owner)
     quote_job(db, shop.disp, job)
     move(db, shop.disp, job, "dispatched")
-    with pytest.raises(StatusChangeRejected):  # the other driver can't decline it
+    with pytest.raises(JobNotFound):  # the other driver can't decline it, or even see it
         move(db, shop.driver_ctx[1], job, "new", reason="not mine")
     declined = move(db, dee_ctx, job, "new", reason="Too far away")
     assert declined.status == "new"
