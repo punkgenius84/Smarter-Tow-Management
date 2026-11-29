@@ -893,3 +893,18 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - exact-head CI [run 46295827395](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46295827395) on `96a6d6a`: green;
   - mutation checks: engine, measurement, revision, discount and invoice guards, each caught.
 - **Next:** ChatGPT reviews #24. Claude doesn't merge. After that, the PIN authorization PR (on the owner's go-ahead), then 6A.
+
+
+### 2026-11-29 — Claude: price-approval PIN started (stacked on PR #24)
+
+- **Owner go-ahead (in chat):** do the manager-PIN authorization (the PR #23 requirement) as its own PR now, then on-scene measurements (the owner decision on #24), then 6A.
+- **Branch:** `feature/price-approval-pins`, stacked on #24 (`980466c`), because it gates #24's publish and discount actions. It will be retargeted to `main` after #24 merges.
+- **Design**, reusing existing auth primitives with no second auth stack:
+  - one PIN per person, 6 digits, trivial PINs refused, stored as a `pwdlib`/Argon2 hash;
+  - setting or changing it requires the account password;
+  - new permission `pricing.price_change.approve`, checked at the moment of use, so revoking the role or PIN takes effect immediately;
+  - approval is inline on the protected call (publishing a schedule; applying an invoice discount), so it covers exactly that one change and can't be replayed or skipped via a direct call;
+  - throttled in `auth_rate_limits` through an independently committed connection (5 failures → 15-minute lockout, generic failure message);
+  - audit records requester, approver, before/after and reason;
+  - owner/admin can revoke a manager's PIN.
+- **Not possible yet, listed as launch work:** emailed/SMS recovery codes and account-holder notifications (there's no email/SMS provider yet). Job-level price overrides don't exist yet; they'll use the same gate when built.
