@@ -86,3 +86,7 @@ The app must **not** connect as a superuser or as the schema owner; otherwise Po
     DATABASE_URL=... python -m app.db_roles check
 
 CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP_ROLE=1` enables the role guard tests in `tests/test_db_roles.py`). A single-role local database still works for development (`alembic` falls back to `DATABASE_URL`); the guard tests are then skipped. Role names can be overridden with `STM_MIGRATOR_ROLE` / `STM_APP_ROLE`.
+
+## Fleet (dispatch step 1)
+
+`app/fleet.py` with models in `app/fleet_models.py` (migration `0005_dispatch_fleet`): trucks (unit number unique per company, class, body type, winch/dollies/go-jacks/low-clearance capabilities, max tow weight, status) and driver profiles (one per company membership; Florida license class A/B/C/E; which truck classes they can operate; on/off duty). Every function takes a `TenantContext`, requires `fleet.view` / `fleet.manage` (drivers may change only their **own** duty status), returns "not found in this company" for other tenants' rows, and writes audit events. Composite foreign keys make PostgreSQL reject a driver profile pointing at another company's member. New permissions: `fleet.view`, `fleet.manage`, `jobs.view_all` (dispatcher template gains `fleet.view` + `jobs.view_all`).

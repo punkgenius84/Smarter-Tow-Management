@@ -1,0 +1,238 @@
+"""Fleet service: trucks and driver profiles (docs/DISPATCH.md step 1).
+
+Tenant-safe by construction: every function takes a ``TenantContext``, checks an explicit
+permission through ``app.authz``, pins every query to ``actor.company_id``, and returns the
+same "not found" error for missing rows and other companies' rows (no existence oracle).
+Changes write an audit event. Functions flush but never commit.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.authz import require_permission
+from app.fleet_models import (
+    Driver,
+    DutyStatus,
+    LicenseClass,
+    Truck,
+    TruckBody,
+    TruckClass,
+    TruckStatus,
+)
+from app.models import AuditEvent, CompanyMembership, MembershipStatus
+from app.tenant import TenantContext, scope_to_company
+
+FLEET_VIEW = "fleet.view"
+FLEET_MANAGE = "fleet.manage"
+
+
+class FleetError(ValueError):
+    """Invalid fleet request (not found in this company, duplicate, bad value)."""
+
+
+def _audit(db: Session, actor: TenantContext, action: str, target_type: str, target_id, **details):
+    db.add(
+        AuditEvent(
+            company_id=actor.company_id,
+            actor_user_id=actor.user_id,
+            action=action,
+            target_type=target_type,
+            target_id=str(target_id),
+            details=details,
+        )
+    )
+
+
+def _enum(value: str, kind: type, field: str) -> str:
+    try:
+        return kind(value).value
+    except ValueError as exc:
+        allowed = ", ".join(v.value for v in kind)
+        raise FleetError(f"Invalid {field} {value!r}; expected one of: {allowed}.") from exc
+
+
+# ------------------------------------------------------------------ trucks
+
+
+def create_truck(
+    db: Session,
+    actor: TenantContext,
+    *,
+    unit_number: str,
+    truck_class: str,
+    body_type: str,
+    has_winch: bool = False,
+    has_dollies: bool = False,
+    has_go_jacks: bool = False,
+    low_clearance_capable: bool = False,
+    max_tow_weight_lbs: int | None = None,
+    plate: str | None = None,
+    vin: str | None = None,
+) -> Truck:
+    require_permission(db, actor, FLEET_MANAGE)
+    unit = unit_number.strip()
+    if not unit:
+        raise FleetError("Unit number is required.")
+    if max_tow_weight_lbs is not None and max_tow_weight_lbs <= 0:
+        raise FleetError("Max tow weight must be positive.")
+    truck = Truck(
+        company_id=actor.company_id,
+        unit_number=unit,
+        truck_class=_enum(truck_class, TruckClass, "truck class"),
+        body_type=_enum(body_type, TruckBody, "body type"),
+        has_winch=has_winch,
+        has_dollies=has_dollies,
+        has_go_jacks=has_go_jacks,
+        low_clearance_capable=low_clearance_capable,
+        max_tow_weight_lbs=max_tow_weight_lbs,
+        plate=plate.strip().upper() if plate else None,
+        vin=vin.strip().upper() if vin else None,
+    )
+    try:
+        with db.begin_nested():
+            db.add(truck)
+            db.flush()
+    except IntegrityError as exc:
+        raise FleetError(f"Unit number {unit!r} already exists in this company.") from exc
+    _audit(db, actor, "fleet.truck_created", "truck", truck.id, unit_number=unit)
+    db.flush()
+    return truck
+
+
+def _company_truck(db: Session, actor: TenantContext, truck_id: UUID) -> Truck:
+    truck = db.scalar(scope_to_company(select(Truck).where(Truck.id == truck_id), Truck, actor))
+    if truck is None:
+        raise FleetError("Truck not found in this company.")
+    return truck
+
+
+def set_truck_status(
+    db: Session, actor: TenantContext, *, truck_id: UUID, status: str, reason: str
+) -> Truck:
+    require_permission(db, actor, FLEET_MANAGE)
+    if not reason.strip():
+        raise FleetError("A reason is required to change truck status.")
+    truck = _company_truck(db, actor, truck_id)
+    new_status = _enum(status, TruckStatus, "truck status")
+    if truck.status != new_status:
+        old = truck.status
+        truck.status = new_status
+        _audit(db, actor, "fleet.truck_status_changed", "truck", truck.id,
+               old=old, new=new_status, reason=reason.strip())
+        db.flush()
+    return truck
+
+
+def list_trucks(db: Session, actor: TenantContext, *, in_service_only: bool = False) -> list[Truck]:
+    require_permission(db, actor, FLEET_VIEW)
+    stmt = select(Truck).order_by(Truck.unit_number)
+    if in_service_only:
+        stmt = stmt.where(Truck.status == TruckStatus.IN_SERVICE.value)
+    return list(db.scalars(scope_to_company(stmt, Truck, actor)))
+
+
+# ------------------------------------------------------------------ drivers
+
+
+def create_driver_profile(
+    db: Session,
+    actor: TenantContext,
+    *,
+    membership_id: UUID,
+    license_class: str | None = None,
+    license_expires_on: date | None = None,
+    can_operate_light: bool = True,
+    can_operate_medium: bool = False,
+    can_operate_heavy: bool = False,
+) -> Driver:
+    require_permission(db, actor, FLEET_MANAGE)
+    # Lock the membership so a concurrent suspension can't commit between this check
+    # and the insert (the database trigger enforces the same rule as a backstop).
+    membership = db.scalar(
+        scope_to_company(
+            select(CompanyMembership).where(CompanyMembership.id == membership_id),
+            CompanyMembership,
+            actor,
+        ).with_for_update()
+    )
+    if membership is None:
+        raise FleetError("Membership not found in this company.")
+    if membership.status != MembershipStatus.ACTIVE.value:
+        # Invited (not yet accepted), suspended and removed staff can't be provisioned as
+        # operational drivers; same active-membership boundary as TenantContext.
+        raise FleetError("Membership is not active.")
+    driver = Driver(
+        company_id=actor.company_id,
+        membership_id=membership.id,
+        license_class=_enum(license_class, LicenseClass, "license class")
+        if license_class
+        else None,
+        license_expires_on=license_expires_on,
+        can_operate_light=can_operate_light,
+        can_operate_medium=can_operate_medium,
+        can_operate_heavy=can_operate_heavy,
+    )
+    try:
+        with db.begin_nested():
+            db.add(driver)
+            db.flush()
+    except IntegrityError as exc:
+        raise FleetError("This member already has a driver profile.") from exc
+    _audit(db, actor, "fleet.driver_created", "driver", driver.id, membership_id=str(membership.id))
+    db.flush()
+    return driver
+
+
+def _company_driver(db: Session, actor: TenantContext, driver_id: UUID) -> Driver:
+    driver = db.scalar(
+        scope_to_company(select(Driver).where(Driver.id == driver_id), Driver, actor)
+    )
+    if driver is None:
+        raise FleetError("Driver not found in this company.")
+    return driver
+
+
+def set_duty_status(
+    db: Session, actor: TenantContext, *, driver_id: UUID, status: str
+) -> Driver:
+    """A driver may change their own duty status; anyone else needs ``fleet.manage``."""
+    driver = _company_driver(db, actor, driver_id)
+    if driver.membership_id != actor.membership_id:
+        require_permission(db, actor, FLEET_MANAGE)
+    new_status = _enum(status, DutyStatus, "duty status")
+    if new_status == DutyStatus.ON_DUTY.value:
+        # Same lock order as a suspension (membership, then driver). A suspension that
+        # commits later takes the driver off duty via the database trigger.
+        membership_status = db.scalar(
+            select(CompanyMembership.status)
+            .where(
+                CompanyMembership.id == driver.membership_id,
+                CompanyMembership.company_id == actor.company_id,
+            )
+            .with_for_update()
+        )
+        if membership_status != MembershipStatus.ACTIVE.value:
+            raise FleetError("Only drivers with an active membership can go on duty.")
+    if driver.duty_status != new_status:
+        old = driver.duty_status
+        driver.duty_status = new_status
+        _audit(db, actor, "fleet.duty_status_changed", "driver", driver.id,
+               old=old, new=new_status, self_service=driver.membership_id == actor.membership_id)
+        db.flush()
+    return driver
+
+
+def list_drivers(
+    db: Session, actor: TenantContext, *, on_duty_only: bool = False
+) -> list[Driver]:
+    require_permission(db, actor, FLEET_VIEW)
+    stmt = select(Driver).order_by(Driver.created_at)
+    if on_duty_only:
+        stmt = stmt.where(Driver.duty_status == DutyStatus.ON_DUTY.value)
+    return list(db.scalars(scope_to_company(stmt, Driver, actor)))
