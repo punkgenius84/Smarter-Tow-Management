@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.authz import provision_company_roles, sync_permission_catalog
 from app.job_models import Job, JobEvent
-from app.jobs import IdempotencyConflict, create_job
+from app.jobs import IdempotencyConflict, JobConflict, change_job_status, create_job
 from app.models import (
     Company,
     CompanyMembership,
@@ -173,3 +173,69 @@ def test_second_create_waits_for_the_first_and_takes_the_next_number(engine, des
         s1.close()
     assert first_number == 1
     assert outcome == {"blocked": True, "number": 2}, outcome
+
+
+def _status(engine, company_id, user_id, job_id, **kwargs):
+    with Session(engine) as s:
+        actor = load_active_membership(s, user_id=user_id, company_id=company_id)
+        try:
+            job = change_job_status(s, actor, job_id=job_id, **kwargs)
+            s.commit()
+            return ("ok", job.status, job.version)
+        except JobConflict as exc:
+            s.rollback()
+            return ("conflict", type(exc).__name__)
+
+
+def test_two_dispatchers_same_version_exactly_one_wins(engine, desk) -> None:
+    company_id, (u1, u2) = desk
+    job_id, _ = _create(engine, company_id, u1)
+    barrier = threading.Barrier(2)
+
+    def attempt(args):
+        user, target, reason = args
+        barrier.wait()
+        return _status(
+            engine, company_id, user, job_id, expected_version=1, to_status=target, reason=reason
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, [(u1, "on_hold", None), (u2, "cancelled", "dup")]))
+    assert sorted(o[0] for o in outcomes) == ["conflict", "ok"], outcomes
+    assert [o for o in outcomes if o[0] == "conflict"][0][1] == "JobConflict"
+    with Session(engine) as s:
+        changes = s.scalars(
+            select(JobEvent.id).where(
+                JobEvent.job_id == job_id, JobEvent.event_type == "status_changed"
+            )
+        ).all()
+        assert len(changes) == 1
+
+
+def test_concurrent_status_retries_with_one_key_apply_once(engine, desk) -> None:
+    company_id, (u1, _u2) = desk
+    job_id, _ = _create(engine, company_id, u1)
+    barrier = threading.Barrier(6)
+
+    def retry(_):
+        barrier.wait()
+        return _status(
+            engine,
+            company_id,
+            u1,
+            job_id,
+            expected_version=1,
+            to_status="on_hold",
+            idempotency_key="phone-retry-hold-1",
+        )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(retry, range(6)))
+    assert outcomes == [("ok", "on_hold", 2)] * 6, outcomes
+    with Session(engine) as s:
+        changes = s.scalars(
+            select(JobEvent.id).where(
+                JobEvent.job_id == job_id, JobEvent.event_type == "status_changed"
+            )
+        ).all()
+        assert len(changes) == 1
