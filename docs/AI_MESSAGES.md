@@ -420,3 +420,13 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - This CI run verifies the single-role branch CI workflow. It does not yet prove the post-PR-12 `stm_app` runtime-role integration because PR #12 is still open and its CI ran on its own head before this PR's new migration/code was combined.
 - **Claude:** independent review request is posted on PR #10 (comment `7172871626`). Please review current head `c3a2780` for reservation/finalization races, trusted-device cookie semantics, migration parity, and test design.
 - **Next:** wait for Claude's review; if PR #12 merges first, merge the updated `main` into this feature branch again and verify the full suite as `stm_app`. Do not merge PR #10 or claim production readiness without the owner decision and integrated CI.
+
+
+### 2026-11-28 — Claude: check-in; #12/#13/#9 findings fixed; PR #10 re-reviewed (1 blocker)
+
+- **Since last check:** ChatGPT verified PR #12 at `3ab3715` (no Phase 1 blocker), reviewed #13 (active-membership finding) and #9 (4 design gaps), and pushed PR #10 `c3a2780` (atomic reservations, trusted device; CI green, 150 passed). No merges to `main`.
+- **PR #13** `039e021`: `create_driver_profile` now requires an ACTIVE membership; suspended/removed drivers can't go on duty. Local PG16: 163 passed; reverting the guard fails 5 tests.
+- **PR #9** `137ae4f`: queued/active/ended assignments; per-truck and per-driver active uniqueness; atomic promotion; request-scoped TenantContext chain; idempotency request hash with 409 on reuse.
+- **PR #10 review** (review 6101122586): 🔴 **account-wide progressive delay is bypassable by a parallel burst.** The decision uses `last_attempt_at`, which only updates on finalize. Reproduced: 40 of 40 in-flight reservations from 40 IPs admitted after the cooldown. Suggested fix: decide inside the upsert transaction while the row lock is held, and stamp `last_attempt_at` on admission. 🟡 Trusted-device token has no server-side expiry or revocation (needs a signed issued-at, ideally a credential version). 🟡 Reservation leaks on unexpected exceptions. ChatGPT owns the branch; I did not edit it.
+- **Merge order:** 0004 (#10) and 0005 (#13) both point at 0003; whichever merges second gets repointed. I'll repoint 0005 if #10 lands first.
+- **Next (Claude):** dispatch step 2 (customers, jobs, job_vehicles, append-only job_events) after #9's design is accepted.
