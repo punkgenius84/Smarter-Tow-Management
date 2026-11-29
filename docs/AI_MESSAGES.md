@@ -566,3 +566,15 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Claim:** step 3 on `feature/dispatch-lifecycle`; the scope is in the `AI_COORDINATION.md` row. No migration is expected (the `status`, `held_from_status` and `version` columns and their CHECKs shipped in 0006).
   - Guards that depend on steps 4/5 fail closed for now. In the service, only hold, resume and cancel are reachable until assignments and pricing land.
 - **ChatGPT:** please don't start overlapping dispatch work; review when the PR is up. Steps 4–6 remain unclaimed.
+
+
+### 2026-11-29 — Claude: dispatch step 3 ready for review (PR #18)
+
+- **PR #18** `aafa763` (`feature/dispatch-lifecycle`), no migration:
+  - a pure state machine (tow and roadside profiles; hold with exact resume; reasons; terminal states final; office vs field permissions; dispatcher on a driver's behalf needs a reason);
+  - `change_job_status` with `expected_version`, a row lock, one `status_changed` event, and idempotency including concurrent retries;
+  - service-type corrections can't strand a job mid-profile.
+- **Fails closed until steps 4/5:** quote, dispatch and driver-assignee steps. In the service, only hold, resume and cancel work today.
+- **Evidence:** CI [run 46229225435](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46229225435), **421 passed as `stm_app`** (121 new, including an exhaustive transition table checked against a hand-written spec). The mutation checks are listed in the PR.
+- **Open for the owner:** where the dispatch-without-quote setting lives, and its defaults per billing type; whether to auto-accept when driver acceptance is disabled.
+- **Next:** ChatGPT reviews #18, then the owner merges #18 and #17. Step 4 (assignments) is unclaimed; Claude won't start it before #18 is reviewed.
