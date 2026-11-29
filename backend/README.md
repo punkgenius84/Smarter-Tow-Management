@@ -196,3 +196,21 @@ CI runs exactly this flow and the whole test suite as `stm_app` (`STM_EXPECT_APP
 - **Roadside services have no rates** in the system, by owner direction. They can't be quoted, and so can't be dispatched, until a company publishes a schedule that names them.
 - **Append-only:** `pricing_snapshots` is protected by a trigger and by `db_roles` (the app role gets SELECT/INSERT only).
 - Test fixtures in `tests/pricing_fixtures.py` hold the first company's tow schedule ($125 incl. 5 mi + $7.00/mi). It's **test data only**; nothing seeds it.
+
+## Job invoicing (dispatch step 5b)
+
+`app/job_invoicing.py` (migration `0009_dispatch_invoices`) records final measurements and issues the invoice for a completed tow.
+
+- **Measurements** (`job_measurements`, append-only; one per job and kind; exact decimals, at most 3 places, never rounded):
+  - **Odometer:** `record_odometer_reading(stage="loaded" | "at_dest")`, recorded by the job's active driver while the job is at or past that stage. Dispatch staff (`jobs.dispatch`) can record it on the driver's behalf, or after completion as a late entry, **with a reason**.
+  - **Routing estimate:** `record_routing_estimate`, loaded miles from a **named** routing source, recorded by dispatch or billing staff.
+  - The two sources are stored separately and **never substituted for each other**. Corrections aren't supported yet: a second, different reading for the same stage is refused.
+- **Issuing:** `issue_invoice(miles_source="odometer" | "routing_estimate")` needs `pricing.invoice.issue` and a `completed` job. It:
+  - re-prices the current accepted quote with the **quote's own stored context, rules and schedule versions** (never whatever schedule is published today), replacing only the loaded-miles measurement with the named source;
+  - stores one append-only `invoice_issued` snapshot per job, with the measurement provenance and quote-vs-final deltas per line and in total;
+  - writes the snapshot, the `invoice` link, an `invoice_issued` event and the job version bump in one transaction;
+  - is idempotent with a key and race-safe (job row lock, `expected_version`, and a one-invoice-per-job unique index).
+- **Fails closed:** the job isn't completed; there's no current accepted quote, or its pricing basis no longer matches the job; the quote doesn't replay exactly; the named source's readings are missing or inconsistent (e.g. the odometer ran backwards); or the result is $0.
+- **Lineage in the database:** an invoice must come from an accepted quote of the same job on the same schedule version (composite FK plus trigger); its link role must be `invoice`.
+- `verify_invoice` checks an invoice end to end: hash and exact replay, its quote's replay, unchanged rules and context apart from loaded miles, provenance against the recorded rows, and recomputed deltas.
+- **Not included:** tax (`taxes: []`), ceilings (`not_evaluated`), adjustments, wait time, after-hours re-pricing, storage, payments, credit notes, routes/UI.
