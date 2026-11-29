@@ -907,3 +907,22 @@ Camera/job-evidence architecture and documentation are intentionally deferred by
 #### Still-open owner decisions (do not guess)
 
 D4 price ceilings; D6 discount/adjustment approval threshold; D7 tax; after-hours and wait-time rules; storage/impound/legal fees and timelines; retention period; and any remaining account-setting placement details. DD1–DD4 decisions already recorded in `DISPATCH.md` remain settled. The owner-provided rate values above are not pending clarification.
+
+
+#### Owner-approved requirement — price-change PIN authorization (2026-11-29)
+
+The owner approved a PIN-gated workflow for editing regular pricing fields and authorizing job-level price overrides. Include this in Step 5c's design and implementation scope:
+
+- Each owner and individually authorized manager has a separate PIN; never use a shared company PIN.
+- Default to 6 digits. A configurable 4–6 digit PIN is acceptable only if the implementation supports it safely; recommend 6 digits.
+- When an employee ticks an override/edit control for a protected price, require a manager/owner PIN before allowing that specific change. The authorization is server-verified and scoped to the single operation/change; it must not unlock all price fields for a session or shift.
+- Record requester identity, authorizer identity, old value, new value, timestamp, reason, affected schedule/job and audit event. Require a reason for job-level price overrides. Do not treat a successful PIN check as anonymous approval.
+- PINs are stored only as a secure salted password hash (use the project's established password-hashing library/policy), never plaintext or reversible encryption. Do not log or expose PINs.
+- Apply rate limits, attempt throttling, temporary lockout/backoff and generic failure responses. Prevent replay of an authorization token and bind approval to the exact change payload/target.
+- PIN reset/recovery must never email or SMS the PIN itself. Provide verified email one-time code/link recovery at launch; SMS recovery can be added when the SMS provider is configured. Recovery tokens must be short-lived, single-use and rate-limited. A successful reset invalidates the old PIN and creates an audit/security event plus notification to the account holder.
+- Owner/admin can immediately revoke a manager's price-approval permission. Manager PIN recovery/reset must verify the manager's identity; owner-assisted reset is permitted only through an audited secure flow.
+- Keep separate controls for (a) editing company pricing schedules, (b) applying a one-job price override, and (c) percentage discounts. Do not let a schedule edit rewrite previously issued quotes/invoices; published versions and issued snapshots remain immutable. Discounts must retain original subtotal, percentage, discount amount, final total, requester/approver and reason.
+- Do not rely on a browser-only modal or client-side check. The server must verify the authorizer's active identity, role/permission, PIN and exact operation before committing the change. Employees cannot bypass this by calling an API directly.
+- Do not implement a second independent authentication stack if the existing identity/session/security primitives can safely support this. Inspect current auth design first; if a dedicated PIN verifier/reset mechanism is needed, document the threat model and tests.
+
+This is an owner-approved requirement, not a request to email/text a PIN. Email/SMS may deliver one-time recovery verification only.
