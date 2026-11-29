@@ -8,6 +8,7 @@ import copy
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, select, text
@@ -26,6 +27,7 @@ from app.job_pricing import (
     job_pricing_history,
     price_job,
     publish_schedule,
+    quote_is_current,
     send_estimate,
     verify_snapshot,
 )
@@ -421,7 +423,7 @@ def test_quote_must_match_the_job(db, shop: Shop, tow_schedule) -> None:
         changes={"tow_authority": "law_enforcement"},
     )
     db.refresh(job)
-    with pytest.raises(PricingUnavailable, match="changed after it was sent"):
+    with pytest.raises(PricingUnavailable, match="no longer prices the job"):
         accept_quote(
             db, shop.disp, job_id=job.id, estimate_id=estimate.id, expected_version=job.version
         )
@@ -586,8 +588,143 @@ def test_estimate_records_its_pricing_basis(db, shop: Shop, tow_schedule) -> Non
         "tow_authority": "consent",
         "vehicle_class": "light",
         "requested_for": None,
+        "service_time_basis": "time_of_estimate",
         "company_timezone": "America/New_York",
     }
+
+
+# ------------------------------------------------- effective service time (review finding 3)
+
+# 10:00 and 22:00 Eastern: the fictitious day ($125) and night ($175) windows.
+DAY = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+NIGHT = datetime(2026, 12, 2, 3, 0, tzinfo=UTC)
+
+
+def _clock(monkeypatch, at):
+    monkeypatch.setattr("app.job_pricing._now", lambda: at)
+
+
+def test_asap_estimate_sent_by_day_cannot_be_accepted_at_night(db, shop, monkeypatch) -> None:
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    assert job.requested_for is None
+    _clock(monkeypatch, DAY)
+    estimate = _estimate(db, shop, job)
+    assert estimate.total_minor == 12500
+    assert estimate.payload["context"]["service_time"] == DAY.isoformat()
+    _clock(monkeypatch, NIGHT)
+    db.refresh(job)
+    with pytest.raises(PricingUnavailable, match="different rate window"):
+        accept_quote(
+            db, shop.disp, job_id=job.id, estimate_id=estimate.id, expected_version=job.version
+        )
+    assert current_quote(db, job) is None
+    # A fresh estimate at night prices the night window and can be accepted.
+    night_estimate = _estimate(db, shop, job)
+    assert night_estimate.total_minor == 17500
+    db.refresh(job)
+    quote = accept_quote(
+        db, shop.disp, job_id=job.id, estimate_id=night_estimate.id, expected_version=job.version
+    )
+    assert quote.total_minor == 17500
+
+
+def test_asap_estimate_stays_valid_within_its_rate_window(db, shop, monkeypatch) -> None:
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    _clock(monkeypatch, DAY)
+    estimate = _estimate(db, shop, job)
+    _clock(monkeypatch, DAY + timedelta(hours=3))  # 13:00 Eastern, still day
+    db.refresh(job)
+    quote = accept_quote(
+        db, shop.disp, job_id=job.id, estimate_id=estimate.id, expected_version=job.version
+    )
+    assert quote.total_minor == 12500
+    assert has_priced_estimate(db, job)
+
+
+def test_asap_quote_stops_counting_when_the_clock_crosses_windows(db, shop, monkeypatch) -> None:
+    _windowed_schedule(db, shop)
+    job = shop.tow(**KNOWN_CAR)
+    _clock(monkeypatch, DAY)
+    db.refresh(job)
+    assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
+    quote_job(db, shop.disp, job, miles="5")
+    assert has_priced_estimate(db, job)
+    _clock(monkeypatch, NIGHT)
+    assert not has_priced_estimate(db, job)
+    with pytest.raises(StatusChangeRejected) as exc:
+        change_job_status(
+            db, shop.disp, job_id=job.id, expected_version=job.version, to_status="dispatched"
+        )
+    assert exc.value.code == "quote_required"
+
+
+def test_requested_for_quote_ignores_the_clock(db, shop, monkeypatch) -> None:
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    update_job_details(
+        db, shop.disp, job_id=job.id, expected_version=job.version, changes={"requested_for": DAY}
+    )
+    db.refresh(job)
+    _clock(monkeypatch, NIGHT)  # sent at night for a daytime tow: the day rate applies
+    _, quote = quote_job(db, shop.disp, job, miles="5")
+    assert quote.total_minor == 12500
+    assert quote.payload["context"]["service_time"] == DAY.isoformat()
+    assert quote.payload["pricing_basis"]["service_time_basis"] == "requested_for"
+    _clock(monkeypatch, DAY + timedelta(days=30))
+    assert has_priced_estimate(db, job)
+
+
+def test_send_estimate_refuses_a_priced_at_override(db, shop: Shop, tow_schedule) -> None:
+    job = shop.tow()
+    with pytest.raises(JobError, match="previews only"):
+        send_estimate(
+            db,
+            shop.disp,
+            job_id=job.id,
+            loaded_miles="7",
+            loaded_miles_source="dispatcher_entered",
+            priced_at=NIGHT,
+        )
+    assert db.scalar(select(PricingSnapshot).where(PricingSnapshot.job_id == job.id)) is None
+
+
+def test_price_job_preview_at_another_time_stores_nothing(db, shop, monkeypatch) -> None:
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    _clock(monkeypatch, DAY)
+    preview = price_job(
+        db,
+        shop.disp,
+        job_id=job.id,
+        loaded_miles="5",
+        loaded_miles_source="dispatcher_entered",
+        priced_at=NIGHT,
+    )
+    assert preview.total_minor == 17500
+    assert db.scalar(select(PricingSnapshot).where(PricingSnapshot.job_id == job.id)) is None
+    with pytest.raises(JobError, match="timezone-aware"):
+        price_job(
+            db,
+            shop.disp,
+            job_id=job.id,
+            loaded_miles="5",
+            loaded_miles_source="dispatcher_entered",
+            priced_at=NIGHT.replace(tzinfo=None),
+        )
+
+
+def test_asap_snapshot_is_current_only_in_its_own_window(db, shop, monkeypatch) -> None:
+    """quote_is_current re-prices the snapshot's own stored rules at the current time."""
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    _clock(monkeypatch, DAY)
+    estimate = _estimate(db, shop, job)
+    assert quote_is_current(db, job, estimate)
+    # Same stored rules, clock in the other window: replay at "now" disagrees.
+    _clock(monkeypatch, NIGHT)
+    assert not quote_is_current(db, job, estimate)
 
 
 # ------------------------------------------------------------- lineage in the database (review)
@@ -688,3 +825,19 @@ def test_db_rejects_a_link_whose_role_doesnt_match_the_snapshot(db, shop, tow_sc
                 )
             )
             db.flush()
+
+
+def test_snapshot_priced_at_a_time_other_than_requested_for_never_counts(db, shop) -> None:
+    """Backstop: basis says requested_for X, but the context was priced at Y → not current."""
+    _windowed_schedule(db, shop)
+    job = shop.tow()
+    update_job_details(
+        db, shop.disp, job_id=job.id, expected_version=job.version, changes={"requested_for": DAY}
+    )
+    db.refresh(job)
+    estimate = _estimate(db, shop, job)
+    assert quote_is_current(db, job, estimate)
+    forged = copy.deepcopy(estimate.payload)
+    forged["context"]["service_time"] = NIGHT.isoformat()
+    lookalike = SimpleNamespace(total_minor=estimate.total_minor, payload=forged)
+    assert not quote_is_current(db, job, lookalike)

@@ -22,6 +22,7 @@ evaluated yet (D4) and no tax applies (D7); every snapshot records that explicit
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -49,6 +50,7 @@ from app.pricing.model import Measurement, PriceResult, PricingContext, PricingE
 from app.pricing.money import format_usd
 from app.pricing.snapshot import (
     SCHEMA_VERSION,
+    SnapshotMismatch,
     build_snapshot,
     canonical_json,
     decode_schedule_definition,
@@ -77,6 +79,11 @@ CEILING_NOT_EVALUATED = {
     "reason": "Regulatory rate ceilings are not configured yet (owner decision D4).",
 }
 _REQUOTABLE = frozenset({JobStatus.NEW.value, JobStatus.QUOTED.value})
+
+
+def _now() -> datetime:
+    """The service clock (a function so tests can move it)."""
+    return datetime.now(UTC)
 
 
 class PricingUnavailable(JobError):
@@ -246,9 +253,9 @@ def _pricing_inputs(
 ) -> tuple[PricingContext, RateScheduleVersion]:
     if job.status not in _REQUOTABLE:
         raise JobError(f"Only new or quoted jobs can be priced (this one is {job.status}).")
-    at = priced_at or job.requested_for or datetime.now(UTC)
-    if at.tzinfo is None:
+    if priced_at is not None and (not isinstance(priced_at, datetime) or priced_at.tzinfo is None):
         raise JobError("priced_at must be timezone-aware.")
+    at = priced_at or effective_service_time(job)
     row = applicable_schedule(db, job.company_id, job.service_type, at)
     if row is None:
         raise PricingUnavailable(
@@ -333,8 +340,18 @@ def send_estimate(
     loaded_miles_source: str | None = None,
     priced_at: datetime | None = None,
 ) -> PricingSnapshot:
-    """Store exactly what the customer was sent (append-only) and record it on the job."""
+    """Store exactly what the customer was sent (append-only) and record it on the job.
+
+    The estimate is priced at the job's effective service time (``requested_for``, or the
+    moment it's sent for an ASAP job). ``priced_at`` is for previews only: a stored
+    estimate's recorded basis must always be the time it was actually priced at.
+    """
     require_permission(db, actor, QUOTE_CREATE)
+    if priced_at is not None:
+        raise JobError(
+            "priced_at is for previews only. To quote a different time, set the job's "
+            "requested time and send a new estimate."
+        )
     job = _company_job(db, actor, job_id, lock=True)
     context, row = _pricing_inputs(
         db,
@@ -402,13 +419,49 @@ def pricing_basis(db: Session, job: Job) -> dict[str, Any]:
         "tow_authority": job.tow_authority,
         "vehicle_class": vehicle_class,
         "requested_for": job.requested_for.isoformat() if job.requested_for else None,
+        # How the priced time was chosen; the exact time is the snapshot's context.service_time.
+        "service_time_basis": "requested_for" if job.requested_for else "time_of_estimate",
         "company_timezone": timezone,
     }
+
+
+def effective_service_time(job: Job) -> datetime:
+    """The time a job is priced for: its requested time, else now (an ASAP call)."""
+    return job.requested_for or _now()
 
 
 def _same_basis(snapshot: PricingSnapshot, basis: dict[str, Any]) -> bool:
     recorded = snapshot.payload.get("pricing_basis")
     return recorded is not None and canonical_json(recorded) == canonical_json(basis)
+
+
+def _prices_the_same_at(snapshot: PricingSnapshot, at: datetime) -> bool:
+    """Re-price the snapshot's own rules at ``at``; True only if every line and total match."""
+    core = copy.deepcopy({k: v for k, v in snapshot.payload.items() if k not in _EXTRA_KEYS})
+    core["context"]["service_time"] = at.isoformat()
+    try:
+        replay({"payload": core, "payload_sha256": payload_sha256(core)})
+    except SnapshotMismatch:
+        return False
+    return True
+
+
+def quote_is_current(db: Session, job: Job, snapshot: PricingSnapshot) -> bool:
+    """Does this estimate/quote still price the job as it is now?
+
+    Time basis (documented in DISPATCH.md §6): with a ``requested_for``, the snapshot is
+    tied to that exact time (it's in ``pricing_basis``; changing it makes the quote stale).
+    Without one (an ASAP call), the snapshot was priced at the moment it was sent; it stays
+    current only while re-pricing its *own stored rules* at the current time gives exactly
+    the same lines and totals. Crossing into a different rate window makes it stale, so a
+    new estimate is needed. Fails closed: a snapshot without a recorded basis never counts.
+    """
+    if snapshot.total_minor <= 0 or not _same_basis(snapshot, pricing_basis(db, job)):
+        return False
+    if job.requested_for is not None:
+        recorded = datetime.fromisoformat(snapshot.payload["context"]["service_time"])
+        return recorded == job.requested_for
+    return _prices_the_same_at(snapshot, _now())
 
 
 def verify_snapshot(snapshot: PricingSnapshot) -> PriceResult:
@@ -456,10 +509,11 @@ def accept_quote(
     )
     if estimate is None or estimate.document_type != DocumentType.ESTIMATE_SENT.value:
         raise JobError("Estimate not found on this job.")
-    if not _same_basis(estimate, pricing_basis(db, job)):
+    if not quote_is_current(db, job, estimate):
         raise PricingUnavailable(
-            "Something this estimate was priced on (service, tow authority, vehicle class, "
-            "requested time or company timezone) changed after it was sent. Send a new one."
+            "This estimate no longer prices the job: something it was priced on (service, "
+            "tow authority, vehicle class, requested time, company timezone) changed, or for "
+            "an ASAP job the current time falls in a different rate window. Send a new one."
         )
     verify_snapshot(estimate)
 
@@ -547,9 +601,7 @@ def current_quote(db: Session, job: Job) -> PricingSnapshot | None:
 def has_priced_estimate(db: Session, job: Job) -> bool:
     """True only for a current accepted quote that still matches the job's pricing basis."""
     quote = current_quote(db, job)
-    return (
-        quote is not None and quote.total_minor > 0 and _same_basis(quote, pricing_basis(db, job))
-    )
+    return quote is not None and quote_is_current(db, job, quote)
 
 
 def job_pricing_history(
@@ -574,8 +626,10 @@ __all__ = [
     "current_quote",
     "has_priced_estimate",
     "job_pricing_history",
+    "effective_service_time",
     "price_job",
     "pricing_basis",
+    "quote_is_current",
     "publish_schedule",
     "send_estimate",
     "verify_snapshot",
