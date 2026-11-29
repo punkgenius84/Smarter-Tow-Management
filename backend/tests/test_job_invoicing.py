@@ -500,7 +500,7 @@ def test_verify_invoice_detects_tampering(db, shop, tow_schedule) -> None:
     tampered(lambda p: p["quote_deltas"]["totals"].update(delta_minor=0), "deltas don't recompute")
     tampered(
         lambda p: p["final_measurements"]["loaded_miles"].update(value="7.3"),
-        "don't match its provenance",
+        "match its provenance",
     )
     tampered(
         lambda p: p["final_measurements"]["loaded_miles"]["odometer"]["loaded"].update(

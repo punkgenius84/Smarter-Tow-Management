@@ -69,6 +69,22 @@ class MeasurementKind(enum.StrEnum):
     ODOMETER_LOADED = "odometer_loaded"
     ODOMETER_AT_DEST = "odometer_at_dest"
     ROUTING_ESTIMATE = "routing_estimate"
+    # Checkpoint 2 (owner decision 2026-11-29): actual add-on measurements for the invoice.
+    DEADHEAD_MILES = "deadhead_miles"  # dispatcher; source dispatcher_entered/routing_estimate
+    WINCH_FEET = "winch_feet"  # reported by the job's driver
+    SKATES_DOLLIES = "skates_dollies"  # reported by the job's driver; 0 = not used, 1 = used
+
+
+DRIVER_REPORTED_KINDS = (MeasurementKind.WINCH_FEET, MeasurementKind.SKATES_DOLLIES)
+
+
+class ReportMethod(enum.StrEnum):
+    """How a driver-reported measurement reached the system."""
+
+    DRIVER_APP = "driver_app"  # the driver entered it against the job
+    PHONE = "phone"  # dispatch entered what the driver said
+    RADIO = "radio"
+    IN_PERSON = "in_person"
 
 
 def _in(column: str, values) -> str:
@@ -290,8 +306,30 @@ class JobMeasurement(Base):
             name="ck_measurement_correction_reason_present",
         ),
         CheckConstraint(
-            "supersedes_id IS NULL OR kind <> 'routing_estimate'",
+            "supersedes_id IS NULL OR kind IN ('odometer_loaded', 'odometer_at_dest')",
             name="ck_measurement_correction_odometer_only",
+        ),
+        CheckConstraint(
+            "(kind = 'deadhead_miles') = (source IS NOT NULL)", name="ck_measurement_source"
+        ),
+        CheckConstraint(
+            "source IS NULL OR source IN ('dispatcher_entered', 'routing_estimate')",
+            name="ck_measurement_source_values",
+        ),
+        CheckConstraint(
+            "(kind IN ('winch_feet', 'skates_dollies')) = "
+            "(reported_by_user_id IS NOT NULL AND report_method IS NOT NULL)",
+            name="ck_measurement_driver_report",
+        ),
+        CheckConstraint(
+            "report_method IS NULL OR " + _in("report_method", ReportMethod),
+            name="ck_measurement_report_method",
+        ),
+        CheckConstraint(
+            "(kind <> 'deadhead_miles' OR value <= 2000)"
+            " AND (kind <> 'winch_feet' OR value <= 5000)"
+            " AND (kind <> 'skates_dollies' OR value IN (0, 1))",
+            name="ck_measurement_addon_values",
         ),
         CheckConstraint(_in("kind", MeasurementKind), name="ck_measurement_kind"),
         CheckConstraint(
@@ -328,6 +366,14 @@ class JobMeasurement(Base):
     recorded_at: Mapped[datetime] = _now()
     # Device time for late/offline uploads; stored as-is, never used for ordering or pricing.
     reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Deadhead only: where the miles came from (dispatcher_entered / routing_estimate).
+    source: Mapped[str | None] = mapped_column(String(30))
+    # Driver-reported kinds: the driver who reported it, and how. ``recorded_by_user_id`` is
+    # whoever entered it (the driver in the app, or a dispatcher relaying the driver).
+    reported_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    report_method: Mapped[str | None] = mapped_column(String(20))
     # A correction: the reading this row replaces, and why (supervisor/owner only).
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     correction_reason: Mapped[str | None] = mapped_column(String(500))

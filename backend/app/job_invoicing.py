@@ -43,7 +43,18 @@ from sqlalchemy.orm import Session
 
 from app.assignments import is_assignee
 from app.authz import PermissionDenied, effective_permissions, require_permission
-from app.job_models import TOWING_SERVICES, Job, JobEvent, JobEventType, JobStatus, ServiceType
+from app.fleet_models import Driver
+from app.job_models import (
+    TOWING_SERVICES,
+    AssignmentEndReason,
+    AssignmentState,
+    Job,
+    JobAssignment,
+    JobEvent,
+    JobEventType,
+    JobStatus,
+    ServiceType,
+)
 from app.job_pricing import (
     _EXTRA_KEYS,
     CEILING_NOT_EVALUATED,
@@ -68,6 +79,7 @@ from app.jobs import (
     _text,
     _uuid,
 )
+from app.models import CompanyMembership
 from app.pricing.engine import ENGINE_VERSION, price
 from app.pricing.model import Adjustment, Measurement, PricingError
 from app.pricing.money import format_usd, minor_to_decimal, to_minor
@@ -81,12 +93,14 @@ from app.pricing.snapshot import (
     payload_sha256,
 )
 from app.pricing_models import (
+    DRIVER_REPORTED_KINDS,
     DocumentType,
     JobMeasurement,
     JobPriceLink,
     MeasurementKind,
     PriceLinkRole,
     PricingSnapshot,
+    ReportMethod,
 )
 from app.tenant import TenantContext
 
@@ -193,19 +207,29 @@ def _store_measurement(
     provider: str | None = None,
     on_behalf_reason: str | None = None,
     reported_at: datetime | None = None,
+    source: str | None = None,
+    reported_by_user_id: UUID | None = None,
+    report_method: str | None = None,
 ) -> JobMeasurement:
     existing = _measurements(db, job).get(kind.value)
     if existing is not None:
         if (
             existing.value == value
             and existing.provider == provider
+            and existing.source == source
+            and existing.reported_by_user_id == reported_by_user_id
+            and existing.report_method == report_method
             and existing.recorded_by_user_id == actor.user_id
         ):
             return existing  # a retry of the same entry: nothing is recorded twice
+        fix = (
+            f"A supervisor or owner can correct it ({MEASUREMENTS_CORRECT})"
+            if kind in (MeasurementKind.ODOMETER_LOADED, MeasurementKind.ODOMETER_AT_DEST)
+            else "Corrections of this measurement aren't supported yet"
+        )
         raise JobConflict(
             f"This job already has a {kind.value.replace('_', ' ')} recorded "
-            f"({existing.value}). A supervisor or owner can correct it "
-            f"({MEASUREMENTS_CORRECT}); it's never overwritten."
+            f"({existing.value}). {fix}; it's never overwritten."
         )
     row = JobMeasurement(
         company_id=actor.company_id,
@@ -216,6 +240,9 @@ def _store_measurement(
         on_behalf_reason=on_behalf_reason,
         recorded_by_user_id=actor.user_id,
         reported_at=reported_at,
+        source=source,
+        reported_by_user_id=reported_by_user_id,
+        report_method=report_method,
     )
     try:
         with db.begin_nested():
@@ -236,6 +263,9 @@ def _store_measurement(
             "value": value,
             "provider": provider,
             "on_behalf_reason": on_behalf_reason,
+            "source": source,
+            "reported_by_user_id": reported_by_user_id,
+            "report_method": report_method,
         },
     )
     db.flush()
@@ -438,6 +468,135 @@ def record_routing_estimate(
     )
 
 
+# ------------------------------------------------------------------ on-scene measurements
+
+
+DEADHEAD_SOURCES = frozenset({"dispatcher_entered", "routing_estimate"})
+RELAY_METHODS = frozenset({ReportMethod.PHONE, ReportMethod.RADIO, ReportMethod.IN_PERSON})
+_DRIVER_STATUSES = frozenset(
+    {JobStatus.ON_SCENE, JobStatus.LOADED, JobStatus.EN_ROUTE_TO_DEST, JobStatus.AT_DEST}
+)
+_DISPATCH_STATUSES = _DRIVER_STATUSES | {JobStatus.COMPLETED}
+
+
+def _job_driver_user_id(db: Session, job: Job) -> UUID | None:
+    """The user of the job's driver: the active assignment, else the one that completed it."""
+    return db.scalar(
+        select(CompanyMembership.user_id)
+        .join(Driver, Driver.membership_id == CompanyMembership.id)
+        .join(JobAssignment, JobAssignment.driver_id == Driver.id)
+        .where(
+            JobAssignment.company_id == job.company_id,
+            JobAssignment.job_id == job.id,
+            (JobAssignment.state == AssignmentState.ACTIVE.value)
+            | (JobAssignment.end_reason == AssignmentEndReason.COMPLETED.value),
+        )
+        .order_by(JobAssignment.activated_at.desc().nulls_last())
+        .limit(1)
+    )
+
+
+def record_deadhead_miles(
+    db: Session, actor: TenantContext, *, job_id: UUID, miles: Any, source: str
+) -> JobMeasurement:
+    """Dispatch records the actual deadhead: drop-off back toward the yard (owner decision).
+
+    Kept apart from loaded miles and roadside distance. ``source`` is ``dispatcher_entered``
+    or ``routing_estimate``. Recorded once the vehicle is at its destination.
+    """
+    require_permission(db, actor, JOBS_DISPATCH)
+    if source not in DEADHEAD_SOURCES:
+        raise JobError(f"source must be one of: {', '.join(sorted(DEADHEAD_SOURCES))}.")
+    value = _exact(miles, "miles", maximum=MAX_LOADED_MILES)
+    job = _company_job(db, actor, job_id, lock=True)
+    _towing_job(job)
+    _not_invoiced(db, job)
+    if JobStatus(job.status) not in (JobStatus.AT_DEST, JobStatus.COMPLETED):
+        raise JobError(
+            f"Deadhead is recorded after drop-off (at destination or completed); "
+            f"the job is {job.status}."
+        )
+    return _store_measurement(
+        db, actor, job, kind=MeasurementKind.DEADHEAD_MILES, value=value, source=source
+    )
+
+
+def record_driver_report(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    kind: str,
+    value: Any,
+    report_method: str,
+    reported_by_user_id: UUID | None = None,
+    reported_at: datetime | None = None,
+) -> JobMeasurement:
+    """Record what the job's driver reports from the scene: winch feet, or skates/dollies.
+
+    - The job's **active driver** enters it in the driver app: ``report_method="driver_app"``.
+    - **Dispatch** (``jobs.dispatch``) enters what the driver told them when the app isn't
+      used: ``report_method`` is ``phone`` / ``radio`` / ``in_person``, and
+      ``reported_by_user_id`` must be the job's driver. The dispatcher stays the recorder,
+      so the entry is never attributed to the driver.
+
+    ``skates_dollies`` is 0 (not used) or 1 (used). ``winch_feet`` 0 means no winching. Both
+    are required on an invoice whose rates use them.
+    """
+    try:
+        measurement = MeasurementKind(kind)
+    except ValueError:
+        measurement = None
+    if measurement not in DRIVER_REPORTED_KINDS:
+        raise JobError("kind must be 'winch_feet' or 'skates_dollies'.")
+    try:
+        method = ReportMethod(report_method)
+    except ValueError as exc:
+        raise JobError(
+            f"report_method must be one of: {', '.join(m.value for m in ReportMethod)}."
+        ) from exc
+    maximum = Decimal("1") if measurement is MeasurementKind.SKATES_DOLLIES else Decimal("5000")
+    number = _exact(value, kind, maximum=maximum)
+    if measurement is MeasurementKind.SKATES_DOLLIES and number not in (0, 1):
+        raise JobError("skates_dollies must be 0 (not used) or 1 (used).")
+    if reported_at is not None and (
+        not isinstance(reported_at, datetime) or reported_at.tzinfo is None
+    ):
+        raise JobError("reported_at must be timezone-aware.")
+    granted = effective_permissions(db, actor)
+    job = _company_job(db, actor, job_id, lock=True)
+    _towing_job(job)
+    _not_invoiced(db, job)
+    status = JobStatus(job.status)
+    driver_user = _job_driver_user_id(db, job)
+    if method is ReportMethod.DRIVER_APP:
+        if not (JOBS_UPDATE_STATUS in granted and is_assignee(db, actor, job, active_only=True)):
+            raise PermissionDenied("Only the job's active driver reports through the driver app.")
+        if reported_by_user_id not in (None, actor.user_id):
+            raise JobError("In the driver app the driver reports for themselves.")
+        if status not in _DRIVER_STATUSES:
+            raise JobError(f"The driver reports this on scene; the job is {status}.")
+        reporter = actor.user_id
+    else:
+        if JOBS_DISPATCH not in granted:
+            raise PermissionDenied(f"Missing permission {JOBS_DISPATCH}.")
+        reporter = _uuid(reported_by_user_id, "reported_by_user_id")
+        if reporter is None or driver_user is None or reporter != driver_user:
+            raise JobError("reported_by_user_id must be this job's driver.")
+        if status not in _DISPATCH_STATUSES:
+            raise JobError(f"This is recorded from the scene onward; the job is {status}.")
+    return _store_measurement(
+        db,
+        actor,
+        job,
+        kind=measurement,
+        value=number,
+        reported_by_user_id=reporter,
+        report_method=method.value,
+        reported_at=reported_at,
+    )
+
+
 # ------------------------------------------------------------------ final miles
 
 
@@ -605,26 +764,74 @@ def discount_adjustment(subtotal_minor: int, percent: Decimal, reason: str) -> A
     )
 
 
+ADDON_KINDS = (
+    MeasurementKind.DEADHEAD_MILES,
+    MeasurementKind.WINCH_FEET,
+    MeasurementKind.SKATES_DOLLIES,
+)
+
+
+def addon_requirements(quote_payload: dict[str, Any], service_type: str) -> list[str]:
+    """The add-on measurements the quote's own rules use for this service (sorted).
+
+    A rule uses a measurement as its quantity or as an add-on gate. Each such measurement
+    must be recorded (explicit 0 included) before the invoice can be issued.
+    """
+    needed = set()
+    for schedule in quote_payload["schedules"]:
+        for rule in schedule["rules"]:
+            services = rule["applies_when"].get("service_types") or []
+            if services and service_type not in services:
+                continue
+            needed.add(rule.get("quantity_key"))
+            needed.update(rule["applies_when"].get("measurements") or [])
+    return sorted(kind.value for kind in ADDON_KINDS if kind.value in needed)
+
+
+def _addon_source(row: JobMeasurement) -> str:
+    return row.source if row.kind == MeasurementKind.DEADHEAD_MILES.value else "driver_reported"
+
+
+def _final_addons(
+    db: Session, job: Job, quote: PricingSnapshot
+) -> tuple[dict[str, Measurement], dict[str, Any]]:
+    """Recorded add-on measurements the quote's rules need; fails closed when one is missing."""
+    required = addon_requirements(quote.payload, job.service_type)
+    every = _all_measurements(db, job)
+    rows = _current(every)
+    missing = [name for name in required if name not in rows]
+    if missing:
+        raise PricingUnavailable(
+            f"Record the actual {', '.join(missing)} before invoicing (enter 0 when not used). "
+            "Quoted estimates are never billed as actual usage."
+        )
+    values, provenance = {}, {}
+    for name in required:
+        row = rows[name]
+        values[name] = Measurement(row.value, _addon_source(row))
+        provenance[name] = {
+            **_reading(every, row),
+            "source": _addon_source(row),
+            "reported_by_user_id": (
+                str(row.reported_by_user_id) if row.reported_by_user_id else None
+            ),
+            "report_method": row.report_method,
+        }
+    return values, provenance
+
+
 def _final_payload(
     quote: PricingSnapshot,
-    miles: Measurement | None,
-    provenance: dict[str, Any] | None,
+    replacements: dict[str, Measurement],
+    final_measurements: dict[str, Any],
     discount: tuple[Decimal, str, TenantContext, TenantContext] | None = None,
 ) -> tuple[dict[str, Any], int]:
     core = copy.deepcopy(_core(quote.payload))
     context, schedules, adjustments = decode_inputs(core)
-    if miles is not None:
-        replaced = False
-        measurements = []
-        for name, value in context.measurements:
-            if name == "loaded_miles":
-                measurements.append((name, miles))
-                replaced = True
-            else:
-                measurements.append((name, value))
-        if not replaced:
-            measurements.append(("loaded_miles", miles))
-        context = dataclasses.replace(context, measurements=tuple(measurements))
+    if replacements:
+        measurements = dict(context.measurements)
+        measurements.update(replacements)
+        context = dataclasses.replace(context, measurements=tuple(measurements.items()))
     try:
         result = price(context, schedules, adjustments)
         discount_record = None
@@ -650,16 +857,15 @@ def _final_payload(
             "A $0 invoice is never issued."
         )
     built = build_snapshot(context, schedules, adjustments, result)["payload"]
-    carried = sorted(
-        name for name, _ in context.measurements if name != "loaded_miles" or miles is None
-    )
+    carried = sorted(name for name, _ in context.measurements if name not in replacements)
     payload = {
         **built,
         "ceiling_evaluation": CEILING_NOT_EVALUATED,
         "taxes": [],
         "pricing_basis": quote.payload["pricing_basis"],
-        "final_measurements": {"loaded_miles": provenance} if miles is not None else {},
-        # Priced at their quoted values (no final capture yet; see DISPATCH.md §6).
+        "final_measurements": final_measurements,
+        # Billed at their quoted values: only measurements no rule needs a final value for
+        # (e.g. a roadside call's distance from the shop).
         "measurements_from_quote": carried,
         "discount": discount_record,
         "quote_deltas": quote_deltas(quote.payload, built),
@@ -807,7 +1013,13 @@ def issue_invoice(
             "A roadside job has no loaded miles; invoice it without a miles source "
             "(it's billed on its quoted distance from the shop)."
         )
-    miles, provenance = _final_loaded_miles(db, job, miles_source) if towing else (None, None)
+    replacements, final_measurements = {}, {}
+    if towing:
+        miles, provenance = _final_loaded_miles(db, job, miles_source)
+        replacements["loaded_miles"], final_measurements["loaded_miles"] = miles, provenance
+        addons, addon_provenance = _final_addons(db, job, quote)
+        replacements.update(addons)
+        final_measurements.update(addon_provenance)
     approver = None
     if percent is not None:
         from app.price_approval import verify_approval
@@ -815,8 +1027,8 @@ def issue_invoice(
         approver = verify_approval(db, actor, discount_approval)
     payload, total_minor = _final_payload(
         quote,
-        miles,
-        provenance,
+        replacements,
+        final_measurements,
         (percent, reason, actor, approver) if percent is not None else None,
     )
 
@@ -860,7 +1072,9 @@ def issue_invoice(
             "snapshot_id": invoice.id,
             "quote_id": quote.id,
             "miles_source": miles_source,
-            "loaded_miles": miles.value if miles is not None else None,
+            "loaded_miles": (
+                replacements["loaded_miles"].value if "loaded_miles" in replacements else None
+            ),
             "quoted_total_minor": deltas["quoted_total_minor"],
             "discount_minor": (payload["discount"] or {}).get("amount_minor", 0),
             "total_minor": total_minor,
@@ -934,10 +1148,11 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
     if not same(strip(final["context"]), strip(quoted["context"])):
         raise SnapshotMismatch("The invoice's pricing context differs from its quote's.")
     final_m, quoted_m = _measurement_map(final["context"]), _measurement_map(quoted["context"])
-    if {k: v for k, v in final_m.items() if k != "loaded_miles"} != {
-        k: v for k, v in quoted_m.items() if k != "loaded_miles"
+    finals = final["final_measurements"]
+    if {k: v for k, v in final_m.items() if k not in finals} != {
+        k: v for k, v in quoted_m.items() if k not in finals
     }:
-        raise SnapshotMismatch("The invoice changed a measurement other than loaded miles.")
+        raise SnapshotMismatch("The invoice changed a quoted measurement it has no record for.")
     if not same(
         final["source_quote"],
         {"snapshot_id": str(quote.id), "payload_sha256": quote.payload_sha256},
@@ -946,14 +1161,14 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
     if not same(final["quote_deltas"], quote_deltas(quoted, _core(final))):
         raise SnapshotMismatch("The invoice's quote-vs-final deltas don't recompute.")
 
-    if "loaded_miles" not in final["final_measurements"]:  # roadside: billed as quoted
-        if final_m != quoted_m:
-            raise SnapshotMismatch("The invoice changed a quoted measurement.")
+    for name, entry in finals.items():
+        if final_m.get(name) != {"value": entry["value"], "source": entry["source"]}:
+            raise SnapshotMismatch(f"The invoice's {name} doesn't match its provenance.")
+    if "loaded_miles" not in finals:  # roadside: billed as quoted
+        if finals:
+            raise SnapshotMismatch("A roadside invoice has no recorded measurements.")
         return
-    provenance = final["final_measurements"]["loaded_miles"]
-    used = final_m.get("loaded_miles")
-    if used is None or used != {"value": provenance["value"], "source": provenance["source"]}:
-        raise SnapshotMismatch("The invoice's loaded miles don't match its provenance.")
+    provenance = finals["loaded_miles"]
     rows = {
         str(r.id): r
         for r in db.scalars(
@@ -984,6 +1199,25 @@ def verify_invoice(db: Session, invoice: PricingSnapshot) -> None:
             raise SnapshotMismatch("The invoice's routing-estimate miles don't match.")
     else:
         raise SnapshotMismatch("The invoice's miles source is unknown.")
+    if sorted(n for n in finals if n != "loaded_miles") != addon_requirements(
+        quoted, quoted["context"]["service_type"]
+    ):
+        raise SnapshotMismatch("The invoice's recorded add-ons don't match what its rates need.")
+    for name in (n for n in finals if n != "loaded_miles"):
+        entry = finals[name]
+        row = rows.get(entry["measurement_id"])
+        if row is None:
+            raise SnapshotMismatch(f"The invoice's {name} doesn't match the recorded row.")
+        recorded = {
+            **_reading(list(rows.values()), row),
+            "source": _addon_source(row),
+            "reported_by_user_id": (
+                str(row.reported_by_user_id) if row.reported_by_user_id else None
+            ),
+            "report_method": row.report_method,
+        }
+        if row.kind != name or not same(entry, recorded):
+            raise SnapshotMismatch(f"The invoice's {name} doesn't match the recorded row.")
 
 
 __all__ = [
@@ -992,7 +1226,10 @@ __all__ = [
     "discount_adjustment",
     "MEASUREMENTS_CORRECT",
     "MILES_SOURCES",
+    "addon_requirements",
     "correct_odometer_reading",
+    "record_deadhead_miles",
+    "record_driver_report",
     "current_invoice",
     "issue_invoice",
     "quote_deltas",
