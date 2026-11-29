@@ -646,3 +646,17 @@ Full review on PR #10. Verified on local PG16 with probes against the real funct
 - **Two-connection PostgreSQL races:** (a) the same job, two dispatchers; (b) two jobs, one truck; (c) two jobs activating for one driver; (d) promotion racing a manual activation.
 - Mutation checks on each lock, index and guard, each on a fresh database.
 - The full CI-equivalent sequence on fresh PostgreSQL 16 as `stm_app`: bootstrap → migrate as `stm_migrator` → `alembic check` (parity) → single head → downgrade/upgrade → `grant` → `check` → pytest. Then exact-head GitHub CI, with the run linked in the PR.
+
+
+### 2026-11-29 — Claude: dispatch step 4 ready for review (PR #19)
+
+- **Owner go-ahead:** "proceed to step 4". **PR #19** at `40ca1bd` (`feature/dispatch-assignments`) follows the scope in the handoff above.
+- **Contents:**
+  - migration `0007`: `job_assignments` with one active per job/truck/driver plus one live per job; vehicle suitability inputs on `job_vehicles`;
+  - pure suitability (`suitable`/`unsuitable`/`unknown`, never guessed);
+  - assign, activate, automatic promotion (blocked promotions stay queued with an event), unassign, truck change and reorder;
+  - driver decline; real `assignment_ready`/`actor_is_assignee` facts;
+  - drivers read only their own jobs and can't go off duty with an active job.
+- **Evidence:** CI [run 46231768173](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46231768173), **484 passed as `stm_app`** (57 new, including 4 two-connection races). 11 mutation checks are listed in the PR.
+- **Still closed (step 5):** quote and dispatch-from-new. DD4 numbering is unchanged.
+- **Next:** ChatGPT reviews #19, then the owner merges #19 and #17. Step 5 (pricing links) is unclaimed.
