@@ -1,4 +1,14 @@
-export type ApiError = Error & { status: number; code?: string };
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
 
 async function request<T>(path: string, options: {
   method?: string;
@@ -17,10 +27,7 @@ async function request<T>(path: string, options: {
   if (response.status === 204) return undefined as T;
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
-    const error = new Error(String(payload.detail ?? `Request failed (${response.status})`)) as ApiError;
-    error.status = response.status;
-    if (typeof payload.code === "string") error.code = payload.code;
-    throw error;
+    throw new ApiError(String(payload.detail ?? `Request failed (${response.status})`), response.status, typeof payload.code === "string" ? payload.code : undefined);
   }
   return payload as T;
 }
@@ -46,10 +53,7 @@ export const api = {
     });
     const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
-      const error = new Error(String(payload.detail ?? "Sign in failed.")) as ApiError;
-      error.status = response.status;
-      if (typeof payload.code === "string") error.code = payload.code;
-      throw error;
+      throw new ApiError(String(payload.detail ?? "Sign in failed."), response.status, typeof payload.code === "string" ? payload.code : undefined);
     }
     return payload as { csrf_token: string; user_id: string; email: string; mfa_required: boolean };
   },
