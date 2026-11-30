@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AuditEvent, AuthRateLimit, User, UserSession
+from app.models import AuditEvent, AuthRateLimit, Company, CompanyMembership, User, UserSession
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -539,6 +539,33 @@ def me(
         "email": auth.user.email,
         "csrf_token": csrf_token,
     }
+
+
+@router.get("/companies")
+def list_my_companies(
+    auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, str]]:
+    """List only active companies to which the authenticated user belongs."""
+    rows = db.execute(
+        select(CompanyMembership, Company)
+        .join(Company, Company.id == CompanyMembership.company_id)
+        .where(
+            CompanyMembership.user_id == auth.user.id,
+            CompanyMembership.status == "active",
+            Company.is_active.is_(True),
+        )
+        .order_by(Company.name, Company.id)
+    ).all()
+    return [
+        {
+            "company_id": str(membership.company_id),
+            "membership_id": str(membership.id),
+            "name": company.name,
+            "timezone": company.timezone,
+        }
+        for membership, company in rows
+    ]
 
 
 @router.post("/tenant")
