@@ -252,6 +252,28 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function checkQueueAndDispatch(job: Job) {
+    if (!companyId || !selectedDriverId) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const queue = await api.driverQueue(companyId, selectedDriverId);
+      const assignment = queue.find(item => item.job_id === job.id);
+      if (!assignment) {
+        setJobActionMessage("No active or queued assignment for this job and driver was found.");
+        return;
+      }
+      if (assignment.state !== "active") {
+        setJobActionMessage("The assignment is still queued. It will promote automatically when the driver's current job ends.");
+        return;
+      }
+      const fresh = await api.job(companyId, job.id);
+      await api.changeStatus(companyId, csrf, fresh, "dispatched");
+      setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
+      setJobs(await api.jobs(companyId));
+    } catch (err) { setError(explain(err)); }
+    finally { setBusy(false); }
+  }
+
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
     if (!next || !companyId) return;
@@ -390,7 +412,7 @@ export default function App() {
                 <label className="span-two">Suitability override reason (only if required)<input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Leave blank unless dispatch policy requires an override" /></label>
               </div>
               <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
-              <button className="primary" disabled={busy || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button>
+              <div className="assignment-actions"><button className="primary" disabled={busy || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
           </section>}
