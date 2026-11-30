@@ -5,7 +5,6 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, status
-from sqlalchemy import select
 
 from app import assignments as assign
 from app import fleet
@@ -25,8 +24,6 @@ from app.api.schemas import (
     TruckOut,
     TruckStatusIn,
 )
-from app.models import CompanyMembership, User
-from app.tenant import scope_to_company
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: fleet"])
 CREATED = status.HTTP_201_CREATED
@@ -57,46 +54,23 @@ def set_truck_status(truck_id: UUID, body: TruckStatusIn, actor: Writer, db: DB)
 @router.get("/drivers", response_model=list[DriverOut])
 def list_drivers(actor: Reader, db: DB, on_duty_only: bool = False):
     drivers = fleet.list_drivers(db, actor, on_duty_only=on_duty_only)
-    if not drivers:
-        return []
-    membership_ids = [driver.membership_id for driver in drivers]
-    names = dict(db.execute(
-        scope_to_company(
-            select(CompanyMembership.id, User.display_name)
-            .join(User, User.id == CompanyMembership.user_id)
-            .where(CompanyMembership.id.in_(membership_ids)),
-            CompanyMembership,
-            actor,
-        )
-    ).all())
-    return [
-        {
-            "id": driver.id,
-            "membership_id": driver.membership_id,
-            "display_name": names[driver.membership_id],
-            "license_class": driver.license_class,
-            "license_expires_on": driver.license_expires_on,
-            "can_operate_light": driver.can_operate_light,
-            "can_operate_medium": driver.can_operate_medium,
-            "can_operate_heavy": driver.can_operate_heavy,
-            "duty_status": driver.duty_status,
-        }
-        for driver in drivers
-    ]
+    return fleet.driver_response_rows(db, actor, drivers)
 
 
 @router.post("/drivers", response_model=DriverOut, status_code=CREATED)
 def create_driver(body: DriverIn, actor: Writer, db: DB):
     driver = fleet.create_driver_profile(db, actor, **body.model_dump())
+    response = fleet.driver_response_rows(db, actor, [driver])[0]
     db.commit()
-    return driver
+    return response
 
 
 @router.post("/drivers/{driver_id}/duty", response_model=DriverOut)
 def set_duty(driver_id: UUID, body: DutyIn, actor: Writer, db: DB):
     driver = fleet.set_duty_status(db, actor, driver_id=driver_id, status=body.status)
+    response = fleet.driver_response_rows(db, actor, [driver])[0]
     db.commit()
-    return driver
+    return response
 
 
 @router.get("/drivers/{driver_id}/queue", response_model=list[AssignmentOut])
