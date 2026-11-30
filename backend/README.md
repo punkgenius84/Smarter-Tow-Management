@@ -62,6 +62,37 @@ Keep the values separate; the app refuses to start in production if they're miss
 
 `app/rate_limits.py` is the shared PostgreSQL limiter (the `auth_rate_limits` table, HMAC-keyed with `AUTH_RATE_LIMIT_KEY`, updates committed on their own connection). It covers the price-approval PIN, password re-entry when setting a PIN, and per-user read/write budgets on the company API. Login keeps its own throttle in `app/auth.py`. The full table of limits is in [docs/API.md §6](../docs/API.md).
 
+## First owner (bootstrap, run once)
+
+A new installation has no accounts, and there is deliberately **no public sign-up and no HTTP endpoint** that creates one. The first company and its owner are created by an operator, once, with a command-line tool:
+
+    # after: python -m app.db_roles bootstrap → alembic upgrade head → python -m app.db_roles grant
+    DATABASE_URL=postgresql+psycopg://stm_app:...@db-host:5432/smarter_tow \
+      python -m app.bootstrap \
+        --company-name "Acme Towing" --company-slug acme-towing \
+        --timezone America/New_York \
+        --owner-email owner@example.com --owner-name "Pat Owner"
+
+**What it does,** in one transaction under a PostgreSQL advisory lock:
+- syncs the permission catalog;
+- creates the company and copies every role template into it (`provision_company_roles`);
+- creates the owner user, with the email normalized and the password hashed with Argon2;
+- creates the active owner membership with the `owner` role;
+- writes an audit event (`platform.first_owner_bootstrapped`, recording the operator's OS user name).
+
+It creates **no platform admin**.
+
+**Safety:**
+- **Runs once.** It refuses (exit code 2) if the database already has any company, user or platform-admin assignment, and it never modifies existing data. Any failure rolls back completely.
+- **The password is never a command-line argument.** It's prompted for twice with no echo. For scripted setups, `--password-stdin --yes` reads one line from standard input, for example from a secrets manager pipe; never `echo` it on a shared shell. It's at least 12 characters and never printed.
+- **Confirmation:** it prints the target `host/database` and asks you to type the company slug, unless you pass `--yes`, which is required when there's no terminal.
+- **Two-factor on first login.** The owner role grants `company.members.manage`, so the owner must set up an authenticator app before using any company route (`docs/API.md` §7).
+
+**Run it only during controlled setup, only against the intended database:**
+- Use the runtime role (`stm_app`), from a trusted machine with direct database access.
+- **Take a database backup first.** There's no undo command. If you entered something wrong, restore that backup, or drop and recreate the still-empty database, and run it again.
+- Exit codes: `0` created, `1` invalid input or no confirmation, `2` refused because the database isn't empty.
+
 ## Authorization service
 
 `app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):

@@ -74,7 +74,7 @@ Writes that clients may retry (job intake, status changes) accept an `idempotenc
 
 ## 5. Not solved here (launch blockers)
 
-- Account bootstrap / tenant provisioning and password recovery (ADR-0006 §9). Company-admin MFA is in §7.
+- Password recovery (ADR-0006 §9). Company-admin MFA is in §7. The first company and owner are created offline by `python -m app.bootstrap` (`backend/README.md`); there's still no self-service sign-up (deferred with billing).
 - Email/SMS PIN recovery and notifications: no provider has been chosen.
 - Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).

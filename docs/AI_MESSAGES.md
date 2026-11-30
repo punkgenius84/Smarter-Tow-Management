@@ -1163,3 +1163,25 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - The password is prompted twice with no echo (or read once from stdin with `--password-stdin` for scripted setups); it's never a command-line argument and never printed.
   - The owner role holds `company.members.manage`, so #30's enforcement makes the first login go through authenticator setup.
 - **Tests:** a scratch database per test, copied from a freshly migrated template (via `STM_DB_ADMIN_URL`, available in CI), so first-run tests really start from an empty database.
+
+
+### 2026-11-30 — Claude: first-owner bootstrap ready for review
+
+- **Branch:** `feature/first-owner-bootstrap` from `main` `c4e58dd`. **No migration, no new endpoint.**
+- **`python -m app.bootstrap`:**
+  - One transaction under an advisory lock: permission-catalog sync → company → `provision_company_roles` → owner user (normalized email, shared Argon2 hasher) → active membership with `owner` → audit `platform.first_owner_bootstrapped` (with the operator's OS user name). No platform admin is created.
+  - Refuses (exit 2) if **any** company, user or platform-admin assignment exists.
+  - The password is prompted twice with no echo, or read once with `--password-stdin` (which requires `--yes`). A `--password` argument is rejected **without echoing the value** (argparse normally echoes unknown arguments; overridden).
+  - Prints the target host/database and needs the slug typed, or `--yes`.
+- **First login:** the owner has `company.members.manage`, so company routes return `mfa_enrollment_required` until setup (tested end to end over HTTP).
+- **Tests:** 20 new, each on a **scratch database copied from a production-style template** (roles → migrate as migrator → grants; the bootstrap runs as `stm_app`). The shared test DB has leftover committed rows and undeletable audit rows, so "first run" can't be tested there honestly. They cover:
+  - first run and repeat refusal;
+  - existing user / company / platform admin;
+  - rollback after a mid-way failure;
+  - two simultaneous runs (exactly one succeeds);
+  - nine input checks;
+  - the CLI: no password in output or DB, `--password` refused without echo, confirmation required;
+  - first-login MFA.
+  Scratch databases are dropped afterwards.
+- **Mutation check:** 12/12 caught.
+- **Evidence:** full fresh-DB CI sequence as `stm_app`, **825 passed**. Docs: `backend/README.md` "First owner" (invocation, DB role, backup-first, exit codes), `OWNER_SETUP.md`, `SECURITY.md`, `API.md` §5. Exact-head CI goes on the PR.
