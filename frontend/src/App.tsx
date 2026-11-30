@@ -298,21 +298,21 @@ export default function App() {
   async function assignAndDispatch(job: Job) {
     if (!companyId || !selectedDriverId || !selectedTruckId || retryAfter > 0) return;
     setBusy(true); setError(""); setJobActionMessage("");
+    const assignmentKey = `assignment:${job.id}`;
+    const dispatchKey = `status:${job.id}:dispatched`;
     try {
-      const assignmentKey = `assignment:${job.id}`;
       const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, actionKey(assignmentKey), overrideReason);
       if (assignment.state !== "active") {
         setJobActionMessage("Assignment added to the driver's queue. It will become dispatch-ready when the driver is free.");
         return;
       }
       const fresh = await api.job(companyId, job.id);
-      const dispatchKey = `status:${job.id}:dispatched`;
       await api.changeStatus(companyId, csrf, fresh, "dispatched", actionKey(dispatchKey));
       clearActionKey(dispatchKey);
       setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
       setJobs(await api.jobs(companyId));
       setOverrideReason("");
-    } catch (err) { clearRejectedActionKey(err, `assignment:${job.id}`); reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -331,7 +331,9 @@ export default function App() {
         return;
       }
       const fresh = await api.job(companyId, job.id);
-      await api.changeStatus(companyId, csrf, fresh, "dispatched");
+      const dispatchKey = `status:${job.id}:dispatched`;
+      await api.changeStatus(companyId, csrf, fresh, "dispatched", actionKey(dispatchKey));
+      clearActionKey(dispatchKey);
       setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
       setJobs(await api.jobs(companyId));
     } catch (err) { clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err); }
