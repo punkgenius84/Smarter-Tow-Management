@@ -56,7 +56,9 @@ def run_bootstrap(engine, **overrides):
 
 
 def test_first_run_creates_company_roles_and_owner(scratch) -> None:
-    result = run_bootstrap(scratch, operator={"operator": "ops-admin", "operator_uid": 1000, "operator_claimed": None})
+    result = run_bootstrap(
+        scratch, operator={"operator": "ops-admin", "operator_uid": 1000, "operator_claimed": None}
+    )
     with Session(scratch) as s:
         company = s.get(Company, result.company_id)
         assert (company.name, company.slug, company.timezone, company.is_active) == (
@@ -278,7 +280,7 @@ def test_cli_without_a_terminal_never_falls_back_to_getpass(scratch_url, scratch
 
 def test_cli_operator_attribution_ignores_spoofed_environment(scratch_url, scratch, monkeypatch) -> None:
     """The audit operator must come from the OS, never caller-controlled environment names."""
-    import pwd
+    pwd = pytest.importorskip("pwd")
 
     real = pwd.getpwuid(os.geteuid()).pw_name
     monkeypatch.setenv("USER", "mallory")
