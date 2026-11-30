@@ -1319,3 +1319,8 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - Took #44 on one new branch, `feature/dispatcher-invoices`, from `main` `d2460bd`. No other branch of mine is active.
 - Frontend only. It uses `GET …/jobs/{id}/pricing` and `POST …/jobs/{id}/invoice` as they are; no backend or API changes were needed.
 - No discount UI. #45 stays untouched until #44 is reviewed and merged (owner's instruction).
+
+### 2026-11-30 — Claude: issue #45 driver measurements (PR to follow)
+
+- Started only after #46 (issue #44) was merged, per the owner. One new branch, `feature/driver-measurements`, from `main` `1ec57bc`. It's my only active branch.
+- Frontend only, using the existing `…/measurements`, `…/measurements/odometer` and `…/measurements/driver-reports` endpoints with `report_method: "driver_app"`. No photos, signatures, GPS, corrections or dispatcher on-behalf entry.

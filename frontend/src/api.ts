@@ -55,6 +55,13 @@ export type PricingDocument = Snapshot & {
   source_snapshot_id: string | null; created_at: string;
   payload?: { lines?: PricingLine[]; totals?: { subtotal_minor?: number; adjustments_minor?: number; total_minor?: number } };
 };
+export type Measurement = {
+  id: string; job_id: string; kind: string; value: string; provider: string | null; source: string | null;
+  on_behalf_reason: string | null; recorded_by_user_id: string | null; recorded_at: string; reported_at: string | null;
+  reported_by_user_id: string | null; report_method: string | null; supersedes_id: string | null; correction_reason: string | null;
+};
+export type OdometerStage = "loaded" | "at_dest";
+export type DriverReportKind = "winch_feet" | "skates_dollies";
 export type InvoiceRequest = { expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate" };
 
 export const api = {
@@ -119,6 +126,15 @@ export const api = {
   // No discount field: discounts need a manager/owner PIN approval flow that the web app doesn't have yet.
   issueInvoice: (companyId: string, csrf: string, jobId: string, body: InvoiceRequest) =>
     request<PricingDocument>(`/companies/${companyId}/jobs/${jobId}/invoice`, { method: "POST", body, csrf }),
+  measurements: (companyId: string, jobId: string) =>
+    request<Measurement[]>(`/companies/${companyId}/jobs/${jobId}/measurements`),
+  // Values are decimal strings end to end; the server rejects JSON numbers for measurements.
+  recordOdometer: (companyId: string, csrf: string, jobId: string, body: { stage: OdometerStage; reading: string }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/odometer`, { method: "POST", body, csrf }),
+  recordDriverReport: (companyId: string, csrf: string, jobId: string, body: { kind: DriverReportKind; value: string }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/driver-reports`, {
+      method: "POST", body: { ...body, report_method: "driver_app" }, csrf
+    }),
   assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {
