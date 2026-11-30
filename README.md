@@ -52,6 +52,7 @@ GitHub branches, pull requests, commits, issues, and CI are the shared source of
 - [Dispatch HTTP API](docs/API.md): request context, error contract, routes (step 6A; not production-ready)
 - [Subscription billing decisions](docs/BILLING.md): trial, plans, renewal, failed payments (decided, not built)
 - [Owner setup guide](docs/OWNER_SETUP.md): outside accounts (Stripe, email, texting) and the rules for their keys (for later)
+- **First owner account (run once at installation):** the operator runs `python -m app.bootstrap`. Exact steps, the required database role, and the back-up-first warning are in [backend/README.md → First owner](backend/README.md#first-owner-bootstrap-run-once); the owner's side is in [docs/OWNER_SETUP.md](docs/OWNER_SETUP.md).
 - [Integrations](docs/INTEGRATIONS.md)
 - [Florida compliance research checklist](docs/FLORIDA_COMPLIANCE.md)
 
