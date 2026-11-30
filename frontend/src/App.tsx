@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 
 type User = { user_id: string; email: string; csrf_token: string };
 type Job = {
@@ -67,6 +68,7 @@ export default function App() {
   const [history, setHistory] = useState<Array<Record<string, unknown>>>([]);
   const [mfa, setMfa] = useState<MfaStatus | null>(null);
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -264,8 +266,8 @@ export default function App() {
                   <label>Confirm your account password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
                   <button className="primary" disabled={busy || !password} onClick={() => void startSetup()}>Begin setup</button>
                 </> : <>
-                  <div className="setup-secret"><span className="eyebrow">MANUAL SETUP KEY</span><code>{setup.secret}</code><button className="secondary" onClick={() => void navigator.clipboard.writeText(setup.secret)}>Copy key</button></div>
-                  <p className="muted">In your authenticator app, add an account manually and enter the key above. The QR-code view is not available in this first UI pass.</p>
+                  <div className="qr-setup">{qrDataUrl ? <img src={qrDataUrl} alt="Authenticator enrollment QR code" /> : <span className="qr-loading">Preparing secure QR code…</span>}<p className="muted">Scan this code with your authenticator app. The QR is generated locally in your browser; the secret is not sent to a QR service.</p></div><div className="setup-secret"><span className="eyebrow">MANUAL SETUP KEY</span><code>{setup.secret}</code><button className="secondary" onClick={() => void navigator.clipboard.writeText(setup.secret)}>Copy key</button></div>
+                  <p className="muted">If scanning is unavailable, add the account manually using the key above.</p>
                   <details><summary>Show provisioning URI</summary><code className="uri">{setup.otpauth_uri}</code></details>
                   <label>Enter the six-digit code from your app<input autoComplete="one-time-code" value={loginCode} onChange={e => setLoginCode(e.target.value)} /></label>
                   <button className="primary" disabled={busy || loginCode.length !== 6} onClick={() => void confirmSetup()}>Confirm and enable</button>
