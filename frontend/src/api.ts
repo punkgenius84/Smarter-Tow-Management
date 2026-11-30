@@ -27,7 +27,8 @@ async function request<T>(path: string, options: {
   if (response.status === 204) return undefined as T;
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
-    throw new ApiError(String(payload.detail ?? `Request failed (${response.status})`), response.status, typeof payload.code === "string" ? payload.code : undefined);
+    const detail = payload.detail ?? (Array.isArray(payload.problems) ? payload.problems.join("; ") : `Request failed (${response.status})`);
+    throw new ApiError(String(detail), response.status, typeof payload.code === "string" ? payload.code : undefined);
   }
   return payload as T;
 }
