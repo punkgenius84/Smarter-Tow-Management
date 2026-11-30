@@ -33,21 +33,23 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app import rate_limits
 from app.auth import HASH_SEMAPHORE, _rate_limit_key, password_hash
 from app.authz import PermissionDenied, effective_permissions, require_permission
 from app.jobs import JobError, _audit, _text, _uuid
-from app.models import AuthRateLimit, CompanyMembership, User
+from app.models import CompanyMembership, User
 from app.pricing_models import PriceApprovalPin
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 APPROVE = "pricing.price_change.approve"
 MEMBERS_MANAGE = "company.members.manage"
 MAX_FAILURES = 5
-WINDOW = "15 minutes"
+WINDOW_SECONDS = 15 * 60
+# Re-entering your account password (to set a PIN) has its own budget, separate from login.
+PASSWORD_MAX_FAILURES = 5
 _PIN = re.compile(r"^[0-9]{6}$")
 _TRIVIAL = frozenset(
     {d * 6 for d in "0123456789"}
@@ -114,9 +116,24 @@ def set_approval_pin(db: Session, actor: TenantContext, *, pin: str, current_pas
     if pin in _TRIVIAL:
         raise JobError("Choose a less guessable PIN (no repeated or sequential digits).")
     user = db.get(User, actor.user_id)
-    if not isinstance(current_password, str) or not _hash_check(
-        current_password, user.password_hash if user else None
-    ):
+    if not isinstance(current_password, str) or len(current_password.encode()) > 1024:
+        raise PermissionDenied("Your account password is required to set a PIN.")
+    # Without a budget this would be an unlimited password oracle for anyone holding a
+    # session, and an Argon2 workload on demand. Reserve before hashing.
+    key = rate_limits.limit_key("password-reauth", actor.user_id)
+    rate_limits.reserve_failure(
+        db,
+        key,
+        max_failures=PASSWORD_MAX_FAILURES,
+        window_seconds=WINDOW_SECONDS,
+        detail="Too many password attempts. Try again later.",
+    )
+    ok = False
+    try:
+        ok = _hash_check(current_password, user.password_hash if user else None)
+    finally:
+        rate_limits.finish_failure(db, key, ok=ok)
+    if not ok:
         raise PermissionDenied("Your account password is required to set a PIN.")
     membership = _membership(db, actor)
     row = db.scalar(
@@ -165,62 +182,18 @@ def _limit_key(company_id: UUID, user_id: UUID) -> str:
     return _rate_limit_key(f"price-approval:{company_id}:{user_id}")
 
 
-def _engine(db: Session):
-    bind = db.get_bind()
-    return getattr(bind, "engine", bind)
-
-
 def _reserve(db: Session, key: str) -> None:
-    """Reserve one attempt before hashing; committed on its own connection."""
-    expired = AuthRateLimit.window_started_at < func.now() - text(f"interval '{WINDOW}'")
-    with _engine(db).begin() as conn:
-        attempts, pending = conn.execute(
-            pg_insert(AuthRateLimit)
-            .values(
-                key_hash=key,
-                window_started_at=func.now(),
-                last_attempt_at=func.now(),
-                attempts=0,
-                pending_attempts=1,
-            )
-            .on_conflict_do_update(
-                index_elements=[AuthRateLimit.key_hash],
-                set_={
-                    "window_started_at": case(
-                        (expired, func.now()), else_=AuthRateLimit.window_started_at
-                    ),
-                    "attempts": case((expired, 0), else_=AuthRateLimit.attempts),
-                    "pending_attempts": case(
-                        (expired, 1), else_=AuthRateLimit.pending_attempts + 1
-                    ),
-                    "last_attempt_at": func.now(),
-                },
-            )
-            .returning(AuthRateLimit.attempts, AuthRateLimit.pending_attempts)
-        ).one()
-        if attempts + pending > MAX_FAILURES:
-            conn.execute(
-                update(AuthRateLimit)
-                .where(AuthRateLimit.key_hash == key)
-                .values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0))
-            )
-            locked = True
-        else:
-            locked = False
-    if locked:
-        raise PriceApprovalFailed()
+    """Reserve one attempt before hashing (shared limiter, its own committed connection)."""
+    try:
+        rate_limits.reserve_failure(
+            db, key, max_failures=MAX_FAILURES, window_seconds=WINDOW_SECONDS
+        )
+    except rate_limits.RateLimited:
+        raise PriceApprovalFailed() from None  # a lockout looks like any other failure
 
 
 def _finish(db: Session, key: str, *, ok: bool) -> None:
-    with _engine(db).begin() as conn:
-        conn.execute(
-            update(AuthRateLimit)
-            .where(AuthRateLimit.key_hash == key)
-            .values(
-                pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
-                attempts=0 if ok else AuthRateLimit.attempts + 1,
-            )
-        )
+    rate_limits.finish_failure(db, key, ok=ok)
 
 
 # ------------------------------------------------------------------ verifying

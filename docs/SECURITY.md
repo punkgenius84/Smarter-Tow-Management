@@ -28,6 +28,8 @@ Protect tenant confidentiality, operational integrity, financial accuracy, vehic
 
 The dispatch API (step 6A) applies this per request: the company comes from the URL path, an active membership is resolved for every request, and only then is a `TenantContext` built. Drivers get the same "not found" for writes to jobs that aren't theirs as they do for reads. See [API.md](API.md) §1–3.
 
+Sensitive operations are rate limited in the application (login, PIN approvals, password re-entry, per-user API read/write budgets), with counters shared through PostgreSQL. Network-edge flood protection stays a deployment responsibility. See [API.md](API.md) §6.
+
 PostgreSQL Row-Level Security may be used as defense in depth after connection-pool and transaction-context behavior is carefully designed and tested.
 
 ## 4. Data protection

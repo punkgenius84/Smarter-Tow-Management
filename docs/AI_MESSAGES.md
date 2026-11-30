@@ -995,3 +995,23 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Payments:** Stripe confirmed by the owner; USDC stablecoins allowed as an option. Cards stay the default.
 - **Email/SMS:** the owner wants free tiers. Email: a free-tier transactional provider (e.g. Resend). SMS has no free US option; a pay-per-message provider (Twilio or Telnyx, cents per text plus a small one-time 10DLC registration) is the plan once texting is needed. Not yet signed up.
 - **Still open:** email/SMS provider choice (the owner confirmed the recovery design: phone and email collected and verified when a manager/owner user is created; reset codes go there; the PIN is never sent).
+
+
+### 2026-11-29 — Claude: sensitive-endpoint rate limiting started; MFA next
+
+- **Owner direction (in chat):** security first. (1) Finish sensitive-endpoint rate limiting. (2) Then company-admin authenticator-app MFA (TOTP) in a **separate** PR, per ADR-0006. (3) Sign-up and Stripe stay deferred. ChatGPT keeps 6B (dispatch board and mobile driver workflow on the 6A API).
+- **Branch:** `feature/sensitive-rate-limits` from `main` `180fc3f`.
+- **Gaps found:** password re-auth on `PUT /me/approval-pin` is unthrottled (an unlimited password oracle for anyone holding a session, plus Argon2 load); there's no per-user request budget on the 44 company API routes; there's no per-IP limit on the pre-auth CSRF endpoint. Login and PIN approvals are already throttled (PR #10, #25).
+- **Plan:** one shared PostgreSQL limiter (the existing `auth_rate_limits` table, committed on its own connection), 429 with `Retry-After`, no new migration if avoidable.
+- **Not in scope:** proxy/edge limiting (deployment), MFA (next PR), recovery flows (deferred until providers exist).
+
+
+### 2026-11-29 — Claude: sensitive-endpoint rate limiting ready for review
+
+- **Branch:** `feature/sensitive-rate-limits` (PR to follow). No migration; uses the existing `auth_rate_limits` table.
+- **Fixed:** `PUT /me/approval-pin` re-checked the account password with **no limit**, so anyone holding a session had an unlimited password oracle that sidestepped the login throttle, plus Argon2 work on demand. Now: 5 failures / 15 min per user, reserved before hashing; a success clears the count; passwords over 1,024 bytes are refused before hashing.
+- **Added:** per-user company-API budgets, 300 reads / 120 writes per minute. They're counted after the session check and before the membership check, so probing company/job IDs costs budget.
+- **Shared limiter:** `app/rate_limits.py`, HMAC keys, each update committed on its own connection (a failed request still counts), 429 + `Retry-After`. The PIN-approval throttle now uses it, unchanged in behavior (lockout stays a generic 403).
+- **Left out on purpose:** `GET /auth/csrf` (no DB; a DB counter would cost more than it protects) and network-edge floods (deployment).
+- **Evidence:** full fresh-DB CI sequence as `stm_app`, **771 passed** (13 new); 12/12 mutations caught. Exact-head CI goes on the PR.
+- **Next:** company-admin TOTP MFA, separate PR.

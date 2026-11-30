@@ -16,6 +16,7 @@ from app.authz import PermissionDenied
 from app.errors import NotFound
 from app.fleet import FleetError, FleetNotFound
 from app.jobs import JobConflict, JobError, JobNotFound, StatusChangeRejected
+from app.rate_limits import RateLimited
 from app.tenant import TenantAccessDenied
 
 
@@ -45,6 +46,13 @@ def install_error_handlers(app: FastAPI) -> None:
     async def invalid(_: Request, exc: Exception) -> JSONResponse:
         return _json(422, str(exc))
 
+    async def rate_limited(_: Request, exc: RateLimited) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": exc.detail},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+
     for cls in (NotFound, JobNotFound, FleetNotFound):
         app.add_exception_handler(cls, not_found)
     app.add_exception_handler(PermissionDenied, forbidden)
@@ -54,3 +62,4 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AssignmentRejected, assignment_rejected)
     for cls in (JobError, FleetError):
         app.add_exception_handler(cls, invalid)
+    app.add_exception_handler(RateLimited, rate_limited)

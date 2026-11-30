@@ -57,6 +57,10 @@ Production deployments must configure two independent random secrets, each at le
 - `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens and signing trusted-device cookies.
 
 Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
+### Rate limits
+
+`app/rate_limits.py` is the shared PostgreSQL limiter (the `auth_rate_limits` table, HMAC-keyed with `AUTH_RATE_LIMIT_KEY`, updates committed on their own connection). It covers the price-approval PIN, password re-entry when setting a PIN, and per-user read/write budgets on the company API. Login keeps its own throttle in `app/auth.py`. The full table of limits is in [docs/API.md §6](../docs/API.md).
+
 ## Authorization service
 
 `app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):
