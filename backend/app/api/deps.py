@@ -8,11 +8,30 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Path, status
 from sqlalchemy.orm import Session
 
+from app import rate_limits
 from app.auth import AuthenticatedSession, get_authenticated_session, require_csrf
 from app.db import get_db
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 DB = Annotated[Session, Depends(get_db)]
+
+# Per-user request budgets for the company API, shared by every worker (PostgreSQL), per
+# fixed one-minute window. Generous for a busy dispatch desk; they stop a stolen session or
+# a runaway client from scraping or hammering the API. Reads and writes have separate
+# budgets, so heavy board polling never blocks a status change.
+API_WINDOW_SECONDS = 60
+API_READS_PER_WINDOW = 300
+API_WRITES_PER_WINDOW = 120
+
+
+def _spend(db: Session, auth: AuthenticatedSession, kind: str, limit: int) -> None:
+    rate_limits.hit(
+        db,
+        rate_limits.limit_key("api", kind, auth.user.id),
+        limit=limit,
+        window_seconds=API_WINDOW_SECONDS,
+        detail="Too many requests. Slow down and try again shortly.",
+    )
 
 
 def _resolve(db: Session, auth: AuthenticatedSession, company_id: UUID) -> TenantContext:
@@ -30,7 +49,8 @@ def tenant_reader(
     db: DB,
     auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
 ) -> TenantContext:
-    """Read access: a valid session and an active membership in the path's company."""
+    """Read access: a valid session, the user's read budget, and an active membership."""
+    _spend(db, auth, "read", API_READS_PER_WINDOW)
     return _resolve(db, auth, company_id)
 
 
@@ -39,7 +59,9 @@ def tenant_writer(
     db: DB,
     auth: Annotated[AuthenticatedSession, Depends(require_csrf)],
 ) -> TenantContext:
-    """Write access: as for reads, plus the session's CSRF token and a trusted Origin."""
+    """Write access: a valid session with its CSRF token and a trusted Origin, the user's
+    write budget, and an active membership."""
+    _spend(db, auth, "write", API_WRITES_PER_WINDOW)
     return _resolve(db, auth, company_id)
 
 

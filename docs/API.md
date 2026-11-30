@@ -33,6 +33,7 @@ Drivers (`jobs.view`, without `jobs.view_all`) reach only jobs assigned to them,
 | 403 | No active membership in the path's company, a missing permission, CSRF/Origin failure, or a failed PIN approval | `{"detail": ...}` |
 | 404 | The row doesn't exist in this company, or isn't visible to this actor | `{"detail": "... not found in this company."}` |
 | 409 | Stale `expected_version`, or an idempotency key reused for a different request | `{"detail": ...}` |
+| 429 | Over a rate limit (see §6) | `{"detail": ...}` plus a `Retry-After` header (seconds) |
 | 422 | Invalid input or a domain rule: pydantic errors, `JobError`/`FleetError` messages | `{"detail": ...}` |
 | 422 | Status change refused by the state machine | adds `"code"` (for example `quote_required`, `invalid_transition`) |
 | 422 | Assignment refused | adds `"problems"`: every reason, not just the first |
@@ -59,9 +60,25 @@ All routes below sit under `/api/v1/companies/{company_id}`.
 
 Writes that clients may retry (job intake, status changes) accept an `idempotency_key`.
 
-## 5. Not solved here (launch blockers, unchanged)
+## 5. Not solved here (launch blockers)
 
 - Account bootstrap / tenant provisioning, password recovery, and company-admin MFA (ADR-0006 §9).
 - Email/SMS PIN recovery and notifications: no provider has been chosen.
-- Rate limiting at the HTTP edge (the PIN check has its own lockout).
+- Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).
+
+## 6. Rate limits
+
+All limits live in PostgreSQL (`auth_rate_limits`, keys stored only as HMACs), so every API worker shares them. Each update commits on its own connection: a request that fails or rolls back still counts. Over a limit, the answer is **429** with `Retry-After`.
+
+| What | Limit | Key | Notes |
+|---|---|---|---|
+| Login | per account+IP 10 / 15 min; per IP 30 / 15 min; per account progressive delay after 5 | account, IP | ADR-0006; PR #10. Successful logins don't consume the IP budget. |
+| Price-approval PIN | 5 failures / 15 min per approver | company + approver | A lockout returns the same generic 403 as a wrong PIN, by design. |
+| Password re-entry (setting a PIN) | 5 failures / 15 min per user | user | Reserved before the Argon2 check; a success clears the count. Separate from login. Passwords over 1,024 bytes are refused before hashing. |
+| Company API reads | 300 / minute per user | user | Counted after the session check and **before** the company-membership check, so probing companies or job IDs isn't free. |
+| Company API writes | 120 / minute per user | user | A separate budget, so heavy board polling never blocks a status change. |
+
+Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` has no application limit: it reads no database, so a database-backed counter would cost more than it protects, and cheap unauthenticated floods belong to the edge.
+
+The API budgets add one small committed write per request. They're constants in `app/api/deps.py`.
