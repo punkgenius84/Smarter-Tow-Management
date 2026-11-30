@@ -133,7 +133,7 @@ export default function App() {
         try { setMfaStatus(await api.mfaStatus(csrf)); setScreen("enroll"); }
         catch { reportError(err); }
       } else if (err instanceof ApiError && err.code === "mfa_verification_required") {
-        setError("This session predates your current authenticator setup. Sign out and sign in again to verify.");
+        setError("This session predates your current authenticator setup. Sign in again and complete two-factor verification."); setUser(null); setCsrf(""); setScreen("login");
       } else if (err instanceof ApiError && err.status === 403) {
         try { setJobs(await api.myJobs(companyId)); setDriverMode(true); }
         catch { reportError(err); }
@@ -186,7 +186,7 @@ export default function App() {
   }
 
   async function confirmEnrollment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
     try {
       const result = await api.confirmMfa(csrf, code.trim());
       setRecoveryCodes(result.recovery_codes);
@@ -381,7 +381,7 @@ export default function App() {
       <p className="muted">Company administrators must enroll before accessing company operations. You’ll need an authenticator app and your account password.</p>
       <form onSubmit={beginEnrollment}>
         <label>Current password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Preparing setup…" : "Generate setup QR code"}</button>
       </form>
     </> : <>
@@ -464,7 +464,7 @@ export default function App() {
         <div className="page-toolbar"><div><p className="muted">{company.name} · {company.timezone}</p><p className="fine-print">Records are loaded from your authorized company workspace.</p></div>
           {!driverMode && <button className="primary" onClick={() => setNewCallOpen(value => !value)}>+ New tow call</button>}
         </div>
-        {error && <p className="error banner" role="alert">{error}</p>}
+        {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
           {!jobs.length ? <div className="panel empty-state"><h2>No assigned jobs</h2><p>Your active and queued assignments will appear here.</p></div> : jobs.map(job => {
             const next = nextDriverStatus(job);
