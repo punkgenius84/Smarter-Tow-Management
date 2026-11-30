@@ -111,7 +111,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (screen !== "workspace" || !companyId || !csrf) return;
+    if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
     let live = true;
     setError("");
     Promise.all([api.mfaStatus(csrf), api.jobs(companyId)]).then(async ([status, rows]) => {
@@ -140,7 +140,7 @@ export default function App() {
       } else reportError(err);
     });
     return () => { live = false; };
-  }, [screen, companyId, csrf, reportError]);
+  }, [screen, companyId, csrf, reportError, page]);
 
   useEffect(() => {
     if (!enrollment) { setQr(""); return; }
@@ -332,6 +332,8 @@ export default function App() {
       await api.disableMfa(csrf, password, code.trim());
       setPassword(""); setCode(""); setRecoveryCodes([]); setRecoverySaved(false);
       setMfaStatus(await api.mfaStatus(csrf));
+      setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId("");
+      setPage("security");
       setJobActionMessage("Two-factor has been disabled. All signed-in sessions have had their previous verification cleared.");
     } catch (err) { reportError(err); }
     finally { setBusy(false); }
@@ -408,10 +410,9 @@ export default function App() {
 
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
-      <a className="nav-link active" href="#dispatch">{driverMode ? "My jobs" : "Dispatch"}</a>
+      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{driverMode ? "My jobs" : "Dispatch"}</button>
       {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
-      <button className="nav-link" onClick={() => { setPage("dispatch"); setError(""); }}>Back to workspace</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
