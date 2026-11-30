@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 type User = { user_id: string; email: string; csrf_token: string };
 type Job = {
   id: string; number: number; version: number; source: string; service_type: string;
-  status: string; urgency?: string | null; pickup_address: string;
+  status: string; held_from_status?: string | null; urgency?: string | null; pickup_address: string;
   destination_address?: string | null; customer_id?: string | null;
   created_at: string; updated_at: string;
 };
@@ -31,6 +31,23 @@ const api = async <T,>(path: string, options: RequestInit = {}, csrf?: string): 
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
 const dateTime = (value: string) => new Date(value).toLocaleString();
 const money = (minor: number, currency = "USD") => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
+const nextStatuses = (job: Job): string[] => {
+  const field: Record<string, string[]> = {
+    dispatched: ["accepted"],
+    accepted: ["en_route"],
+    en_route: ["on_scene", "unable_to_service"],
+    on_scene: [/tow|recovery/.test(job.service_type) ? "loaded" : "completed", "unable_to_service"],
+    loaded: ["en_route_to_dest", "unable_to_service"],
+    en_route_to_dest: ["at_dest", "unable_to_service"],
+    at_dest: ["completed"]
+  };
+  if (job.status === "on_hold") return job.held_from_status ? [job.held_from_status, "cancelled"] : ["cancelled"];
+  const allowed = field[job.status] ?? [];
+  if (!["completed", "cancelled", "unable_to_service"].includes(job.status)) {
+    return [...allowed, "on_hold", "cancelled"];
+  }
+  return [];
+};
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -81,13 +98,17 @@ export default function App() {
   const loadWorkspace = useCallback(async (id: string) => {
     if (!id) return;
     const encoded = encodeURIComponent(id);
-    const jobsPath = page === "driver" ? `/companies/${encoded}/me/jobs` : `/companies/${encoded}/jobs?limit=200`;
-    const [jobRows, driverRows, truckRows] = await Promise.all([
-      api<Job[]>(jobsPath),
-      api<Driver[]>(`/companies/${encoded}/drivers`),
-      api<Truck[]>(`/companies/${encoded}/trucks`)
-    ]);
-    setJobs(jobRows); setDrivers(driverRows); setTrucks(truckRows);
+    if (page === "driver") {
+      const mine = await api<Job[]>(`/companies/${encoded}/me/jobs`);
+      setJobs(mine); setDrivers([]); setTrucks([]);
+    } else {
+      const [jobRows, driverRows, truckRows] = await Promise.all([
+        api<Job[]>(`/companies/${encoded}/jobs?limit=200`),
+        api<Driver[]>(`/companies/${encoded}/drivers`),
+        api<Truck[]>(`/companies/${encoded}/trucks`)
+      ]);
+      setJobs(jobRows); setDrivers(driverRows); setTrucks(truckRows);
+    }
     setActiveCompany(id); setSelected(null);
   }, []);
 
@@ -273,7 +294,7 @@ export default function App() {
                     <div className="panel-heading"><div><p className="eyebrow">JOB #{selected.number}</p><h2>{selected.service_type.replaceAll("_", " ")}</h2></div><span className={`status-tag status-${selected.status}`}>{selected.status.replaceAll("_", " ")}</span></div>
                     <dl className="job-facts"><dt>Pickup</dt><dd>{selected.pickup_address}</dd><dt>Destination</dt><dd>{selected.destination_address || "Not provided"}</dd><dt>Urgency</dt><dd>{selected.urgency || "Not specified"}</dd><dt>Last updated</dt><dd>{dateTime(selected.updated_at)}</dd><dt>Version</dt><dd>{selected.version}</dd></dl>
                     <div className="divider" /><h3>Available status actions</h3><p className="muted">The server validates every transition and permission. A reason is required for cancellation, unable-to-service and dispatcher updates on a driver’s behalf.</p><label>Reason (when required)<input value={statusReason} onChange={e => setStatusReason(e.target.value)} placeholder="Explain the change when required" /></label>
-                    <div className="status-actions">{(["new", "quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "on_hold"].includes(selected.status) ? ["quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "completed", "on_hold", "cancelled", "unable_to_service", "new"] : []).map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
+                    <div className="status-actions">{nextStatuses(selected).map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
                     <div className="divider" /><h3>Job history</h3>{history.length === 0 ? <p className="muted">No events returned.</p> : <ol className="timeline">{history.map((event, i) => <li key={String(event.id ?? i)}><b>{String(event.event_type ?? "Event").replaceAll("_", " ")}</b><small>{event.occurred_at ? dateTime(String(event.occurred_at)) : ""}</small></li>)}</ol>}
                   </> : <div className="empty-state compact"><span className="empty-icon">↗</span><h2>Select a job</h2><p>Job details, status actions and the event history appear here.</p></div>}</section>
                 </div>
