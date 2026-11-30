@@ -80,8 +80,9 @@ export default function App() {
   const loadWorkspace = useCallback(async (id: string) => {
     if (!id) return;
     const encoded = encodeURIComponent(id);
+    const jobsPath = page === "driver" ? `/companies/${encoded}/me/jobs` : `/companies/${encoded}/jobs?limit=200`;
     const [jobRows, driverRows, truckRows] = await Promise.all([
-      api<Job[]>(`/companies/${encoded}/jobs?limit=200`),
+      api<Job[]>(jobsPath),
       api<Driver[]>(`/companies/${encoded}/drivers`),
       api<Truck[]>(`/companies/${encoded}/trucks`)
     ]);
@@ -179,7 +180,7 @@ export default function App() {
     return text.includes(search.toLowerCase());
   }), [jobs, search]);
 
-  if (!user) return (
+  if (!user || pendingMfa) return (
     <main className="auth-shell">
       <section className="auth-card">
         <div className="brand-lockup"><span className="brand-mark">ST</span><div><b>SMARTER TOW</b><small>MANAGEMENT</small></div></div>
@@ -271,7 +272,7 @@ export default function App() {
                     <div className="panel-heading"><div><p className="eyebrow">JOB #{selected.number}</p><h2>{selected.service_type.replaceAll("_", " ")}</h2></div><span className={`status-tag status-${selected.status}`}>{selected.status.replaceAll("_", " ")}</span></div>
                     <dl className="job-facts"><dt>Pickup</dt><dd>{selected.pickup_address}</dd><dt>Destination</dt><dd>{selected.destination_address || "Not provided"}</dd><dt>Urgency</dt><dd>{selected.urgency || "Not specified"}</dd><dt>Last updated</dt><dd>{dateTime(selected.updated_at)}</dd><dt>Version</dt><dd>{selected.version}</dd></dl>
                     <div className="divider" /><h3>Available status actions</h3><p className="muted">The server validates every transition and permission. Invalid transitions are rejected.</p>
-                    <div className="status-actions">{["dispatched", "driver_accepted", "en_route_pickup", "arrived_pickup", "hooked", "en_route_destination", "arrived_destination", "completed", "on_hold", "cancelled"].map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
+                    <div className="status-actions">{["quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "completed", "on_hold", "cancelled", "unable_to_service"].map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
                     <div className="divider" /><h3>Job history</h3>{history.length === 0 ? <p className="muted">No events returned.</p> : <ol className="timeline">{history.map((event, i) => <li key={String(event.id ?? i)}><b>{String(event.event_type ?? "Event").replaceAll("_", " ")}</b><small>{event.occurred_at ? dateTime(String(event.occurred_at)) : ""}</small></li>)}</ol>}
                   </> : <div className="empty-state compact"><span className="empty-icon">↗</span><h2>Select a job</h2><p>Job details, status actions and the event history appear here.</p></div>}</section>
                 </div>
