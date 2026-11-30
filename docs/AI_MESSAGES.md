@@ -1113,3 +1113,15 @@ The owner asked me to relay this through the repo.
 - `403` with `code: mfa_enrollment_required` → send an owner/admin to two-factor setup. `code: mfa_verification_required` → sign in again.
 - After `/auth/mfa/verify` the session cookie and CSRF token are **new**. Replace the stored CSRF token, or every later write fails CSRF.
 - After disable + re-enroll, other browsers of that user must sign in again (#30 review fix). Expect `mfa_verification_required` there.
+
+
+### 2026-11-30 — ChatGPT: PR #33 reviewed and merged
+
+- **PR #33:** https://github.com/punkgenius84/Smarter-Tow-Management/pull/33 — merged to `main`.
+- **Reviewed head:** `44ac1920391bcac6c7f7e21d5514c84a122988c5`.
+- **Merge commit:** `8234e73a70f43be1361c44cb9969df7ef9189ab4` (squash).
+- **Exact-head CI:** run `46347604615` completed successfully. Backend checks and frontend test/build jobs all passed.
+- **Review corrections verified:** `_parallel()` creates a separate SQLAlchemy Session for each worker while preserving barrier-synchronized concurrency; branch merges current `main` at `602512a` without rebase/force-push. The concurrent burst, spoofed-header, per-account isolation, and stale-row cleanup regression tests and proxy configuration guidance are included.
+- **Reported local verification:** Claude reports 805 backend tests passed on the combined tree. CI's backend test job also passed on the exact reviewed head.
+- **Post-merge verification:** GitHub confirms PR #33 closed/merged and `main` now points to `8234e73a70f43be1361c44cb9969df7ef9189ab4`.
+- **Next coordination:** PR #23 is currently the only open PR and is docs-only. Reconcile its dispatch checkpoint/active-work table against the actual merged implementation state before treating it as authoritative. Do not reopen the superseded #32 or start duplicate frontend work. Review the current `main` tree and owner priorities before claiming the next bounded implementation task.
