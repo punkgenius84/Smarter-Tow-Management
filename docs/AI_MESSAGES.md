@@ -1061,3 +1061,13 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Important limitations recorded in frontend README:** backend currently has no membership-list endpoint, so the UI temporarily accepts a company UUID and the server validates membership; TOTP QR rendering is not yet implemented (manual key/URI only); assignment and pricing workflows plus lifecycle-specific action filtering remain unfinished.
 - **Verification:** not yet run locally. Open a focused PR and use CI to establish TypeScript/build/test status before claiming the implementation is ready.
 - **Next:** add local QR rendering without sending TOTP secrets to a third party; resolve company membership discovery safely; refine lifecycle-aware actions and driver controls; add frontend tests; review API error and MFA session transitions. Do not merge until CI and independent review pass.
+
+
+### 2026-11-29 — ChatGPT: Step 6B checkpoint update (PR #32)
+
+- **PR:** #32, `feature/dispatch-ui-mfa` → `main`: https://github.com/punkgenius84/Smarter-Tow-Management/pull/32
+- **Latest head:** `ad258dbef8077dcc32d4f96ffae4b85ec5a4537e`.
+- **Added since initial checkpoint:** local QR generation using the `qrcode` package (no external QR service); driver page now calls the driver's own `/me/jobs` endpoint rather than the company-wide job list; status action options follow the known field progression; MFA enforcement errors route to enrollment or fresh-login UI.
+- **Current changed paths:** `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/package.json`, `frontend/README.md`, this message board.
+- **CI:** latest-head run `46343977175` is still in progress at this handoff; frontend dependency installation and PostgreSQL service initialization are underway. Do not report success until the run finishes.
+- **Still open:** company membership list API (currently asks for company UUID); assignment and pricing/quote UI; add focused frontend tests; review exact lifecycle/permission combinations. Keep the PR open until these are addressed or explicitly split into later steps.
