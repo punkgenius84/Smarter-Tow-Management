@@ -96,8 +96,8 @@ export default function App() {
         const [driverRows, truckRows] = await Promise.all([api.drivers(companyId), api.trucks(companyId)]);
         if (live) {
           setDrivers(driverRows); setTrucks(truckRows);
-          setSelectedDriverId(driverRows.find(item => item.duty_status === "on_duty")?.id ?? "");
-          setSelectedTruckId(truckRows.find(item => item.status === "in_service")?.id ?? "");
+          setSelectedDriverId("");
+          setSelectedTruckId("");
         }
       } catch { /* Fleet permissions are separate from job-list access. */ }
     }).catch(async err => {
