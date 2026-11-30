@@ -77,7 +77,7 @@ export const api = {
   driverQueue: (companyId: string, driverId: string) => request<{ id: string; job_id: string; state: string }[]>(`/companies/${companyId}/drivers/${driverId}/queue`),
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
-    destination_address?: string; pickup_notes?: string;
+    destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>;
   }) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: crypto.randomUUID() }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;
