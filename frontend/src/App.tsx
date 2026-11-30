@@ -59,7 +59,7 @@ export default function App() {
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
 
-  function reportError(err: unknown) {
+  const reportError = useCallback((err: unknown) => {
     setError(explain(err));
     if (err instanceof ApiError) {
       if (err.retryAfterSeconds > 0) setRetryAfter(err.retryAfterSeconds);
@@ -68,7 +68,7 @@ export default function App() {
         setUser(null); setCsrf(""); setScreen("login");
       }
     }
-  }
+  }, []);
 
   useEffect(() => {
     if (retryAfter <= 0) return;
@@ -79,9 +79,9 @@ export default function App() {
   useEffect(() => {
     if (screen !== "workspace" || !csrf) return;
     let live = true;
-    api.mfaStatus(csrf).then(status => { if (live) setMfaStatus(status); }).catch(() => undefined);
+    api.mfaStatus(csrf).then(status => { if (live) setMfaStatus(status); }).catch(err => { if (live) reportError(err); });
     return () => { live = false; };
-  }, [screen, csrf]);
+  }, [screen, csrf, reportError]);
 
   const enterWorkspace = useCallback(async () => {
     const [profile, memberships] = await Promise.all([api.me(), api.companies()]);
@@ -140,7 +140,7 @@ export default function App() {
       } else reportError(err);
     });
     return () => { live = false; };
-  }, [screen, companyId, csrf]);
+  }, [screen, companyId, csrf, reportError]);
 
   useEffect(() => {
     if (!enrollment) { setQr(""); return; }
@@ -190,6 +190,7 @@ export default function App() {
     try {
       const result = await api.confirmMfa(csrf, code.trim());
       setRecoveryCodes(result.recovery_codes);
+      setRecoverySaved(false);
       setCode("");
       setScreen("recovery");
     } catch (err) { reportError(err); }
@@ -423,8 +424,8 @@ export default function App() {
       {page === "security" ? <div className="content-area">
         <section className="panel security-panel">
           <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
-          <p className="security-status">Status: <strong>{mfaStatus?.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
-          {mfaStatus?.enrolled ? <>
+          <p className="security-status">Status: <strong>{mfaStatus === null ? "Checking…" : mfaStatus.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
+          {mfaStatus === null ? <p className="muted">Loading your account security status…</p> : mfaStatus.enrolled ? <>
             <div className="security-form">
               <label>Current authenticator code<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" /></label>
               <button className="secondary" disabled={busy || retryAfter > 0 || code.trim().length !== 6} onClick={regenerateCodes}>Replace recovery codes</button>
