@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type RateRule, type RateSchedule, type ScheduleRevision } from "./api";
 import { basisPointsPercent, decimalMoney, nonNegativeDecimalError, normalizeDecimal } from "./decimal";
-import { describeRule, RateSchedules, ruleChanges } from "./RateSchedules";
+import { describeRule, RateSchedules, ruleChanges, ruleConditions } from "./RateSchedules";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -70,14 +70,47 @@ describe("describeRule and ruleChanges", () => {
       .toBe("Graduated tiers: $5.00 per mile up to 10; $4.00 per mile up to no limit");
     expect(describeRule(rule("min", "minimum_charge", { amount: "75.00" }), "USD")).toBe("Minimum charge $75.00");
   });
-  it("lists only real value changes against the live version", () => {
+  it("lists only real value changes against the latest published version", () => {
     expect(ruleChanges(v2draft, v1)).toEqual([{ id: "tow_hookup", field: "amount", from: "125.00", to: "135.00" }]);
     expect(ruleChanges(schedule("v3", 3, "draft", [{ ...rules[0], amount: "125.0" }]), v1)).toEqual([]);
   });
 });
 
+describe("ruleConditions", () => {
+  const when = (applies_when: Record<string, unknown>) => ruleConditions(rule("r", "flat", { applies_when }));
+
+  it("says the rule follows the schedule's services when it has no service filter", () => {
+    expect(when({ service_types: [], tow_authorities: [], vehicle_classes: [], truck_classes: [], zones: [], time_windows: [], measurements: [] }))
+      .toEqual(["All services in this schedule"]);
+    expect(ruleConditions(rule("r", "flat", { applies_when: undefined }))).toEqual(["All services in this schedule"]);
+  });
+
+  it("shows a measurement-only condition instead of implying it always applies", () => {
+    expect(when({ service_types: [], measurements: ["winch_feet"] }))
+      .toEqual(["All services in this schedule", "Only when recorded: winch feet (more than 0)"]);
+  });
+
+  it("shows a vehicle-class-only condition", () => {
+    expect(when({ service_types: [], vehicle_classes: ["heavy"] })).toEqual(["All services in this schedule", "Vehicle class: heavy"]);
+  });
+
+  it("shows every engine dimension together", () => {
+    expect(when({
+      service_types: ["tow", "transport"], tow_authorities: ["police"], vehicle_classes: ["medium", "heavy"],
+      truck_classes: ["heavy"], zones: ["zone_2"], time_windows: ["after_hours", "weekend"], measurements: ["winch_feet", "skates_dollies"]
+    })).toEqual([
+      "Services: tow, transport", "Tow authority: police", "Vehicle class: medium or heavy", "Truck class: heavy",
+      "Zone: zone 2", "Time window: after hours or weekend", "Only when recorded: winch feet and skates dollies (more than 0)"
+    ]);
+  });
+
+  it("never hides an unrecognized condition", () => {
+    expect(when({ service_types: ["tow"], customer_tiers: ["gold"] })).toEqual(["Services: tow", "Customer tiers: gold"]);
+  });
+});
+
 describe("RateSchedules list", () => {
-  it("shows loading, then versions grouped by schedule with the live version's rules", async () => {
+  it("shows loading, then versions grouped by schedule with the latest published version's rules", async () => {
     let resolve!: (rows: RateSchedule[]) => void;
     const { view } = setup([], { list: () => new Promise(res => { resolve = res; }) });
     expect(view.querySelector("[role=status]")?.textContent).toBe("Loading rate schedules…");
@@ -85,15 +118,44 @@ describe("RateSchedules list", () => {
     await settle();
     expect([...view.querySelectorAll(".schedule-versions h3")].map(item => item.textContent)).toEqual(["after-hours", "big-jays-standard"]);
     expect([...view.querySelectorAll(".version-row")].map(item => item.textContent)).toEqual([
-      expect.stringContaining("v1live"), expect.stringContaining("v2draft"), expect.stringContaining("v1live")
+      expect.stringContaining("v1latest published"), expect.stringContaining("v2draft"), expect.stringContaining("v1latest published")
     ]);
     click(view.querySelectorAll(".version-row")[2]);
     const cells = [...view.querySelectorAll(".rules-table tbody tr")].map(row => [...row.querySelectorAll("td")].slice(0, 3).map(cell => cell.textContent));
     expect(cells).toEqual([
-      ["Standard tow hookuptow_hookup", "$125.00 flat", "tow"],
-      ["Loaded milestow_loaded_miles", "$4.50 per loaded mile after 5 included", "tow"],
-      ["Fuel surchargefuel_pct", "2.5% of tow hookup", "tow"]
+      ["Standard tow hookuptow_hookup", "$125.00 flat", "Services: tow"],
+      ["Loaded milestow_loaded_miles", "$4.50 per loaded mile after 5 included", "Services: tow"],
+      ["Fuel surchargefuel_pct", "2.5% of tow hookup", "Services: tow"]
     ]);
+  });
+
+  it("lists every condition in the rules table, not just services", async () => {
+    const conditional = schedule("c1", 1, "published", [
+      rule("winching", "per_unit", { description: "Winching", rate: "2.00", quantity_key: "winch_feet", applies_when: { service_types: [], measurements: ["winch_feet"] } }),
+      rule("heavy_hookup", "flat", { description: "Heavy hookup", amount: "300.00", applies_when: { service_types: [], vehicle_classes: ["heavy"] } })
+    ]);
+    const { view } = setup([conditional]);
+    await settle();
+    const cells = [...view.querySelectorAll(".rules-table tbody tr")].map(row => [...row.querySelectorAll(".rule-conditions li")].map(item => item.textContent));
+    expect(cells).toEqual([
+      ["All services in this schedule", "Only when recorded: winch feet (more than 0)"],
+      ["All services in this schedule", "Vehicle class: heavy"]
+    ]);
+    expect(view.querySelector(".rules-table th:nth-child(3)")?.textContent).toBe("Applies when");
+    expect(view.textContent).not.toMatch(/All services(?! in this schedule)/);
+  });
+
+  it("calls the highest published version 'latest published', not live, and flags a future effective date", async () => {
+    const future = { ...schedule("v2", 2, "published", [{ ...rules[0], amount: "150.00" }]), effective_from: "2999-01-01T05:00:00Z" };
+    const { view } = setup([future, v1]);
+    await settle();
+    const versions = [...view.querySelectorAll(".version-row")].map(item => item.textContent);
+    expect(versions[0]).toContain("latest published");
+    expect(versions[0]).toContain("not in effect yet");
+    expect(versions[1]).toContain("published");
+    expect(versions[1]).not.toContain("not in effect yet");
+    expect(view.querySelector(".schedule-detail")?.textContent).toContain("(not in effect yet)");
+    expect(view.textContent?.toLowerCase()).not.toMatch(/\blive\b/);
   });
 
   it("shows an empty state", async () => {
@@ -157,7 +219,7 @@ describe("RateSchedules one-rule revision", () => {
   }
   const view = (ctx: { view: HTMLElement }) => ctx.view;
 
-  it("offers price changes only on the live version, for flat and per-unit rules", async () => {
+  it("offers price changes only on the latest published version, for flat and per-unit rules", async () => {
     const { view: v } = setup([v2draft, v1]);
     await settle();
     const live = [...v.querySelectorAll(".rules-table tbody tr")].map(row => row.querySelector("button")?.textContent ?? null);
@@ -274,10 +336,10 @@ describe("RateSchedules publishing with PIN", () => {
     expect(ctx.list).toHaveBeenCalledTimes(2);
   });
 
-  it("requires confirmation to publish a draft older than the live version", async () => {
+  it("requires confirmation to publish a draft older than the latest published version", async () => {
     const v3 = schedule("v3", 3, "published", [{ ...rules[0], amount: "140.00" }, rules[1], rules[2]]);
     const ctx = await openDraft([v3, v2draft, v1]);
-    expect(ctx.view.textContent).toContain("This draft is older than live v3.");
+    expect(ctx.view.textContent).toContain("This draft is older than the latest published v3.");
     change(byLabel<HTMLInputElement>(ctx.view, "Your approval PIN"), "482913");
     click(button(ctx.view, "Publish v2")!);
     expect(alertText(ctx.view)).toBe("Confirm that you want to publish an older draft.");

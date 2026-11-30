@@ -29,6 +29,39 @@ export function describeRule(rule: RateRule, currency: string): string {
   }
 }
 
+const CONDITION_LABELS: [string, string][] = [
+  ["tow_authorities", "Tow authority"],
+  ["vehicle_classes", "Vehicle class"],
+  ["truck_classes", "Truck class"],
+  ["zones", "Zone"],
+  ["time_windows", "Time window"],
+  ["measurements", "Only when recorded"]
+];
+
+/**
+ * Every condition in a rule's `applies_when` (the engine's AppliesWhen: an AND of dimensions,
+ * where an empty list matches anything). Unknown keys are shown too, so nothing is hidden.
+ */
+export function ruleConditions(rule: RateRule): string[] {
+  const when = (rule.applies_when ?? {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(item => label(String(item))) : []);
+  const services = list(when.service_types);
+  const conditions = [services.length ? `Services: ${services.join(", ")}` : "All services in this schedule"];
+  const known = new Set(["service_types", ...CONDITION_LABELS.map(([key]) => key)]);
+  for (const [key, name] of CONDITION_LABELS) {
+    const values = list(when[key]);
+    if (values.length) conditions.push(`${name}: ${values.join(key === "measurements" ? " and " : " or ")}${key === "measurements" ? " (more than 0)" : ""}`);
+  }
+  for (const [key, value] of Object.entries(when)) {
+    if (known.has(key)) continue;
+    const name = label(key).replace(/^./, first => first.toUpperCase());
+    const values = list(value);
+    if (values.length) conditions.push(`${name}: ${values.join(", ")}`);
+    else if (value !== null && value !== undefined && !Array.isArray(value)) conditions.push(`${name}: ${String(value)}`);
+  }
+  return conditions;
+}
+
 /** Rule fields that differ between a draft and the published version it would replace. */
 export function ruleChanges(draft: RateSchedule, published: RateSchedule | null): { id: string; field: EditField; from: string | null; to: string | null }[] {
   const before = new Map((published?.definition.rules ?? []).map(rule => [rule.id, rule]));
@@ -119,6 +152,7 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
   const isDraft = selected?.status === "draft";
   const olderThanPublished = !!(isDraft && published && selected && selected.version < published.version);
   const changes = isDraft && selected ? ruleChanges(selected, published) : [];
+  const now = Date.now();
 
   function choose(id: string) {
     setSelectedId(id); setEditingRule(""); setActionError(""); setNotice(""); setPublishPin(""); setConfirmOlder(false);
@@ -195,7 +229,7 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
   }
 
   return <section className="panel rate-schedules">
-    <div className="section-title"><div><p className="eyebrow">PRICING</p><h2>Rate schedules</h2><p className="muted">Published versions never change. A price change is drafted as a new version and goes live only after approval.</p></div>
+    <div className="section-title"><div><p className="eyebrow">PRICING</p><h2>Rate schedules</h2><p className="muted">Published versions never change. A price change is drafted as a new version and takes effect, from its effective date, only after it is published with approval. The latest published version is not in use until its effective date.</p></div>
       <button type="button" className="secondary" onClick={() => { setPinOpen(open => !open); setActionError(""); }}>{pinOpen ? "Close" : "Set my approval PIN"}</button></div>
     {pinOpen && <form className="pin-form" onSubmit={submitPin} aria-label="Set approval PIN">
       <label>New 6-digit PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={newPin} onChange={event => setNewPin(event.target.value)} /></label>
@@ -213,33 +247,32 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
           {groups.map(([key, versions]) => <div key={key}><h3>{key}</h3><ul>
             {versions.map(row => <li key={row.id}><button type="button" aria-pressed={row.id === selected?.id} className={row.id === selected?.id ? "version-row active" : "version-row"} onClick={() => choose(row.id)}>
               <span>v{row.version}</span>
-              <span className={`status-chip schedule-${row.status}`}>{row.id === latestPublished(key)?.id ? "live" : row.status}</span>
-              <small>from {new Date(row.effective_from).toLocaleDateString()}</small>
+              <span className={`status-chip schedule-${row.status}`}>{row.id === latestPublished(key)?.id ? "latest published" : row.status}</span>
+              <small>effective {new Date(row.effective_from).toLocaleDateString()}{row.status === "published" && Date.parse(row.effective_from) > now ? " · not in effect yet" : ""}</small>
             </button></li>)}
           </ul></div>)}
         </nav>
         {selected && <div className="schedule-detail">
           <h3>{selected.schedule_key} · v{selected.version} <span className={`status-chip schedule-${selected.status}`}>{selected.status}</span></h3>
-          <p className="muted">Services: {selected.service_types.map(label).join(", ")} · Effective {new Date(selected.effective_from).toLocaleString()} · {selected.published_at ? `Published ${new Date(selected.published_at).toLocaleString()}` : "Not published"}</p>
+          <p className="muted">Services: {selected.service_types.map(label).join(", ")} · <strong>Effective {new Date(selected.effective_from).toLocaleString()}</strong>{selected.status === "published" && Date.parse(selected.effective_from) > now ? " (not in effect yet)" : ""} · {selected.published_at ? `Published ${new Date(selected.published_at).toLocaleString()}` : "Not published"}</p>
           {isDraft && <div className="draft-review">
-            <h4>Changes from the live version{published ? ` (v${published.version})` : ""}</h4>
-            {changes.length ? <ul>{changes.map(change => <li key={`${change.id}-${change.field}`}><code>{change.id}</code> {label(change.field)}: {change.from ?? "—"} → <strong>{change.to ?? "—"}</strong></li>)}</ul> : <p className="muted">No price changes from the live version.</p>}
-            {olderThanPublished && <p className="error">This draft is older than live v{published?.version}. Publishing it would replace the newer live prices with these.</p>}
+            <h4>Changes from the latest published version{published ? ` (v${published.version})` : ""}</h4>
+            {changes.length ? <ul>{changes.map(change => <li key={`${change.id}-${change.field}`}><code>{change.id}</code> {label(change.field)}: {change.from ?? "—"} → <strong>{change.to ?? "—"}</strong></li>)}</ul> : <p className="muted">No price changes from the latest published version.</p>}
+            {olderThanPublished && <p className="error">This draft is older than the latest published v{published?.version}. Publishing it would make this draft the latest published version, replacing those newer prices from this draft's effective date.</p>}
             <form className="publish-form" onSubmit={submitPublish} aria-label="Publish draft">
               <p className="fine-print">Approving as {approverLabel}. The server checks your approval permission and PIN; a wrong PIN counts toward a lockout.</p>
-              {olderThanPublished && <label className="check-row"><input type="checkbox" checked={confirmOlder} onChange={event => setConfirmOlder(event.target.checked)} /> I understand this replaces newer live prices.</label>}
+              {olderThanPublished && <label className="check-row"><input type="checkbox" checked={confirmOlder} onChange={event => setConfirmOlder(event.target.checked)} /> I understand this replaces newer published prices.</label>}
               <label>Your approval PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={publishPin} onChange={event => setPublishPin(event.target.value)} /></label>
               <button className="primary" disabled={busy}>{busy ? "Publishing…" : `Publish v${selected.version}`}</button>
             </form>
           </div>}
           <table className="rules-table">
-            <thead><tr><th>Charge</th><th>How it's charged</th><th>Applies to</th>{isLatestPublished && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+            <thead><tr><th>Charge</th><th>How it's charged</th><th>Applies when</th>{isLatestPublished && <th><span className="sr-only">Actions</span></th>}</tr></thead>
             <tbody>{(selected.definition.rules ?? []).map(rule => {
-              const services = (rule.applies_when?.service_types as string[] | undefined) ?? [];
               return <tr key={rule.id}>
                 <td><strong>{rule.description || label(rule.id)}</strong><br /><code>{rule.id}</code>{rule.mode && rule.mode !== "charge" ? <span className="muted"> · {label(rule.mode)}</span> : null}</td>
                 <td>{describeRule(rule, selected.currency)}</td>
-                <td>{services.length ? services.map(label).join(", ") : "All services"}</td>
+                <td><ul className="rule-conditions">{ruleConditions(rule).map(text => <li key={text}>{text}</li>)}</ul></td>
                 {isLatestPublished && <td>{EDITABLE.has(rule.computation) && <button type="button" className="text-button" onClick={() => startEdit(rule)}>Change price</button>}</td>}
               </tr>;
             })}</tbody>
@@ -250,7 +283,7 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
             const fields: EditField[] = rule.computation === "flat" ? ["amount"] : rule.computation === "per_unit" ? ["rate"] : ["rate", "included_qty"];
             return <form className="revision-form" onSubmit={event => submitRevision(event, rule)} aria-label={`Change ${rule.id}`}>
               <h4>Change {rule.description || rule.id}</h4>
-              <p className="fine-print">This drafts v{Math.max(...rows.filter(row => row.schedule_key === selected.schedule_key).map(row => row.version)) + 1} from live v{selected.version} with only this change. Nothing goes live until it is published.</p>
+              <p className="fine-print">This drafts v{Math.max(...rows.filter(row => row.schedule_key === selected.schedule_key).map(row => row.version)) + 1} from the latest published v{selected.version} with only this change. Nothing changes until it is published, and then only from its effective date.</p>
               <div className="form-grid">
                 {fields.map(field => <label key={field}>{field === "amount" ? `New amount (${selected.currency})` : field === "rate" ? `New rate (${selected.currency} per unit)` : "Included quantity"}<input inputMode="decimal" autoComplete="off" value={values[field]} onChange={event => setValues(current => ({ ...current, [field]: event.target.value }))} /></label>)}
                 <label>Takes effect<input type="datetime-local" value={effective} onChange={event => setEffective(event.target.value)} /></label>
