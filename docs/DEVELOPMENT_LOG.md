@@ -84,3 +84,11 @@ Append a dated entry when work changes state:
 - **Files in scope:** `frontend/src/App.tsx`, `frontend/src/styles.css`, new frontend modules/tests as needed, and coordination/handoff docs. No API/schema changes planned.
 - **Tests:** not yet run for this UI task; baseline frontend is a static placeholder and has no tests.
 - **Next checkpoint:** inspect endpoint contracts, build the auth/MFA client, add tests for the API state transitions, then implement dispatch/driver views.
+
+
+## 2026-11-29 — Dispatch UI expanded to quote and dispatch workflow
+
+- PR #31 now includes estimate creation, explicit customer acceptance, driver/truck assignment, dispatch when assignment is active, and a queue-state check for promoted assignments.
+- Pricing inputs use the Big Jay's published schedule semantics: tow loaded/deadhead miles are separate; roadside uses service distance; optional winch/skates measurements are sent only when used. Unpriced service types remain blocked.
+- Driver list responses include display names via a company-scoped membership/user join; regression coverage asserts the current company only.
+- CI run `46344485628`: frontend unit tests and production build passed; backend lint and migration checks passed; PostgreSQL pytest still running at this log entry.
