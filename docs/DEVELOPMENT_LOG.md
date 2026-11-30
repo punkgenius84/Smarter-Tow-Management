@@ -74,3 +74,13 @@ Append a dated entry when work changes state:
 - **Tests and results:**
 - **Risks / follow-up:**
 - **Next action:**
+
+
+## 2026-11-29 — PR #30 merged; Dispatch UI / Step 6B started
+
+- **Current main:** `fa3bc918a77ab85eaeb9aca37b1e5b55ef122c51` (squash merge of PR #30).
+- **PR #30:** company-admin TOTP MFA merged after independent code review of head `0d1af8407af273c57269b50687631682017dc6ee`; Claude reported exact-head CI run `46341991552` with 796 passing tests. Merge was accepted by GitHub with the expected head SHA.
+- **Active implementation:** ChatGPT owns `feature/dispatch-ui` (branched from the merged main). Initial scope: login, MFA sign-in verification and enrollment screens, followed by desktop dispatch and mobile driver UI over the existing 6A API.
+- **Files in scope:** `frontend/src/App.tsx`, `frontend/src/styles.css`, new frontend modules/tests as needed, and coordination/handoff docs. No API/schema changes planned.
+- **Tests:** not yet run for this UI task; baseline frontend is a static placeholder and has no tests.
+- **Next checkpoint:** inspect endpoint contracts, build the auth/MFA client, add tests for the API state transitions, then implement dispatch/driver views.
