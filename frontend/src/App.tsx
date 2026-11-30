@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
 type Page = "dispatch" | "security";
@@ -32,6 +32,17 @@ export default function App() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [recoverySaved, setRecoverySaved] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerSelection, setCustomerSelection] = useState("");
+  const [customerType, setCustomerType] = useState("individual");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [smsConsent, setSmsConsent] = useState(false);
+  const [customerContacts, setCustomerContacts] = useState<Contact[]>([]);
+  const [jobHistory, setJobHistory] = useState<JobEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [noteText, setNoteText] = useState("");
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
@@ -59,6 +70,8 @@ export default function App() {
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+  const selectedCustomer = useMemo(() => customers.find(item => item.id === customerSelection) ?? null, [customers, customerSelection]);
+  const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
 
   function actionKey(action: string): string {
     const existing = actionKeys[action];
@@ -96,6 +109,40 @@ export default function App() {
     const timer = window.setTimeout(() => setRetryAfter(value => Math.max(0, value - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [retryAfter]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security") return;
+    let live = true;
+    api.customers(companyId).then(rows => { if (live) setCustomers(rows); }).catch(err => {
+      if (live && (!(err instanceof ApiError) || err.status !== 403)) reportError(err);
+    });
+    return () => { live = false; };
+  }, [screen, companyId, page, reportError]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security" || !customerSelection || customerSelection === "__new__") {
+      setCustomerContacts([]);
+      return;
+    }
+    let live = true;
+    api.contacts(companyId, customerSelection).then(rows => { if (live) setCustomerContacts(rows); }).catch(err => {
+      if (live) reportError(err);
+    });
+    return () => { live = false; };
+  }, [screen, companyId, page, customerSelection, reportError]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security" || !selectedJobId) {
+      setJobHistory([]);
+      return;
+    }
+    let live = true;
+    setHistoryLoading(true);
+    api.history(companyId, selectedJobId).then(rows => { if (live) setJobHistory(rows); }).catch(err => {
+      if (live) reportError(err);
+    }).finally(() => { if (live) setHistoryLoading(false); });
+    return () => { live = false; };
+  }, [screen, companyId, page, selectedJobId, reportError]);
 
   useEffect(() => {
     if (screen !== "workspace" || !csrf) return;
@@ -233,6 +280,48 @@ export default function App() {
     event.preventDefault(); if (!companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
+      let customerId = customerSelection && customerSelection !== "__new__" ? customerSelection : "";
+      if (customerSelection === "__new__") {
+        if (!customerName.trim() || !customerPhone.trim()) {
+          setError("Enter the customer's name and phone number.");
+          return;
+        }
+        const candidates = (await api.customers(companyId, customerName.trim()))
+          .filter(item => item.display_name.trim().toLowerCase() === customerName.trim().toLowerCase());
+        const digits = (value: string) => {
+          const raw = value.replace(/\\D/g, "");
+          return raw.length === 10 ? `1${raw}` : raw;
+        };
+        const matches: Customer[] = [];
+        for (const candidate of candidates) {
+          const contacts = await api.contacts(companyId, candidate.id);
+          if (contacts.some(contact => contact.kind === "phone" && digits(contact.value) === digits(customerPhone))) {
+            matches.push(candidate);
+          }
+        }
+        if (matches.length > 1) {
+          setError("More than one customer matches that name and phone. Select the correct existing customer instead.");
+          return;
+        }
+        if (matches.length === 1) {
+          customerId = matches[0].id;
+        } else {
+          const contacts: { kind: "phone" | "email"; value: string; label: string; sms_consent?: boolean }[] = [
+            { kind: "phone", value: customerPhone.trim(), label: "Primary", sms_consent: smsConsent }
+          ];
+          if (customerEmail.trim()) contacts.push({ kind: "email", value: customerEmail.trim(), label: "Primary" });
+          const createdCustomer = await api.createCustomer(companyId, csrf, {
+            customer_type: customerType,
+            display_name: customerName.trim(),
+            contacts
+          });
+          customerId = createdCustomer.id;
+        }
+        setCustomerSelection(customerId);
+        setCustomers(await api.customers(companyId));
+        setCustomerContacts(await api.contacts(companyId, customerId));
+      }
+
       const vehicle: Record<string, unknown> = {};
       if (serviceType === "tow") {
         if (vehicleClass) vehicle.vehicle_class = vehicleClass;
@@ -242,15 +331,30 @@ export default function App() {
       const idempotencyKey = actionKey(`create-job:${companyId}`);
       const created = await api.createJob(companyId, csrf, {
         source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
+        ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
         ...(Object.keys(vehicle).length ? { vehicle } : {})
       }, idempotencyKey);
       setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
       clearActionKey(`create-job:${companyId}`);
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function addJobNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!companyId || !selectedJobId || !noteText.trim() || busy || retryAfter > 0) return;
+    setBusy(true); setError("");
+    try {
+      await api.addNote(companyId, csrf, selectedJobId, noteText.trim());
+      setNoteText("");
+      setJobHistory(await api.history(companyId, selectedJobId));
+      setJobActionMessage("Dispatch note added to the job history.");
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
