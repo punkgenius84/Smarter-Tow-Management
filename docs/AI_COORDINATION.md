@@ -87,7 +87,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Dispatch UI / Step 6B (including owner MFA screens) | ChatGPT | `feature/dispatch-ui` | React auth flow, TOTP enrollment/sign-in verification, desktop dispatch workspace, mobile driver workflow against the existing 6A API | **In progress** from `main` `fa3bc91`; first checkpoint: authenticated shell + MFA; no backend/schema changes planned |
+| Dispatch UI / Step 6B (including owner MFA screens) | ChatGPT | `feature/dispatch-ui` | React auth flow, TOTP enrollment/sign-in verification, desktop dispatch workspace, mobile driver workflow against the existing 6A API | **In progress** from `main` `fa3bc91`; includes read-only `/auth/companies` membership listing (no migration); CI and UX review in progress |
 | Tenant identity and database foundation | ChatGPT (original); Claude (review fixes, transferred by owner) | `main` / PR #1 | Identity models, initial migration, membership/query helpers, TenantContext, CI | Merged 2026-11-24 at `6bafb86`; verified by both |
 | Browser authentication and sessions | ChatGPT | `main` / PR #4 | ADR-0006, opaque DB sessions, CSRF, login throttling | Merged 2026-11-25 at `0b8adf2`; Claude re-verified security fixes; production launch blockers tracked in PR #4 review |
 | Independent architecture and PR review | Claude | PRs #1, #4 | Security/tenant reviews with reproduced evidence | Ongoing |
