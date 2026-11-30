@@ -1,8 +1,19 @@
 # Dispatch HTTP API (step 6A)
 
-**Status:** implemented, not production-ready. This is the first HTTP surface over the dispatch, fleet, pricing and invoicing services. The launch blockers listed at the end still stand: the API makes the services reachable, but it doesn't finish authentication.
+**Status:** implemented, not production-ready. This is the HTTP surface over dispatch, fleet, pricing and invoicing services, with browser sessions and company-admin MFA. Account provisioning, password recovery, deployment controls, and other launch blockers listed below remain.
 
-## 1. Request context: how a request gets a company
+## 1. Browser authentication and company selection
+
+The browser signs in through `POST /api/v1/auth/login`, preceded by `GET /api/v1/auth/csrf` and the `X-Pre-Auth-CSRF` header. The server sets an HttpOnly session cookie and returns a session-bound CSRF token. The client should keep that CSRF token in memory and reacquire it from `GET /api/v1/auth/me` after a page reload.
+
+- `GET /api/v1/auth/me` returns the signed-in user and a current CSRF token.
+- `GET /api/v1/auth/companies` returns only active companies in which the signed-in user has an active membership. It returns company ID, membership ID, name, and timezone; it does not grant access to any company.
+- Company requests still resolve membership and authorization on every request using the company ID in the route. A browser-selected company ID is a selector, never proof of access.
+- `POST /api/v1/auth/logout` revokes the current session and requires CSRF.
+
+When login returns `mfa_required: true`, the password-only session is pending and must call `POST /api/v1/auth/mfa/verify` with an authenticator code or one-time recovery code. Success rotates the session cookie and CSRF token.
+
+### Request context: how a request gets a company
 
 ADR-0006 says sessions are tenant-independent and that the company selector is untrusted input. The session doesn't store a "current company". Every company route carries the company in its path:
 

@@ -53,21 +53,24 @@ def set_truck_status(truck_id: UUID, body: TruckStatusIn, actor: Writer, db: DB)
 
 @router.get("/drivers", response_model=list[DriverOut])
 def list_drivers(actor: Reader, db: DB, on_duty_only: bool = False):
-    return fleet.list_drivers(db, actor, on_duty_only=on_duty_only)
+    drivers = fleet.list_drivers(db, actor, on_duty_only=on_duty_only)
+    return fleet.driver_response_rows(db, actor, drivers)
 
 
 @router.post("/drivers", response_model=DriverOut, status_code=CREATED)
 def create_driver(body: DriverIn, actor: Writer, db: DB):
     driver = fleet.create_driver_profile(db, actor, **body.model_dump())
+    response = fleet.driver_response_rows(db, actor, [driver])[0]
     db.commit()
-    return driver
+    return response
 
 
 @router.post("/drivers/{driver_id}/duty", response_model=DriverOut)
 def set_duty(driver_id: UUID, body: DutyIn, actor: Writer, db: DB):
     driver = fleet.set_duty_status(db, actor, driver_id=driver_id, status=body.status)
+    response = fleet.driver_response_rows(db, actor, [driver])[0]
     db.commit()
-    return driver
+    return response
 
 
 @router.get("/drivers/{driver_id}/queue", response_model=list[AssignmentOut])

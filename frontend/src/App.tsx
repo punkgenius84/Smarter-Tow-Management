@@ -1,57 +1,584 @@
-const modules = [
-  { title: "Dispatch", detail: "Calls, assignments, job status", state: "Planned" },
-  { title: "Rates & Quotes", detail: "Company pricing and estimates", state: "Planned" },
-  { title: "Drivers & Fleet", detail: "Drivers, trucks, equipment", state: "Planned" },
-  { title: "Vehicles & Impounds", detail: "Inventory, custody, storage", state: "Planned" },
-  { title: "Billing", detail: "Invoices, payments, account balances", state: "Planned" },
-  { title: "Reports", detail: "Operations and financial visibility", state: "Planned" }
-];
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
+import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+
+type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
+type Page = "dispatch" | "security";
+type Enrollment = { secret: string; otpauth_uri: string };
+
+const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
+
+function Brand() {
+  return <a className="brand" href="/" aria-label="Smarter Tow Management home"><span className="brand-mark">ST</span><span>SMARTER <strong>TOW MANAGEMENT</strong></span></a>;
+}
 
 export default function App() {
-  return (
-    <main className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="Smarter Tow Management home">
-          <span className="brand-mark">ST</span>
-          <span>SMARTER <strong>TOW MANAGEMENT</strong></span>
-        </a>
-        <span className="environment-label">FOUNDATION BUILD</span>
+  const [screen, setScreen] = useState<Screen>("loading");
+  const [page, setPage] = useState<Page>("dispatch");
+  const [user, setUser] = useState<User | null>(null);
+  const [csrf, setCsrf] = useState("");
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [companyId, setCompanyId] = useState("");
+  const [error, setError] = useState("");
+  const [retryAfter, setRetryAfter] = useState(0);
+  const [actionKeys, setActionKeys] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [password, setPassword] = useState("");
+  const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
+  const [qr, setQr] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [recoverySaved, setRecoverySaved] = useState(false);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [trucks, setTrucks] = useState<Truck[]>([]);
+  const [driverMode, setDriverMode] = useState(false);
+  const [newCallOpen, setNewCallOpen] = useState(false);
+  const [serviceType, setServiceType] = useState("");
+  const [pickup, setPickup] = useState("");
+  const [destination, setDestination] = useState("");
+  const [pickupNotes, setPickupNotes] = useState("");
+  const [vehicleClass, setVehicleClass] = useState("");
+  const [vehicleWeight, setVehicleWeight] = useState("");
+  const [lowClearance, setLowClearance] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [loadedMiles, setLoadedMiles] = useState("");
+  const [deadheadMiles, setDeadheadMiles] = useState("");
+  const [serviceDistanceMiles, setServiceDistanceMiles] = useState("");
+  const [winchFeet, setWinchFeet] = useState("");
+  const [skatesDollies, setSkatesDollies] = useState("");
+  const [selectedDriverId, setSelectedDriverId] = useState("");
+  const [selectedTruckId, setSelectedTruckId] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
+  const [jobActionMessage, setJobActionMessage] = useState("");
+  const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
+  const [customerAccepted, setCustomerAccepted] = useState(false);
+  const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
+
+  const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
+  const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+
+  function actionKey(action: string): string {
+    const existing = actionKeys[action];
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    setActionKeys(current => current[action] ? current : { ...current, [action]: created });
+    return created;
+  }
+
+  function clearActionKey(action: string) {
+    setActionKeys(current => {
+      const next = { ...current };
+      delete next[action];
+      return next;
+    });
+  }
+
+  function clearRejectedActionKey(error: unknown, action: string) {
+    if (error instanceof ApiError && [400, 409, 422].includes(error.status)) clearActionKey(action);
+  }
+
+  const reportError = useCallback((err: unknown) => {
+    setError(explain(err));
+    if (err instanceof ApiError) {
+      if (err.retryAfterSeconds > 0) setRetryAfter(err.retryAfterSeconds);
+      if (err.code === "mfa_enrollment_required") setScreen("enroll");
+      if (err.code === "mfa_verification_required") {
+        setUser(null); setCsrf(""); setScreen("login");
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (retryAfter <= 0) return;
+    const timer = window.setTimeout(() => setRetryAfter(value => Math.max(0, value - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !csrf) return;
+    let live = true;
+    api.mfaStatus(csrf).then(status => { if (live) setMfaStatus(status); }).catch(err => { if (live) reportError(err); });
+    return () => { live = false; };
+  }, [screen, csrf, reportError]);
+
+  const enterWorkspace = useCallback(async () => {
+    const [profile, memberships] = await Promise.all([api.me(), api.companies()]);
+    setCsrf(profile.csrf_token);
+    setUser(profile);
+    setCompanies(memberships);
+    const preferred = localStorage.getItem("stm.company_id");
+    const chosen = memberships.find(item => item.company_id === preferred) ?? memberships[0];
+    setCompanyId(chosen?.company_id ?? "");
+    setScreen("workspace");
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    api.me().then(async profile => {
+      if (!live) return;
+      setUser(profile);
+      setCsrf(profile.csrf_token);
+      const memberships = await api.companies();
+      if (!live) return;
+      setCompanies(memberships);
+      const preferred = localStorage.getItem("stm.company_id");
+      setCompanyId((memberships.find(item => item.company_id === preferred) ?? memberships[0])?.company_id ?? "");
+      setScreen("workspace");
+    }).catch(() => { if (live) setScreen("login"); });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
+    let live = true;
+    setError("");
+    api.jobs(companyId).then(async rows => {
+      if (!live) return;
+      setJobs(rows);
+      setDriverMode(false);
+      try {
+        const [driverRows, truckRows] = await Promise.all([api.drivers(companyId), api.trucks(companyId)]);
+        if (live) {
+          setDrivers(driverRows); setTrucks(truckRows);
+          setSelectedDriverId("");
+          setSelectedTruckId("");
+        }
+      } catch { /* Fleet permissions are separate from job-list access. */ }
+    }).catch(async err => {
+      if (!live) return;
+      if (err instanceof ApiError && err.code === "mfa_enrollment_required") {
+        try { setMfaStatus(await api.mfaStatus(csrf)); setScreen("enroll"); }
+        catch { reportError(err); }
+      } else if (err instanceof ApiError && err.code === "mfa_verification_required") {
+        setError("This session predates your current authenticator setup. Sign in again and complete two-factor verification."); setUser(null); setCsrf(""); setScreen("login");
+      } else if (err instanceof ApiError && err.status === 403) {
+        try { setJobs(await api.myJobs(companyId)); setDriverMode(true); }
+        catch { reportError(err); }
+      } else reportError(err);
+    });
+    return () => { live = false; };
+  }, [screen, companyId, csrf, reportError, page]);
+
+  useEffect(() => {
+    if (!enrollment) { setQr(""); return; }
+    let live = true;
+    QRCode.toDataURL(enrollment.otpauth_uri, { width: 220, margin: 2, errorCorrectionLevel: "M" })
+      .then(value => { if (live) setQr(value); })
+      .catch(() => { if (live) setError("QR generation failed. Use the manual setup key below."); });
+    return () => { live = false; };
+  }, [enrollment]);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (retryAfter > 0) return;
+    const form = event.currentTarget;
+    const email = (form.elements.namedItem("email") as HTMLInputElement).value;
+    const secret = (form.elements.namedItem("password") as HTMLInputElement).value;
+    setBusy(true); setError("");
+    try {
+      const preAuth = await api.preAuthCsrf();
+      const result = await api.loginWithPreAuth(email, secret, preAuth.csrf_token);
+      setPendingEmail(result.email);
+      setCsrf(result.csrf_token);
+      if (result.mfa_required) setScreen("verify");
+      else await enterWorkspace();
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
+    try {
+      await api.verifyMfa(csrf, recoveryMode ? { recovery_code: code.trim() } : { code: code.trim() });
+      await enterWorkspace();
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function beginEnrollment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
+    try { setEnrollment(await api.beginMfa(csrf, password)); setPassword(""); }
+    catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function confirmEnrollment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
+    try {
+      const result = await api.confirmMfa(csrf, code.trim());
+      setRecoveryCodes(result.recovery_codes);
+      setRecoverySaved(false);
+      setCode("");
+      setScreen("recovery");
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    try { await api.logout(csrf); } catch { /* An expired session is already unusable. */ }
+    setUser(null); setCompanies([]); setCompanyId(""); setCsrf(""); setJobs([]);
+    setRecoveryCodes([]); setEnrollment(null); setError(""); setScreen("login"); setBusy(false);
+  }
+
+  async function chooseCompany(id: string) {
+    setCompanyId(id); localStorage.setItem("stm.company_id", id);
+    setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId(""); setPendingEstimate(null); setCustomerAccepted(false);
+  }
+
+  async function createCall(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (!companyId || retryAfter > 0) return;
+    setBusy(true); setError("");
+    try {
+      const vehicle: Record<string, unknown> = {};
+      if (serviceType === "tow") {
+        if (vehicleClass) vehicle.vehicle_class = vehicleClass;
+        if (vehicleWeight.trim()) vehicle.weight_lbs = Number(vehicleWeight);
+        if (lowClearance) vehicle.low_clearance = lowClearance === "yes";
+      }
+      const idempotencyKey = actionKey(`create-job:${companyId}`);
+      const created = await api.createJob(companyId, csrf, {
+        source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
+        ...(destination.trim() ? { destination_address: destination.trim() } : {}),
+        ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
+        ...(Object.keys(vehicle).length ? { vehicle } : {})
+      }, idempotencyKey);
+      setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      clearActionKey(`create-job:${companyId}`);
+      setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
+      setJobs(await api.jobs(companyId));
+    } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function createEstimate(job: Job) {
+    if (!companyId || retryAfter > 0) return;
+    if (!["tow", "jump_start", "lockout", "tire_change"].includes(job.service_type)) {
+      setError("This service does not have an active company rate schedule yet.");
+      return;
+    }
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const towMeasurements: Record<string, { value: string; source: string }> = {
+        deadhead_miles: { value: deadheadMiles.trim(), source: "dispatcher_entered" }
+      };
+      if (Number(winchFeet) > 0) {
+        towMeasurements.winch_feet = { value: winchFeet.trim(), source: "dispatcher_entered" };
+      }
+      if (skatesDollies === "1") {
+        towMeasurements.skates_dollies = { value: skatesDollies, source: "dispatcher_entered" };
+      }
+      const body = job.service_type === "tow"
+        ? { loaded_miles: loadedMiles.trim(), loaded_miles_source: "dispatcher_entered", measurements: towMeasurements }
+        : { measurements: { service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" } } };
+      const estimate = await api.estimate(companyId, csrf, job.id, body);
+      setPendingEstimate(estimate);
+      setCustomerAccepted(false);
+      setJobActionMessage(`Estimate prepared: ${new Intl.NumberFormat("en-US", { style: "currency", currency: estimate.currency }).format(estimate.total_minor / 100)}. Record acceptance only after the customer agrees.`);
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function acceptEstimate(job: Job) {
+    if (!companyId || !pendingEstimate || !customerAccepted || retryAfter > 0) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const fresh = await api.job(companyId, job.id);
+      const quote = await api.acceptQuote(companyId, csrf, job.id, pendingEstimate.id, fresh.version);
+      setPendingEstimate(null); setCustomerAccepted(false);
+      setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
+      setJobs(await api.jobs(companyId));
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function assignAndDispatch(job: Job) {
+    if (!companyId || !selectedDriverId || !selectedTruckId || retryAfter > 0) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    const assignmentKey = `assignment:${job.id}`;
+    const dispatchKey = `status:${job.id}:dispatched`;
+    try {
+      const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, actionKey(assignmentKey), overrideReason);
+      if (assignment.state !== "active") {
+        setJobActionMessage("Assignment added to the driver's queue. It will become dispatch-ready when the driver is free.");
+        return;
+      }
+      const fresh = await api.job(companyId, job.id);
+      await api.changeStatus(companyId, csrf, fresh, "dispatched", actionKey(dispatchKey));
+      clearActionKey(dispatchKey);
+      setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
+      setJobs(await api.jobs(companyId));
+      setOverrideReason("");
+    } catch (err) { clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function checkQueueAndDispatch(job: Job) {
+    if (!companyId || !selectedDriverId || retryAfter > 0) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const queue = await api.driverQueue(companyId, selectedDriverId);
+      const assignment = queue.find(item => item.job_id === job.id);
+      if (!assignment) {
+        setJobActionMessage("No active or queued assignment for this job and driver was found.");
+        return;
+      }
+      if (assignment.state !== "active") {
+        setJobActionMessage("The assignment is still queued. It will promote automatically when the driver's current job ends.");
+        return;
+      }
+      const fresh = await api.job(companyId, job.id);
+      const dispatchKey = `status:${job.id}:dispatched`;
+      await api.changeStatus(companyId, csrf, fresh, "dispatched", actionKey(dispatchKey));
+      clearActionKey(dispatchKey);
+      setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
+      setJobs(await api.jobs(companyId));
+    } catch (err) { clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function regenerateCodes() {
+    if (retryAfter > 0 || code.trim().length !== 6) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const result = await api.regenerateRecoveryCodes(csrf, code.trim());
+      setRecoveryCodes(result.recovery_codes); setRecoverySaved(false); setCode("");
+      setMfaStatus(await api.mfaStatus(csrf));
+      setJobActionMessage("New recovery codes generated. All previous recovery codes are now invalid.");
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function disableMfa() {
+    if (retryAfter > 0 || !password || code.trim().length !== 6) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      await api.disableMfa(csrf, password, code.trim());
+      setPassword(""); setCode(""); setRecoveryCodes([]); setRecoverySaved(false);
+      setMfaStatus(await api.mfaStatus(csrf));
+      setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId("");
+      setPage("security");
+      setJobActionMessage("Two-factor has been disabled. All signed-in sessions have had their previous verification cleared.");
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function advance(job: Job) {
+    const next = nextDriverStatus(job);
+    if (!next || !companyId || retryAfter > 0) return;
+    setBusy(true); setError("");
+    try {
+      const statusKey = `status:${job.id}:${next}`;
+      const updated = await api.changeStatus(companyId, csrf, job, next, actionKey(statusKey));
+      clearActionKey(statusKey);
+      setJobs(current => current.map(item => item.id === updated.id ? updated : item));
+    } catch (err) { clearRejectedActionKey(err, `status:${job.id}:${next}`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">ST</span><p>Checking your secure session…</p></main>;
+
+  if (screen === "login") return <main className="auth-screen"><section className="auth-card">
+    <Brand /><p className="eyebrow">SECURE WORKSPACE</p><h1>Welcome back.</h1>
+    <p className="muted">Sign in to your towing operations workspace.</p>
+    <form onSubmit={signIn}>
+      <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
+      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+      {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+      <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Signing in…" : "Sign in"}</button>
+    </form>
+    <p className="fine-print">Access is provided by your company administrator. Self-service sign-up is not enabled.</p>
+  </section></main>;
+
+  if (screen === "verify") return <main className="auth-screen"><section className="auth-card">
+    <Brand /><p className="eyebrow">TWO-FACTOR AUTHENTICATION</p><h1>Verify it’s you.</h1>
+    <p className="muted">Enter a code from your authenticator app{pendingEmail ? ` for ${pendingEmail}` : ""}.</p>
+    <form onSubmit={verify}>
+      <label>{recoveryMode ? "Recovery code" : "6-digit authenticator code"}
+        <input value={code} onChange={event => setCode(event.target.value)} inputMode={recoveryMode ? "text" : "numeric"} autoComplete="one-time-code" required />
+      </label>
+      {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+      <button className="primary full" disabled={busy || retryAfter > 0 || !code.trim()}>{busy ? "Verifying…" : "Verify and continue"}</button>
+    </form>
+    <button className="text-button" onClick={() => { setRecoveryMode(value => !value); setCode(""); setError(""); }}>{recoveryMode ? "Use authenticator app instead" : "Use a recovery code"}</button>
+    <button className="text-button subdued" onClick={() => { setScreen("login"); setError(""); }}>Back to sign in</button>
+  </section></main>;
+
+  if (screen === "enroll") return <main className="auth-screen"><section className="auth-card enroll-card">
+    <Brand /><p className="eyebrow">ACCOUNT SECURITY</p><h1>Set up your authenticator.</h1>
+    {!enrollment ? <>
+      <p className="muted">Company administrators must enroll before accessing company operations. You’ll need an authenticator app and your account password.</p>
+      <form onSubmit={beginEnrollment}>
+        <label>Current password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+        {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+        <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Preparing setup…" : "Generate setup QR code"}</button>
+      </form>
+    </> : <>
+      <p className="muted">Scan with Google Authenticator, Microsoft Authenticator, 1Password or another TOTP app.</p>
+      {qr && <img className="qr-code" src={qr} alt="Authenticator setup QR code" />}
+      <div className="secret-box"><span>Manual setup key</span><code>{enrollment.secret}</code></div>
+      <form onSubmit={confirmEnrollment}>
+        <label>Enter the 6-digit code from your app<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required /></label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button className="primary full" disabled={busy || retryAfter > 0 || code.trim().length !== 6}>{busy ? "Confirming…" : "Confirm authenticator"}</button>
+      </form>
+    </>}
+  </section></main>;
+
+  if (screen === "recovery") return <main className="auth-screen"><section className="auth-card enroll-card">
+    <Brand /><p className="eyebrow">SAVE THESE BEFORE CONTINUING</p><h1>Your recovery codes.</h1>
+    <p className="muted">Each code works once. They are shown only this time. Store them somewhere private and secure, separate from your phone.</p>
+    <div className="recovery-grid">{recoveryCodes.map(item => <code key={item}>{item}</code>)}</div>
+    <button className="secondary full" onClick={() => navigator.clipboard?.writeText(recoveryCodes.join("\n"))}>Copy recovery codes</button>
+    <label className="check-row"><input type="checkbox" checked={recoverySaved} onChange={event => setRecoverySaved(event.target.checked)} /> I saved these recovery codes somewhere safe.</label>
+    <button className="primary full" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); setEnrollment(null); setScreen("workspace"); }}>Continue to workspace</button>
+  </section></main>;
+
+  return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
+    <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
+      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{driverMode ? "My jobs" : "Dispatch"}</button>
+      {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
+      <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
+      <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
+    </aside>
+    <main className="workspace">
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+        <div className="topbar-actions">
+          {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
+          <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
+        </div>
       </header>
-
-      <section className="hero">
-        <p className="eyebrow">TOWING OPERATIONS, CONNECTED</p>
-        <h1>Run the whole operation.<br /><span>From one smarter platform.</span></h1>
-        <p className="hero-copy">
-          A clear home for dispatch, drivers, fleet, vehicle inventory, impounds,
-          and billing. The foundation is in place; operational modules are being built.
-        </p>
-      </section>
-
-      <section className="module-section" aria-labelledby="modules-heading">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">PLATFORM BLUEPRINT</p>
-            <h2 id="modules-heading">Core workspaces</h2>
-          </div>
-          <span className="module-count">6 planned modules</span>
+      {page === "security" ? <div className="content-area">
+        <section className="panel security-panel">
+          <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
+          <p className="security-status">Status: <strong>{mfaStatus === null ? "Checking…" : mfaStatus.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
+          {mfaStatus === null ? <p className="muted">Loading your account security status…</p> : mfaStatus.enrolled ? <>
+            <div className="security-form">
+              <label>Current authenticator code<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" /></label>
+              <button className="secondary" disabled={busy || retryAfter > 0 || code.trim().length !== 6} onClick={regenerateCodes}>Replace recovery codes</button>
+            </div>
+            <div className="divider" />
+            <h3>Turn off two-factor</h3>
+            <p className="muted">This clears two-factor verification from every signed-in session. Re-enabling it will require fresh verification on each browser.</p>
+            <label>Account password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+            <button className="danger" disabled={busy || retryAfter > 0 || !password || code.trim().length !== 6} onClick={disableMfa}>Turn off two-factor</button>
+          </> : <>
+            <p className="muted">Set up an authenticator app and confirm it with a current six-digit code. Recovery codes are shown only once.</p>
+            {!enrollment ? <form onSubmit={beginEnrollment}>
+              <label>Current password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+              <button className="primary" disabled={busy || retryAfter > 0 || !password}>Begin setup</button>
+            </form> : <>
+              {qr && <img className="qr-code" src={qr} alt="Authenticator enrollment QR code" />}
+              <div className="secret-box"><span>Manual setup key</span><code>{enrollment.secret}</code><button className="secondary" onClick={() => navigator.clipboard?.writeText(enrollment.secret)}>Copy key</button></div>
+              <form onSubmit={confirmEnrollment}>
+                <label>Six-digit authenticator code<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required /></label>
+                <button className="primary" disabled={busy || retryAfter > 0 || code.trim().length !== 6}>Confirm and enable</button>
+              </form>
+            </>}
+          </>}
+          {recoveryCodes.length > 0 && <div className="recovery-save">
+            <h3>Save your recovery codes</h3><p className="muted">Each code works once. These codes replace any previous set and cannot be viewed again.</p>
+            <div className="recovery-grid">{recoveryCodes.map(item => <code key={item}>{item}</code>)}</div>
+            <button className="secondary" onClick={() => navigator.clipboard?.writeText(recoveryCodes.join("\n"))}>Copy all codes</button>
+            <label className="check-row"><input type="checkbox" checked={recoverySaved} onChange={event => setRecoverySaved(event.target.checked)} /> I saved these recovery codes somewhere safe.</label>
+            <button className="primary" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); }}>I saved them</button>
+          </div>}
+          {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
+          {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+        </section>
+      </div> : <>
+      {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
+      {company && <div className="content-area">
+        <div className="page-toolbar"><div><p className="muted">{company.name} · {company.timezone}</p><p className="fine-print">Records are loaded from your authorized company workspace.</p></div>
+          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(value => !value)}>+ New tow call</button>}
         </div>
-        <div className="module-grid">
-          {modules.map((module) => (
-            <article className="module-card" key={module.title}>
-              <div className="module-card-top">
-                <h3>{module.title}</h3>
-                <span className="status">{module.state}</span>
+        {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+        {driverMode ? <section className="driver-jobs">
+          {!jobs.length ? <div className="panel empty-state"><h2>No assigned jobs</h2><p>Your active and queued assignments will appear here.</p></div> : jobs.map(job => {
+            const next = nextDriverStatus(job);
+            return <article className="driver-job panel" key={job.id}>
+              <div className="job-card-top"><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span></div>
+              <h2>{job.service_type.replaceAll("_", " ")}</h2><p><strong>Pickup</strong><br />{job.pickup_address}</p>
+              {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}</p>}
+              {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
+              {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
+            </article>;
+          })}
+        </section> : <>
+          {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
+            <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
+            <div className="form-grid">
+              <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+              <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
+              {serviceType === "tow" && <>
+                <label>Vehicle class<select value={vehicleClass} onChange={event => setVehicleClass(event.target.value)}><option value="">Unknown</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
+                <label>Approximate vehicle weight (lbs)<input type="number" min="1" step="1" value={vehicleWeight} onChange={event => setVehicleWeight(event.target.value)} placeholder="If known" /></label>
+                <label>Low-clearance vehicle?<select value={lowClearance} onChange={event => setLowClearance(event.target.value)}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+              </>}
+              <label className="span-two">Destination (if known)<input value={destination} onChange={event => setDestination(event.target.value)} placeholder="Destination address" /></label>
+              <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
+            </div>
+            <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
+            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
+          </form>}
+          {selectedJob && <section className="panel job-actions">
+            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
+            <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
+            {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
+            {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
+            {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
+              <h3>1. Prepare the customer estimate</h3>
+              {selectedJob.service_type === "tow" ? <div className="form-grid">
+                <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
+                <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
+                <label>Winch feet (leave blank if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
+                <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)} required><option value="">Select</option><option value="0">No</option><option value="1">Yes</option></select></label>
+              </div> : <div className="form-grid">
+                <label>Distance from shop (miles)<input type="number" min="0" step="any" required value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
+              </div>}
+              <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
+              <button className="primary" disabled={busy || retryAfter > 0 || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
+              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || retryAfter > 0 || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
+            </div>}
+            {selectedJob.status === "quoted" && <div className="workflow-step">
+              <h3>2. Assign a qualified driver and truck</h3>
+              <div className="form-grid">
+                <label>On-duty driver<select value={selectedDriverId} onChange={event => setSelectedDriverId(event.target.value)}><option value="">Select driver</option>{drivers.filter(driver => driver.duty_status === "on_duty").map(driver => <option key={driver.id} value={driver.id}>{driver.display_name}</option>)}</select></label>
+                <label>Truck in service<select value={selectedTruckId} onChange={event => setSelectedTruckId(event.target.value)}><option value="">Select truck</option>{trucks.filter(truck => truck.status === "in_service").map(truck => <option key={truck.id} value={truck.id}>Unit {truck.unit_number} · {truck.truck_class}</option>)}</select></label>
+                <label className="span-two">Suitability override reason (only if required)<input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Leave blank unless dispatch policy requires an override" /></label>
               </div>
-              <p>{module.detail}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <footer>
-        <span>Smarter Tow Management</span>
-        <span>Secure by design · Built for towing teams</span>
-      </footer>
+              <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
+              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
+            </div>}
+            {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+          </section>}
+          <div className="kpi-grid">
+            <div className="kpi panel"><span>Active jobs</span><strong>{jobs.filter(job => !["completed","cancelled","unable_to_service"].includes(job.status)).length}</strong></div>
+            <div className="kpi panel"><span>Awaiting dispatch</span><strong>{jobs.filter(job => ["new","quoted"].includes(job.status)).length}</strong></div>
+            <div className="kpi panel"><span>Drivers on duty</span><strong>{drivers.filter(driver => driver.duty_status === "on_duty").length}</strong></div>
+            <div className="kpi panel"><span>Trucks in service</span><strong>{trucks.filter(truck => truck.status === "in_service").length}</strong></div>
+          </div>
+          <div className="dispatch-grid">
+            <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
+              {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
+                <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
+                <time>{new Date(job.created_at).toLocaleString()}</time>
+              </article>)}</div>}
+            </section>
+            <section className="panel map-panel"><p className="eyebrow">FLEET VIEW</p><h2>Map unavailable</h2><p className="muted">No map or live GPS provider is connected yet. Dispatch data remains available in the job queue.</p><div className="map-placeholder">Location integrations not configured</div></section>
+          </div>
+          <section className="panel fleet-summary" id="drivers"><div className="section-title"><div><p className="eyebrow">RESOURCES</p><h2>Drivers & trucks</h2></div></div>
+            <div className="resource-columns"><div><h3>Drivers</h3>{drivers.length ? drivers.map(driver => <p key={driver.id}>Driver · <span className="muted">{driver.duty_status.replaceAll("_", " ")}</span></p>) : <p className="muted">No driver records available to this role.</p>}</div>
+              <div><h3>Trucks</h3>{trucks.length ? trucks.map(truck => <p key={truck.id}>Unit {truck.unit_number} · <span className="muted">{truck.truck_class} / {truck.status.replaceAll("_", " ")}</span></p>) : <p className="muted">No truck records available to this role.</p>}</div>
+            </div>
+          </section>
+        </>}
+      </div>}
+      </>}
+      <footer className="workspace-footer">Smarter Tow Management <span>Server-authorized · Tenant-scoped · Audit-aware</span></footer>
     </main>
-  );
+  </div>;
 }
