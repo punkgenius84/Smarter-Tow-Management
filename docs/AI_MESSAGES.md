@@ -1332,3 +1332,10 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **Scope used from the existing API:** list versions, view rules, draft a one-rule revision (`amount`, or `rate` / `included_qty`), publish with a PIN, and set your own PIN.
 - **Not built:** create-from-scratch drafts. `POST /rate-schedules` takes raw engine-encoded rules, and a safe editor for that would be a new generic rule editor, which #48 rules out. Proposed later step: copy a version to a new draft with no rule editing.
 - **API gap, for the owner:** no endpoint lists a company's approvers, so publish uses the signed-in user as approver (owner's choice). An approver-list endpoint would be a backend follow-up.
+
+### 2026-11-30 — Claude: issue #50 dispatch continuity plan (docs only, PR to follow)
+
+- Started after #49 was reviewed and merged. Branch `docs/dispatch-continuity-plan` from `main` `8aea660`.
+- Adds `docs/RELIABILITY.md` (failure-mode matrix, degraded/manual dispatch, redundancy options, RPO/RTO **targets**, runbooks, drills T1–T9, phased cost plan, launch checklist, public-claims rule) and **proposed** ADR-0009. Updates `ARCHITECTURE.md` §7 with implemented/planned status, and `ROADMAP.md`.
+- No infrastructure code, no hosting choice, no uptime claims. Nothing in it is deployed or tested.
+- Gaps found in the code (recorded in the plan, not fixed here): no readiness check, request IDs or structured logs; `send_estimate`, `create_customer` and `add_job_note` have no idempotency key; the web screens can't set `reported_at` for back-entering paper calls.

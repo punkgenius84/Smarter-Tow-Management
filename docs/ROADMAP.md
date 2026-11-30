@@ -19,23 +19,25 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46 an
 | Customers, jobs, vehicles, job event history | **API + E2E**: call intake with customer pick/create, customer directory, job history and notes | #16, #27, #31, #43 |
 | Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
 | Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
-| Rate schedules, estimates, accepted quotes | **API**; estimate → customer acceptance → quote **E2E**. Rate-schedule screen (view, one-rule revision, PIN publish) is in review for #48. | #20, #24, #31 |
+| Rate schedules, estimates, accepted quotes | **API + E2E**: estimate → customer acceptance → quote; rate-schedule screen (view versions and rule conditions, one-rule revision, PIN publish). Creating a schedule from scratch is API/CLI only. | #20, #24, #31, #49 |
 | Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing (dispatcher) and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
-| Price-change approval PINs | **API only**; a set-PIN form ships with the #48 rate-schedule screen (in review) | #25 |
+| Price-change approval PINs | **API + E2E** for setting your own PIN and publishing schedules; discount approvals and PIN revoke are **API only** | #25, #49 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
 | Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
 | Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build yet | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
+| Dispatch continuity, redundancy, disaster recovery | **Plan only** (targets proposed, nothing deployed or tested) | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
 
 **Launch gates (still open):**
 
 - **Hosting and deployment are undecided.** No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
+- **Dispatch continuity / disaster recovery:** plan only (`docs/RELIABILITY.md`, ADR-0009 proposed). The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
 - **Account email is plan-only:** password reset, PIN recovery and security notices.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
-- **Screens missing for existing API features:** rate schedules and approval PINs (in review for #48); odometer corrections; dispatcher on-behalf measurements. No API lists a company's approvers yet, so publishing uses the signed-in approver.
+- **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
 

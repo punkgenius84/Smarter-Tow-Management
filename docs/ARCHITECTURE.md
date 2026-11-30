@@ -101,14 +101,20 @@ Store file metadata and object keys in PostgreSQL; store file bytes in private o
 
 ## 7. Reliability and operations
 
-- Separate development, test/staging, and production environments.
-- Apply schema migrations in a controlled deployment step.
-- Health/readiness endpoints and structured logs.
-- Correlation/request IDs across API and workers.
-- Metrics for dispatch latency, integration failures, queue age, and API errors.
-- Automated backups plus periodic restore drills.
-- Graceful degradation when maps, email, or an external provider is unavailable.
-- No external dependency should silently prevent a dispatcher from saving a valid manual job.
+Guiding requirement: **Keep Trucking. Systems may fail. Operations must keep moving.** The full plan (failure-mode matrix, degraded/manual dispatch, redundancy options, RPO/RTO targets, runbooks, drills and phases) is in [`RELIABILITY.md`](RELIABILITY.md); the proposed production baseline is [ADR-0009](DECISIONS/ADR-0009-deployment-and-recovery-baseline.md). **Nothing operational is deployed yet; hosting is undecided.**
+
+| Item | Status |
+| --- | --- |
+| Idempotent dispatch and invoice writes; optimistic versions; append-only job/audit events; immutable pricing snapshots | Implemented |
+| Stateless API (sessions, CSRF, rate limits in PostgreSQL), so it can run as several instances | Implemented |
+| Controlled migrations (single head; CI upgrade/parity/downgrade/re-upgrade; separate migrator and runtime roles) | Implemented |
+| Liveness endpoint `/api/v1/health` (process only) | Implemented |
+| Readiness check (database + migration head), request IDs, structured logs, metrics, alerting | Planned |
+| Separate dev/staging/production; ≥2 app instances in ≥2 zones; managed PostgreSQL standby + PITR; independent off-account backups | Planned, not deployed |
+| Outbox/queue with idempotent workers and dead-letter; graceful degradation for maps/email/payments/storage | Planned (none of those integrations exist yet) |
+| Backup verification and restore/failover drills | Planned; **nothing tested yet** |
+
+Rules that apply now: no external dependency may prevent a dispatcher from saving a valid manual job; new write endpoints need an idempotency key or natural idempotency; schema changes follow expand → migrate → contract so a deploy can roll back without a down-migration.
 
 ## 8. Initial repository structure
 
@@ -153,4 +159,4 @@ Record significant choices in `docs/DECISIONS/` with context, options, decision,
 - Pricing rule evaluation and snapshot format.
 - File storage and retention.
 - Background queue and idempotency.
-- Deployment and backup model.
+- Deployment and backup model (proposed: ADR-0009).
