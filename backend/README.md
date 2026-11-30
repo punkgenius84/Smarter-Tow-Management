@@ -51,12 +51,13 @@ Each test runs in a transaction that is rolled back, so tests can share one data
 
 ### Authentication throttling secrets
 
-Production deployments must configure two independent random secrets, each at least 32 characters:
+Production deployments must configure three independent random secrets, each at least 32 characters:
 
 - `AUTH_RATE_LIMIT_KEY` — HMAC key for privacy-preserving login throttle identifiers.
 - `AUTH_CSRF_KEY` — HMAC key for deriving session-bound CSRF tokens and signing trusted-device cookies.
+- `AUTH_MFA_KEY` — encrypts authenticator-app (TOTP) secrets and keys recovery-code hashes. **Rotating it invalidates every enrolled authenticator** (admins must enroll again), so set it once and keep it in the secrets manager.
 
-Keep the values separate. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
+Keep the values separate; the app refuses to start in production if they're missing, short, or equal. Rotating the rate-limit key must not invalidate active CSRF tokens; rotating the CSRF key invalidates previously cached CSRF tokens; active clients can obtain a token derived from the new key through `GET /api/v1/auth/me`, which refreshes the stored verifier without revoking the session.
 ### Rate limits
 
 `app/rate_limits.py` is the shared PostgreSQL limiter (the `auth_rate_limits` table, HMAC-keyed with `AUTH_RATE_LIMIT_KEY`, updates committed on their own connection). It covers the price-approval PIN, password re-entry when setting a PIN, and per-user read/write budgets on the company API. Login keeps its own throttle in `app/auth.py`. The full table of limits is in [docs/API.md §6](../docs/API.md).

@@ -33,6 +33,7 @@ Drivers (`jobs.view`, without `jobs.view_all`) reach only jobs assigned to them,
 | 403 | No active membership in the path's company, a missing permission, CSRF/Origin failure, or a failed PIN approval | `{"detail": ...}` |
 | 404 | The row doesn't exist in this company, or isn't visible to this actor | `{"detail": "... not found in this company."}` |
 | 409 | Stale `expected_version`, or an idempotency key reused for a different request | `{"detail": ...}` |
+| 403 + `code` | A company admin without a verified second factor: `mfa_enrollment_required` (turn on two-factor) or `mfa_verification_required` (sign in again and enter a code). See §7 | `{"detail": ..., "code": ...}` |
 | 429 | Over a rate limit (see §6) | `{"detail": ...}` plus a `Retry-After` header (seconds) |
 | 422 | Invalid input or a domain rule: pydantic errors, `JobError`/`FleetError` messages | `{"detail": ...}` |
 | 422 | Status change refused by the state machine | adds `"code"` (for example `quote_required`, `invalid_transition`) |
@@ -62,7 +63,7 @@ Writes that clients may retry (job intake, status changes) accept an `idempotenc
 
 ## 5. Not solved here (launch blockers)
 
-- Account bootstrap / tenant provisioning, password recovery, and company-admin MFA (ADR-0006 §9).
+- Account bootstrap / tenant provisioning and password recovery (ADR-0006 §9). Company-admin MFA is in §7.
 - Email/SMS PIN recovery and notifications: no provider has been chosen.
 - Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).
@@ -78,7 +79,37 @@ All limits live in PostgreSQL (`auth_rate_limits`, keys stored only as HMACs), s
 | Password re-entry (setting a PIN) | 5 failures / 15 min per user | user | Reserved before the Argon2 check; a success clears the count. Separate from login. Passwords over 1,024 bytes are refused before hashing. |
 | Company API reads | 300 / minute per user | user | Counted after the session check and **before** the company-membership check, so probing companies or job IDs isn't free. |
 | Company API writes | 120 / minute per user | user | A separate budget, so heavy board polling never blocks a status change. |
+| Two-factor codes (sign-in, setup, recovery codes, turning off) | 5 failures / 15 min per user | user | Reserved before checking. A lockout applies even to the right code. |
 
 Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` has no application limit: it reads no database, so a database-backed counter would cost more than it protects, and cheap unauthenticated floods belong to the edge.
 
 The API budgets add one small committed write per request. They're constants in `app/api/deps.py`.
+
+## 7. Two-factor authentication (company admins)
+
+ADR-0006 §9 requires MFA for company administrators. It uses an authenticator app (TOTP, RFC 6238: Google Authenticator, Microsoft Authenticator, 1Password and the like). No text messages or email are involved.
+
+**Who must use it:** anyone whose role grants `company.members.manage` in the company a request is for. Today that means owners, plus any custom role given that permission. The check runs on the server for **every** company-API request for a company they administer, reads included. Dispatchers, drivers and billing staff aren't affected, but anyone may turn it on.
+
+**Enrolling** (routes under `/api/v1/auth/mfa`, all needing the session's CSRF token):
+1. `POST /totp/setup` `{current_password}` returns `secret` and `otpauth_uri`; show the URI as a QR code. The password check shares the per-user re-entry budget with PIN setup.
+2. `POST /totp/confirm` `{code}` turns it on and returns **ten one-time recovery codes, shown only this once**. The current session counts as verified.
+
+**Signing in when enrolled:**
+1. `POST /auth/login` answers `"mfa_required": true` and sets a **pending** session cookie that lasts 5 minutes. Every other route refuses it with 401 `"Two-factor verification required."`.
+2. `POST /auth/mfa/verify` takes `{code}` or `{recovery_code}`. On success the pending session is revoked and a **new** verified session is issued (new cookie, new CSRF token), so there's no session fixation.
+
+**Managing:** `GET /auth/mfa` (status), `POST /recovery-codes` `{code}` (replaces all recovery codes), `POST /totp/disable` `{current_password, code}`. Turning it off ends admin access at once, until the admin enrolls again.
+
+**Protections:**
+- Each code works once, even within its own 30 seconds (the last-used step is tracked under a row lock).
+- Clock drift of ±30 s is accepted.
+- Every code check counts against 5 failures per 15 minutes per user.
+- The secret is encrypted at rest (AES-GCM, key derived from `AUTH_MFA_KEY`, bound to the user id).
+- Recovery codes are kept only as keyed hashes.
+- Setup, enabling, each verification and failure, regeneration and disabling are audited.
+- Sessions from before enrollment must sign in again to manage the company.
+
+**Not covered yet:**
+- An admin who loses both their phone **and** every recovery code is locked out of admin access. A support-side reset needs the platform-admin tooling, which doesn't exist yet. Until then, keep the recovery codes somewhere safe, and keep a second owner where possible.
+- There's no "remember this device": a verified session lasts as long as any session (30 min idle / 12 h maximum).

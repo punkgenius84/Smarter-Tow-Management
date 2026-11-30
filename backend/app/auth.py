@@ -38,6 +38,10 @@ COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
 CSRF_KEY = os.getenv("AUTH_CSRF_KEY", "local-development-csrf-signing-key")
+# Encrypts authenticator-app secrets and keys recovery-code hashes (app.mfa).
+MFA_KEY = os.getenv("AUTH_MFA_KEY", "local-development-mfa-encryption-key")
+# A pending (password-only) session must complete two-factor within this time.
+MFA_PENDING_MINUTES = 5
 PREAUTH_COOKIE_NAME = "__Host-stm_pre_auth_csrf" if COOKIE_SECURE else "stm_pre_auth_csrf"
 TRUSTED_DEVICE_COOKIE_NAME = "__Host-stm_trusted_device" if COOKIE_SECURE else "stm_trusted_device"
 TRUSTED_DEVICE_MAX_AGE = 30 * 24 * 60 * 60
@@ -52,11 +56,14 @@ if APP_ENV == "production" and (
     or not TRUSTED_ORIGINS
     or len(os.getenv("AUTH_RATE_LIMIT_KEY", "")) < 32
     or len(os.getenv("AUTH_CSRF_KEY", "")) < 32
+    or len(os.getenv("AUTH_MFA_KEY", "")) < 32
     or hmac.compare_digest(RATE_LIMIT_KEY, CSRF_KEY)
+    or hmac.compare_digest(MFA_KEY, RATE_LIMIT_KEY)
+    or hmac.compare_digest(MFA_KEY, CSRF_KEY)
 ):
     raise RuntimeError(
-        "Production requires Secure cookies, explicit TRUSTED_ORIGINS, "
-        "and separate 32+ character AUTH_RATE_LIMIT_KEY and AUTH_CSRF_KEY values."
+        "Production requires Secure cookies, explicit TRUSTED_ORIGINS, and separate "
+        "32+ character AUTH_RATE_LIMIT_KEY, AUTH_CSRF_KEY and AUTH_MFA_KEY values."
     )
 
 
@@ -298,6 +305,12 @@ def get_authenticated_session(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required."
         )
     record, user = pair
+    if record.mfa_pending:
+        # Password step only: nothing but the verification endpoint accepts this session.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Two-factor verification required.",
+        )
 
     # Refresh at most once per minute. The conditional UPDATE prevents parallel requests
     # from moving the idle deadline backwards or contending on every SPA request.
@@ -328,6 +341,86 @@ def require_csrf(
 ) -> AuthenticatedSession:
     _check_csrf(request, auth.session, csrf_token)
     return auth
+
+
+def get_pending_session(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+) -> AuthenticatedSession:
+    """A live *pending* session (password passed, second factor not yet), with CSRF."""
+    raw_secret = request.cookies.get(COOKIE_NAME)
+    pair = None
+    if raw_secret:
+        pair = db.execute(
+            select(UserSession, User)
+            .join(User, User.id == UserSession.user_id)
+            .where(
+                UserSession.secret_hash == _digest(raw_secret),
+                UserSession.mfa_pending.is_(True),
+                UserSession.revoked_at.is_(None),
+                UserSession.idle_expires_at > func.now(),
+                UserSession.absolute_expires_at > func.now(),
+                User.is_active.is_(True),
+            )
+        ).one_or_none()
+    if pair is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in again; the two-factor step expired or was already used.",
+        )
+    _check_csrf(request, pair[0], csrf_token)
+    return AuthenticatedSession(pair[1], pair[0])
+
+
+def issue_session(
+    db: Session, response: Response, user: User, *, pending: bool, mfa_verified: bool
+) -> UserSession:
+    """Create a session, set its cookie, audit it, and commit. Returns the session row;
+    the caller returns its CSRF token. Pending sessions live ``MFA_PENDING_MINUTES``."""
+    # Use PostgreSQL time for both persisted expiry timestamps and later validation.
+    now = db.scalar(select(func.now()))
+    raw_secret = secrets.token_urlsafe(32)
+    session_id = UUID(bytes=secrets.token_bytes(16), version=4)
+    if pending:
+        expires = now + timedelta(minutes=MFA_PENDING_MINUTES)
+        idle = expires
+    else:
+        expires = now + timedelta(hours=ABSOLUTE_HOURS)
+        idle = min(now + timedelta(minutes=IDLE_MINUTES), expires)
+    session = UserSession(
+        id=session_id,
+        user_id=user.id,
+        secret_hash=_digest(raw_secret),
+        csrf_hash=_digest(_csrf_token_for_session(session_id)),
+        last_seen_at=now,
+        idle_expires_at=idle,
+        absolute_expires_at=expires,
+        mfa_pending=pending,
+        # Wall-clock, so it orders correctly against the enrollment it satisfies.
+        mfa_verified_at=db.scalar(select(func.clock_timestamp())) if mfa_verified else None,
+    )
+    db.add(session)
+    db.flush()
+    db.add(AuditEvent(
+        company_id=None,
+        actor_user_id=user.id,
+        action="auth.login_pending_mfa" if pending else "auth.login",
+        target_type="user",
+        target_id=str(user.id),
+        details={"session_id": str(session.id), "mfa_verified": mfa_verified},
+    ))
+    db.commit()
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=raw_secret,
+        max_age=MFA_PENDING_MINUTES * 60 if pending else COOKIE_MAX_AGE,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+    return session
 
 
 @router.get("/csrf")
@@ -369,7 +462,7 @@ def login(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
     pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
-) -> dict[str, str]:
+) -> dict[str, object]:
     _check_origin(request)
     preauth_cookie = request.cookies.get(PREAUTH_COOKIE_NAME)
     if (
@@ -406,50 +499,27 @@ def login(
         user.password_hash = replacement_hash
     _finalize_successful_login(db, reservation_keys)
 
-    # Use PostgreSQL time for both persisted expiry timestamps and later validation.
-    now = db.scalar(select(func.now()))
-    raw_secret = secrets.token_urlsafe(32)
-    session_id = UUID(bytes=secrets.token_bytes(16), version=4)
-    csrf_token = _csrf_token_for_session(session_id)
-    expires = now + timedelta(hours=ABSOLUTE_HOURS)
-    session = UserSession(
-        id=session_id,
-        user_id=user.id,
-        secret_hash=_digest(raw_secret),
-        csrf_hash=_digest(csrf_token),
-        last_seen_at=now,
-        idle_expires_at=min(now + timedelta(minutes=IDLE_MINUTES), expires),
-        absolute_expires_at=expires,
-    )
-    db.add(session)
-    db.flush()
-    db.add(AuditEvent(
-        company_id=None,
-        actor_user_id=user.id,
-        action="auth.login",
-        target_type="user",
-        target_id=str(user.id),
-        details={"session_id": str(session.id)},
-    ))
-    db.commit()
+    from app.mfa import is_enrolled  # local import: app.mfa imports this module
+
+    two_factor = is_enrolled(db, user.id)
     response.delete_cookie(
         key=PREAUTH_COOKIE_NAME, path="/", secure=COOKIE_SECURE, samesite="strict"
     )
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=raw_secret,
-        max_age=COOKIE_MAX_AGE,
-        httponly=True,
-        secure=COOKIE_SECURE,
-        samesite="lax",
-        path="/",
-    )
+    session = issue_session(db, response, user, pending=two_factor, mfa_verified=False)
+    csrf_token = _csrf_token_for_session(session.id)
     response.set_cookie(
         key=TRUSTED_DEVICE_COOKIE_NAME, value=_trusted_device_token(user),
         max_age=TRUSTED_DEVICE_MAX_AGE, httponly=True, secure=COOKIE_SECURE,
         samesite="strict", path="/",
     )
-    return {"csrf_token": csrf_token, "user_id": str(user.id), "email": user.email}
+    return {
+        "csrf_token": csrf_token,
+        "user_id": str(user.id),
+        "email": user.email,
+        # When true, the next call must be POST /auth/mfa/verify with an authenticator or
+        # recovery code; until then this session is accepted nowhere else.
+        "mfa_required": two_factor,
+    }
 
 
 @router.get("/me")

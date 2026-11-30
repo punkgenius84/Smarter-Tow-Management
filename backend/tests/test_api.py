@@ -12,10 +12,10 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import auth
+from app import auth, totp
 from app.auth import password_hash
 from app.db import get_db
 from app.main import app
@@ -75,9 +75,39 @@ def shop(db: Session, catalog) -> Shop:  # noqa: F811
     return Shop(db)
 
 
+def enroll_mfa(db: Session, user_id) -> bytes:
+    """Give a user a confirmed authenticator (the setup flow itself is tested in test_mfa)."""
+    from app.mfa import _encrypt
+    from app.models import UserTotp
+
+    secret = totp.new_secret()
+    row = db.get(UserTotp, user_id)
+    if row is None:
+        db.add(UserTotp(user_id=user_id, secret_ciphertext=_encrypt(user_id, secret),
+                        confirmed_at=func.now()))
+    else:
+        row.secret_ciphertext, row.confirmed_at = _encrypt(user_id, secret), func.now()
+    db.flush()
+    return secret
+
+
 def sign_in(db: Session, actor) -> Api:
+    """Real login. Company admins (who must use two-factor) also complete the second step
+    with a real authenticator code, as the API requires."""
+    from app.mfa import requires_mfa
+    from app.models import UserTotp
+
     user = db.get(User, actor.user_id)
     user.password_hash = _HASH
+    secret = None
+    if requires_mfa(db, actor):
+        row = db.get(UserTotp, user.id)
+        secret = enroll_mfa(db, user.id) if row is None else None
+        if row is not None:
+            from app.mfa import _decrypt
+
+            secret = _decrypt(user.id, row.secret_ciphertext)
+            row.last_used_step = None  # allow a second sign-in within the same 30 seconds
     db.flush()
     client = TestClient(app, base_url=ORIGIN)
     preauth = client.get("/api/v1/auth/csrf").json()["csrf_token"]
@@ -87,7 +117,17 @@ def sign_in(db: Session, actor) -> Api:
         json={"email": user.email, "password": PASSWORD},
     )
     assert response.status_code == 200, response.text
-    return Api(client, response.json()["csrf_token"], actor.company_id)
+    csrf = response.json()["csrf_token"]
+    if secret is not None:
+        assert response.json()["mfa_required"] is True
+        verified = client.post(
+            "/api/v1/auth/mfa/verify",
+            headers={"Origin": ORIGIN, "X-CSRF-Token": csrf},
+            json={"code": totp.hotp(secret, totp.current_step())},
+        )
+        assert verified.status_code == 200, verified.text
+        csrf = verified.json()["csrf_token"]
+    return Api(client, csrf, actor.company_id)
 
 
 def jid(response) -> str:

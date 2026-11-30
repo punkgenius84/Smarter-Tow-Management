@@ -1,6 +1,6 @@
 # Owner setup guide: outside accounts and keys
 
-**For later.** Nothing here is needed yet: sign-up, billing and email/text recovery are decided but not scheduled (owner, 2026-11-29). Open these accounts when that work starts.
+**Two-factor login is needed now** (no account to open). **Everything else is for later:** sign-up, billing and email/text recovery are decided but not scheduled (owner, 2026-11-29). Open those accounts when that work starts.
 
 This is the owner's checklist for the outside services Smarter Tow Management depends on, and the rules for handling their keys. Developer setup (database, running the API) is in [backend/README.md](../backend/README.md).
 
@@ -11,6 +11,14 @@ This is the owner's checklist for the outside services Smarter Tow Management de
 3. **Keys go into the server's settings (environment variables / the hosting provider's secrets manager), never into GitHub,** chat messages, email, screenshots or documents. A key pasted anywhere public must be treated as stolen: revoke it in that service's dashboard and create a new one.
 4. **Test mode first.** Billing is built and tested entirely with Stripe's test-mode keys, which move no real money. Switching to live keys is an owner decision, made only after the test run is reviewed (CLAUDE.md: no billing actions without explicit owner authorization).
 5. **Give each key the least access it needs.** Use restricted keys where the service offers them, and turn on two-factor login for every one of these accounts.
+
+## Two-factor login for owners and admins (needed now, no account to open)
+
+Company owners and admins sign in with their password **and** a 6-digit code from an authenticator app on their phone (Google Authenticator, Microsoft Authenticator, 1Password, Authy...). It's free and works without cell service.
+
+- [ ] When you first sign in as an owner, set it up: scan the QR code, enter a code, and **save the ten recovery codes somewhere safe** (printed in the office safe, or a password manager). They're shown only once, and they're the only way back in if the phone is lost.
+- [ ] Where possible, have a second owner account, so one lost phone can't lock the company out of admin settings.
+- [ ] At deployment, the server needs its own `AUTH_MFA_KEY` secret (a long random value, different from the other keys). Changing it later forces every admin to set up two-factor again.
 
 ## Stripe (payments): needed for sign-up and billing
 
