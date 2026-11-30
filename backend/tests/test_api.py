@@ -139,7 +139,7 @@ def version(api: Api, job_id: str) -> int:
     return api.get(f"/jobs/{job_id}").json()["version"]
 
 
-def test_authenticated_user_lists_only_active_companies(http, db, shop, catalog) -> None:
+def test_authenticated_user_lists_only_active_companies(http, db, shop) -> None:
     other = Shop(db, "b-towing")
     disp = sign_in(db, shop.disp)
     response = disp.client.get("/api/v1/auth/companies")
