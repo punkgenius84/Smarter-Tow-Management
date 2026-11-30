@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type InvoiceRequest, type Job, type PricingDocument } from "./api";
+import { ApiError, isTowingService, type InvoiceRequest, type Job, type PricingDocument } from "./api";
 import { formatMoney } from "./money";
 
 const DOCUMENT_LABELS: Record<string, string> = {
@@ -70,7 +70,7 @@ export function InvoicePanel({ job, load, issue, onJobStale }: {
   }, [load, attempt]);
 
   const invoice = documents.find(item => item.document_type === "invoice_issued") ?? null;
-  const towing = job.service_type === "tow";
+  const towing = isTowingService(job.service_type);
   const canRequest = job.status === "completed" && !invoice && !loading && !loadFailure;
 
   const submit = useCallback(async () => {

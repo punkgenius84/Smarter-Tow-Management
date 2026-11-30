@@ -102,6 +102,27 @@ describe("InvoicePanel issuing", () => {
     expect(issueButton(view)).toBeUndefined();
   });
 
+  it.each(["tow", "transport", "accident_recovery"])("requires and sends a miles source for %s (backend TOWING_SERVICES)", async service_type => {
+    const issue = vi.fn(async (_: InvoiceRequest) => doc("i1", "invoice_issued", 20105));
+    const view = render(<InvoicePanel job={job({ service_type })} load={async () => quoted} issue={issue} onJobStale={vi.fn()} />);
+    await settle();
+    expect(issueButton(view)?.disabled).toBe(true);
+    change(byLabel<HTMLSelectElement>(view, "Bill loaded miles from"), "odometer");
+    click(issueButton(view)!);
+    await settle();
+    expect(issue.mock.calls[0][0]).toMatchObject({ miles_source: "odometer" });
+  });
+
+  it.each(["jump_start", "lockout", "tire_change", "fuel_delivery", "winch_out"])("sends no miles source for roadside %s", async service_type => {
+    const issue = vi.fn(async (_: InvoiceRequest) => doc("i1", "invoice_issued", 7500));
+    const view = render(<InvoicePanel job={job({ service_type })} load={async () => quoted} issue={issue} onJobStale={vi.fn()} />);
+    await settle();
+    expect(view.querySelector("select")).toBeNull();
+    click(issueButton(view)!);
+    await settle();
+    expect(Object.keys(issue.mock.calls[0][0])).toEqual(["expected_version", "idempotency_key"]);
+  });
+
   it("sends no miles source for roadside work", async () => {
     const issue = vi.fn(async (_: InvoiceRequest) => doc("i1", "invoice_issued", 7500));
     const view = render(<InvoicePanel job={job({ service_type: "jump_start" })} load={async () => quoted} issue={issue} onJobStale={vi.fn()} />);

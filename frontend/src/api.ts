@@ -133,6 +133,10 @@ export const api = {
     })
 };
 
+/** Mirrors backend `TOWING_SERVICES` (job_models.py): these jobs bill loaded miles and need a miles source. */
+export const TOWING_SERVICES: ReadonlySet<string> = new Set(["tow", "transport", "accident_recovery"]);
+export const isTowingService = (serviceType: string) => TOWING_SERVICES.has(serviceType);
+
 export function nextDriverStatus(job: Job): string | null {
   const common: Record<string, string> = {
     dispatched: "accepted",
