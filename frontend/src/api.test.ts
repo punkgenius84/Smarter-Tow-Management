@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, nextDriverStatus, type Job } from "./api";
+import { api, nextDriverStatus, TOWING_SERVICES, type Job } from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -47,5 +47,18 @@ describe("API retry handling", () => {
       retryAfterSeconds: 4
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("TOWING_SERVICES", () => {
+  it("matches the backend's TOWING_SERVICES set", async () => {
+    const { readFileSync } = await import("node:fs");
+    // vitest runs from frontend/ (locally and in CI); the backend enum is the source of truth.
+    const source = readFileSync(`${process.cwd()}/../backend/app/job_models.py`, "utf8");
+    const enumValues = Object.fromEntries([...source.matchAll(/^\s+([A-Z_]+) = "([a-z_]+)"$/gm)].map(m => [m[1], m[2]]));
+    const towing = source.match(/^TOWING_SERVICES = frozenset\(\{([^}]*)\}\)/m)?.[1] ?? "";
+    const backend = [...towing.matchAll(/ServiceType\.([A-Z_]+)/g)].map(m => enumValues[m[1]]).sort();
+    expect(backend.length).toBeGreaterThan(0);
+    expect([...TOWING_SERVICES].sort()).toEqual(backend);
   });
 });

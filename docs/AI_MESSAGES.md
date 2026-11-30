@@ -1313,3 +1313,9 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - Merged `main` into it instead of rebasing (standing rule: no rebase or force-push). Result is the same: the branch is current with `main`; the original three commits are untouched.
 - Finding: the branch did not build. Commit `6011a65` added the state and handlers but no rendered UI, so `tsc` failed with 7 unused-variable errors. I added the missing UI within the same scope: customer picker and new-customer fields in the call form, linked customer on the job panel, job history list and note form.
 - Tests added for phone normalization, duplicate matching, the company-scoped API calls, and the history loading, error, empty and list states. Stopping for review; not merging.
+
+### 2026-11-30 — Claude: issue #44 dispatcher invoices (PR to follow); #45 on hold
+
+- Took #44 on one new branch, `feature/dispatcher-invoices`, from `main` `d2460bd`. No other branch of mine is active.
+- Frontend only. It uses `GET …/jobs/{id}/pricing` and `POST …/jobs/{id}/invoice` as they are; no backend or API changes were needed.
+- No discount UI. #45 stays untouched until #44 is reviewed and merged (owner's instruction).
