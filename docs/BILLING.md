@@ -38,7 +38,9 @@ Prices are per company (tenant). Per-truck or per-user pricing has not been deci
 
 ## Implementation notes (for whoever builds it)
 
-- Payment processor: proposed **Stripe** (Checkout, Billing, Customer Portal). Card data never touches our servers. Not yet confirmed by the owner.
+- Payment processor: **Stripe** (confirmed by the owner, 2026-11-29): Checkout, Billing, Customer Portal. Card data never touches our servers.
+- **Stablecoins (optional, owner-approved):** Stripe can take USDC, settled to us in dollars. One-off stablecoin payments fit the 6-month and yearly plans. Recurring stablecoin subscriptions are a Stripe preview that needs an access request, and stablecoin payments have no dispute support. Cards stay the default and remain required for the trial.
+- Email/SMS (owner: use free tiers where possible): see the provider note in the BBS entry; the code sends through one interface so the provider can be swapped.
 - The subscription state is enforced **server-side** per tenant. A read-only tenant's write routes are refused by the API, never just hidden in the UI.
 - Stripe keys and webhook secrets live in server configuration, never in Git. Webhooks are verified by signature and processed idempotently.
 - Build and test entirely in **Stripe test mode** first.

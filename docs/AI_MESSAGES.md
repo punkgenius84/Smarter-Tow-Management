@@ -991,5 +991,7 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - No refunds mid-term; access runs to the end of the paid term.
   - One trial per company/card.
   - Jump starts stay untaxed unless the accountant says otherwise.
-- **Recorded in:** `docs/BILLING.md`. Nothing is built; live billing needs the owner's explicit authorization. Stripe is proposed, not confirmed.
+- **Recorded in:** `docs/BILLING.md`. Nothing is built; live billing needs the owner's explicit authorization.
+- **Payments:** Stripe confirmed by the owner; USDC stablecoins allowed as an option. Cards stay the default.
+- **Email/SMS:** the owner wants free tiers. Email: a free-tier transactional provider (e.g. Resend). SMS has no free US option; a pay-per-message provider (Twilio or Telnyx, cents per text plus a small one-time 10DLC registration) is the plan once texting is needed. Not yet signed up.
 - **Still open:** email/SMS provider choice (the owner confirmed the recovery design: phone and email collected and verified when a manager/owner user is created; reset codes go there; the PIN is never sent).
