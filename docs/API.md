@@ -1,8 +1,19 @@
 # Dispatch HTTP API (step 6A)
 
-**Status:** implemented, not production-ready. This is the first HTTP surface over the dispatch, fleet, pricing and invoicing services. The launch blockers listed at the end still stand: the API makes the services reachable, but it doesn't finish authentication.
+**Status:** implemented, not production-ready. This is the HTTP surface over dispatch, fleet, pricing and invoicing services, with browser sessions and company-admin MFA. Account provisioning, password recovery, deployment controls, and other launch blockers listed below remain.
 
-## 1. Request context: how a request gets a company
+## 1. Browser authentication and company selection
+
+The browser signs in through `POST /api/v1/auth/login`, preceded by `GET /api/v1/auth/csrf` and the `X-Pre-Auth-CSRF` header. The server sets an HttpOnly session cookie and returns a session-bound CSRF token. The client should keep that CSRF token in memory and reacquire it from `GET /api/v1/auth/me` after a page reload.
+
+- `GET /api/v1/auth/me` returns the signed-in user and a current CSRF token.
+- `GET /api/v1/auth/companies` returns only active companies in which the signed-in user has an active membership. It returns company ID, membership ID, name, and timezone; it does not grant access to any company.
+- Company requests still resolve membership and authorization on every request using the company ID in the route. A browser-selected company ID is a selector, never proof of access.
+- `POST /api/v1/auth/logout` revokes the current session and requires CSRF.
+
+When login returns `mfa_required: true`, the password-only session is pending and must call `POST /api/v1/auth/mfa/verify` with an authenticator code or one-time recovery code. Success rotates the session cookie and CSRF token.
+
+## 2. Request context: how a request gets a company
 
 ADR-0006 says sessions are tenant-independent and that the company selector is untrusted input. The session doesn't store a "current company". Every company route carries the company in its path:
 
@@ -21,11 +32,11 @@ A user who belongs to several companies picks one per request by its path. Nothi
 
 Route handlers stay thin. Each one authenticates, resolves the tenant, validates the body (pydantic, `extra="forbid"`), calls one service function, commits, and serializes the result. Lifecycle, assignment, pricing and measurement rules live only in the services.
 
-## 2. Driver visibility
+## 3. Driver visibility
 
 Drivers (`jobs.view`, without `jobs.view_all`) reach only jobs assigned to them, whether active or queued. That holds for writes as well as reads. A status change, odometer reading or on-scene report against any other job is **404**, the same answer the read routes give. A rejected update therefore can't reveal another job's status or version (`jobs._field_job`). The assigned driver is the only one who can accept a job (DD1). Once a job is completed it leaves the driver's view.
 
-## 3. Error contract
+## 4. Error contract
 
 | Status | Meaning | Body |
 |---|---|---|
@@ -45,7 +56,7 @@ Money and measurements travel as **decimal strings** (`"12.5"`). JSON numbers ar
 
 Event history leaves out the internal `request_hash` and idempotency keys.
 
-## 4. Routes
+## 5. Routes
 
 All routes below sit under `/api/v1/companies/{company_id}`.
 
@@ -61,14 +72,14 @@ All routes below sit under `/api/v1/companies/{company_id}`.
 
 Writes that clients may retry (job intake, status changes) accept an `idempotency_key`.
 
-## 5. Not solved here (launch blockers)
+## 6. Not solved here (launch blockers)
 
 - Account bootstrap / tenant provisioning and password recovery (ADR-0006 §9). Company-admin MFA is in §7.
 - Email/SMS PIN recovery and notifications: no provider has been chosen.
 - Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).
 
-## 6. Rate limits
+## 7. Rate limits
 
 All limits live in PostgreSQL (`auth_rate_limits`, keys stored only as HMACs), so every API worker shares them. Each update commits on its own connection: a request that fails or rolls back still counts. Over a limit, the answer is **429** with `Retry-After`.
 
@@ -85,7 +96,7 @@ Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` ha
 
 The API budgets add one small committed write per request. They're constants in `app/api/deps.py`.
 
-## 7. Two-factor authentication (company admins)
+## 8. Two-factor authentication (company admins)
 
 ADR-0006 §9 requires MFA for company administrators. It uses an authenticator app (TOTP, RFC 6238: Google Authenticator, Microsoft Authenticator, 1Password and the like). No text messages or email are involved.
 
