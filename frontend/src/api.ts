@@ -62,6 +62,21 @@ export type Measurement = {
 };
 export type OdometerStage = "loaded" | "at_dest";
 export type DriverReportKind = "winch_feet" | "skates_dollies";
+export type RateRule = {
+  id: string; charge_code?: string; computation: string; mode?: string; description?: string;
+  amount?: string | null; rate?: string | null; quantity_key?: string | null; included_qty?: string | null;
+  tiers?: { up_to: string | null; rate: string }[]; basis_points?: number | null; targets?: string[];
+  applies_when?: Record<string, unknown>;
+};
+export type RateSchedule = {
+  id: string; schedule_key: string; version: number; layer: string; currency: string; service_types: string[];
+  effective_from: string; status: string; definition: { rules?: RateRule[]; time_windows?: unknown[] } & Record<string, unknown>;
+  content_sha256: string; created_at: string; published_at: string | null;
+};
+export type ScheduleRevision = {
+  schedule_key: string; rule_id: string; effective_from: string; reason: string;
+  amount?: string; rate?: string; included_qty?: string;
+};
 export type InvoiceRequest = { expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate" };
 
 export const api = {
@@ -135,6 +150,14 @@ export const api = {
     request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/driver-reports`, {
       method: "POST", body: { ...body, report_method: "driver_app" }, csrf
     }),
+  rateSchedules: (companyId: string) => request<RateSchedule[]>(`/companies/${companyId}/rate-schedules`),
+  // Draft the next version with one rule's amount, rate or included quantity changed (decimal strings).
+  reviseSchedule: (companyId: string, csrf: string, body: ScheduleRevision) =>
+    request<RateSchedule>(`/companies/${companyId}/rate-schedules/revisions`, { method: "POST", body, csrf }),
+  publishSchedule: (companyId: string, csrf: string, versionId: string, approval: { approver_user_id: string; pin: string }) =>
+    request<RateSchedule>(`/companies/${companyId}/rate-schedules/${versionId}/publish`, { method: "POST", body: { approval }, csrf }),
+  setApprovalPin: (companyId: string, csrf: string, pin: string, currentPassword: string) =>
+    request<void>(`/companies/${companyId}/me/approval-pin`, { method: "PUT", body: { pin, current_password: currentPassword }, csrf }),
   assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {

@@ -2,14 +2,14 @@
 
 This is the concise shared record of implementation progress. The product blueprint remains in `PROJECT_CONTEXT.md`; this log records what has actually happened.
 
-## Current repository snapshot (2026-11-30)
+## Current repository snapshot (2026-11-30, later)
 
-- **Default branch:** `main` @ `73e1ea6ede2878fe9e37d3fe2f281cab2cbbed78` (PR #39).
-- **CI on that commit:** [run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068). Frontend build ✅ and backend checks ✅ (lint, migration upgrade/parity/rollback-reapply, runtime-role checks, tests). The job log reports `841 passed`.
-- **Open pull requests:** none. **Open issues:** #40 (this reconciliation).
-- **Database migrations:** head `0013_user_mfa` (single head).
+- **Default branch:** `main` @ `6d6eaa5` (PR #47). CI on `main` is green for `3c651da` (#41), `d2460bd` (#43), `1ec57bc` (#46) and `6d6eaa5` (#47): frontend build ✅, backend checks ✅.
+- **Merged since the reconciliation entry below:** #41 (docs and Towbook references), **#43** (customer intake, customer directory, job history; issue #42), **#46** (dispatcher pricing history and invoice issuing; issue #44), **#47** (driver odometer and on-scene reports; issue #45). All frontend-only.
+- **In progress:** issue #48 (rate-schedule management UI) on `feature/rate-schedule-ui`, PR pending review.
+- **Database migrations:** head `0013_user_mfa` (single head); none were added by #43, #46 or #47.
 - **No production deployment or production database exists.** Hosting is undecided.
-- The previous snapshot ("PR #1 open on `feature/tenant-foundation`") is out of date and is kept only in the entries below.
+- **Branches:** the owner relaxed the earlier three-branch cap on 2026-11-30. Merged branches are kept until a cleanup after the project is completed; none are deleted now.
 
 ## 2026-11-23 — Project coordination established
 

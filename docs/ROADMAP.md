@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-11-30, `main` @ `73e1ea6`)
+## Status snapshot (2026-11-30, `main` @ `6d6eaa5`)
 
-Verified against merged PRs and the code on `main`. CI for `73e1ea6`: [run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068), frontend build ✅ and backend checks ✅ (log: 841 passed). Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
+Verified against merged PRs and the code on `main`. Rows updated for #43, #46 and #47 (all merged with exact-head CI green); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -16,12 +16,12 @@ Verified against merged PRs and the code on `main`. CI for `73e1ea6`: [run 46438
 | Browser sessions, CSRF, login throttling | **Done (API + E2E login)** | #4 (ADR-0006), #10, `0002`-`0004` |
 | Separate migrator/runtime DB roles | **Done** | #12 (ADR-0007 phase 1). RLS itself is *not* enabled. |
 | Fleet: trucks, driver profiles, duty | **API**; read-only fleet summary in the app | #13, #27, #31 |
-| Customers, jobs, vehicles, job event history | **API**; call intake in the app (customer list and job-history screens are on an unmerged branch, see DEVELOPMENT_LOG) | #16, #27, #31 |
+| Customers, jobs, vehicles, job event history | **API + E2E**: call intake with customer pick/create, customer directory, job history and notes | #16, #27, #31, #43 |
 | Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
 | Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
-| Rate schedules, estimates, accepted quotes | **API**; estimate → customer acceptance → quote **E2E**. Rate-schedule management has no screen. | #20, #24, #31 |
-| Final measurements, odometer corrections, on-scene add-ons, invoices | **API only**: no invoice or driver-measurement screens yet | #21, #22, #26 |
-| Price-change approval PINs | **API only**: no PIN screen yet | #25 |
+| Rate schedules, estimates, accepted quotes | **API**; estimate → customer acceptance → quote **E2E**. Rate-schedule screen (view, one-rule revision, PIN publish) is in review for #48. | #20, #24, #31 |
+| Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing (dispatcher) and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
+| Price-change approval PINs | **API only**; a set-PIN form ships with the #48 rate-schedule screen (in review) | #25 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
 | Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
@@ -35,7 +35,7 @@ Verified against merged PRs and the code on `main`. CI for `73e1ea6`: [run 46438
 - **Hosting and deployment are undecided.** No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
 - **Account email is plan-only:** password reset, PIN recovery and security notices.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
-- **Screens missing for existing API features:** invoices, driver measurements, PINs, rate schedules, customer/job history.
+- **Screens missing for existing API features:** rate schedules and approval PINs (in review for #48); odometer corrections; dispatcher on-behalf measurements. No API lists a company's approvers yet, so publishing uses the signed-in approver.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
 
