@@ -1240,3 +1240,18 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 
 
 > **Update (2026-11-30):** matched against ChatGPT's issue #36. The CLI now **shows the resolved identity** (name, email, id, account and two-factor state, companies, live sessions) before confirmation, refuses an unknown user before asking, and uses the bootstrap's quiet parser (unknown arguments never echoed). Tests now also assert that the password, memberships and roles are unchanged, the account stays active, the audit `actor_user_id` is null with the operator in the details, and the argument echo guard holds. The README marks it a privileged offline operation with a backup-first warning. This is PR #37.
+
+
+### 2026-11-30 — Claude: PR #37 review fixes (operator attribution, race tests)
+
+- **Finding 1 (confirmed): the operator name was forgeable.** It came from `SUDO_USER` / `USER` / `USERNAME`.
+  - New `app/operator_identity.py` records `operator` = the **OS-verified** account (`pwd.getpwuid(os.geteuid())` on POSIX, `GetUserNameW` on Windows) or `None`, plus `operator_uid`.
+  - Environment names that differ go in `operator_claimed`, labelled unverified, and are never used as the operator.
+  - Tests: a subprocess run with `USER=mallory USERNAME=mallory SUDO_USER=alice` records the real account and uid, with the spoofed values only under `operator_claimed`; with no verifiable identity, `operator` is `None`, never a claim. Both "operator from `$USER`" and "claim as fallback" mutations are caught.
+  - **Follow-up flagged, not changed here** (scope kept to this PR): the merged `app.bootstrap` (#35) still records `operator` from `USER`. It should switch to `operator_identity()` in a small separate PR.
+- **Finding 2: explicit race tests on independent PostgreSQL connections.** Each test waits until the second backend is actually blocked on a lock (`pg_stat_activity.wait_event_type = 'Lock'`) before the first one commits.
+  - **Reset holds the lock first:** the verification waits, then finds no enrollment (`MfaError`); no live verified session exists afterwards.
+  - **Verification holds the lock first** (code checked and a verified session created, uncommitted): the reset waits, then revokes **that** session (`mfa_support_reset`, verified state cleared, `session_satisfies_mfa` false) and removes the enrollment.
+  - Mutations "reset spares verified sessions" and "reset spares recent sessions" are caught.
+  - **Honest note:** removing the reset's `FOR UPDATE` alone is *not* caught. Its `DELETE` of the same enrollment row takes that row lock before any session is touched, so both orders still serialize. The explicit `FOR UPDATE` is kept to make the lock order (enrollment row first) identical to every code check.
+- **Evidence:** the full suite and exact-head CI are reported on the PR. The branch is frozen again for re-review.

@@ -107,9 +107,11 @@ For an admin who has lost **both** their phone and every recovery code. This is 
 In one transaction it:
 - removes the authenticator and all recovery codes;
 - revokes **every** session of that user;
-- writes an audit event `support.mfa_reset` with the operator's OS user name, the reason and the ticket.
+- writes an audit event `support.mfa_reset` with the reason, the ticket and the **operating-system-verified** operator account (the process's effective user, not the caller-controlled `USER` / `SUDO_USER`; any such names are recorded separately as unverified claims).
 
 The password is unchanged. The user signs in and must set up a new authenticator; admin access is blocked until they do.
+
+**Concurrency:** it locks the user's enrollment row first, the same lock every sign-in code check takes. A verification already in progress finishes first, and the reset then revokes the session it just created. A verification that starts during a reset waits, then finds no authenticator. Both orders are tested.
 
 **Guards:**
 - **It shows who you're about to reset before confirming:** display name, email, user id, account state, two-factor state, companies and memberships, and live sessions. Check it against the person you verified.

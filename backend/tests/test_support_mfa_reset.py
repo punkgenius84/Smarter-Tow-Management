@@ -11,7 +11,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app import totp
@@ -287,7 +287,12 @@ def test_a_failure_part_way_changes_nothing(scratch, monkeypatch) -> None:
 def test_reset_by_function_reports_what_it_did(scratch) -> None:
     result, _ = setup_owner(scratch)
     with Session(scratch) as s:
-        outcome = reset_user_mfa(s, email=" Owner@ACME.example ", reason=REASON, operator="ops")
+        outcome = reset_user_mfa(
+            s,
+            email=" Owner@ACME.example ",
+            reason=REASON,
+            operator={"operator": "ops", "operator_uid": 1000, "operator_claimed": None},
+        )
         s.commit()
     assert outcome.user_id == result.owner_user_id
     assert (outcome.recovery_codes_removed, outcome.sessions_revoked) == (10, 0)
@@ -318,3 +323,184 @@ def test_unknown_user_is_refused_before_confirmation(scratch_url, scratch) -> No
     done = cli(scratch_url, "--email", "nobody@acme.example", "--reason", REASON, "--yes")
     assert done.returncode == 2 and "No user has that email" in done.stderr
     assert "Reset two-factor for" not in done.stdout
+
+
+# ------------------------------------------------------------------ operator attribution
+
+
+def test_spoofed_environment_cannot_become_the_recorded_operator(scratch_url, scratch) -> None:
+    """Review finding on #37: USER / USERNAME / SUDO_USER are caller-controlled."""
+    import pwd
+
+    setup_owner(scratch)
+    real = pwd.getpwuid(os.geteuid()).pw_name
+    env = {
+        **os.environ,
+        "DATABASE_URL": scratch_url,
+        "USER": "mallory",
+        "USERNAME": "mallory",
+        "SUDO_USER": "alice",
+    }
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "app.support_mfa_reset",
+            "--email",
+            "owner@acme.example",
+            "--reason",
+            REASON,
+            "--yes",
+        ],
+        cwd=BACKEND,
+        env=env,
+        input="",
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    with Session(scratch) as s:
+        details = s.scalar(
+            select(AuditEvent.details).where(AuditEvent.action == "support.mfa_reset")
+        )
+    assert details["operator"] == real != "mallory"  # what the OS vouches for
+    assert details["operator_uid"] == os.geteuid()
+    assert details["operator_claimed"] == {  # kept, but only as an unverified claim
+        "SUDO_USER": "alice",
+        "USER": "mallory",
+        "USERNAME": "mallory",
+    }
+
+
+def test_operator_identity_never_falls_back_to_a_claim(monkeypatch) -> None:
+    import app.operator_identity as ident
+
+    monkeypatch.setattr(ident, "_verified_account", lambda: (None, None))
+    monkeypatch.setenv("USER", "mallory")
+    found = ident.operator_identity()
+    assert found["operator"] is None and found["operator_uid"] is None
+    assert found["operator_claimed"]["USER"] == "mallory"
+
+
+# ------------------------------------------------------------------ races with sign-in
+
+
+def _wait_until_blocked(engine, pid: int, timeout: float = 10.0) -> None:
+    """Wait until backend ``pid`` is waiting on a lock (proves real contention)."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    with engine.connect() as conn:
+        while time.monotonic() < deadline:
+            waiting = conn.execute(
+                select(func.count())
+                .select_from(text("pg_stat_activity"))
+                .where(text("pid = :pid AND wait_event_type = 'Lock'")),
+                {"pid": pid},
+            ).scalar_one()
+            if waiting:
+                return
+            time.sleep(0.05)
+    raise AssertionError(f"backend {pid} never blocked on the lock")
+
+
+def _verify_and_open_session(s: Session, user_id, secret: bytes) -> UserSession:
+    """What POST /auth/mfa/verify does: check the code, then create a verified session."""
+    from app.mfa import verify_second_factor
+
+    user = s.get(User, user_id)
+    verify_second_factor(s, user, code=totp.hotp(secret, totp.current_step()))
+    session = UserSession(
+        user_id=user_id,
+        secret_hash=os.urandom(32).hex(),
+        csrf_hash=os.urandom(32).hex(),
+        idle_expires_at=func.now() + timedelta(minutes=30),
+        absolute_expires_at=func.now() + timedelta(hours=12),
+        mfa_verified_at=func.clock_timestamp(),
+    )
+    s.add(session)
+    s.flush()
+    return session
+
+
+def test_race_reset_holds_the_lock_first(scratch) -> None:
+    """Reset locks the enrollment; a sign-in verification waits, then finds no enrollment,
+    so no session is ever verified against the old authenticator."""
+    import threading
+
+    from app.mfa import MfaError
+
+    result, secret = setup_owner(scratch)
+    outcome: dict = {}
+    reset_session = Session(scratch)
+    reset_user_mfa(reset_session, email="owner@acme.example", reason=REASON)  # holds the lock
+
+    def verifier() -> None:
+        with Session(scratch) as s:
+            outcome["pid"] = s.scalar(text("SELECT pg_backend_pid()"))
+            ready.set()
+            try:
+                _verify_and_open_session(s, result.owner_user_id, secret)
+                s.commit()
+                outcome["result"] = "verified"
+            except MfaError:
+                s.rollback()
+                outcome["result"] = "no enrollment"
+
+    ready = threading.Event()
+    worker = threading.Thread(target=verifier)
+    worker.start()
+    ready.wait(10)
+    _wait_until_blocked(scratch, outcome["pid"])  # really queued behind the reset
+    reset_session.commit()
+    reset_session.close()
+    worker.join(20)
+    assert outcome["result"] == "no enrollment"
+    with Session(scratch) as s:
+        live_verified = s.scalar(
+            select(func.count())
+            .select_from(UserSession)
+            .where(
+                UserSession.user_id == result.owner_user_id,
+                UserSession.revoked_at.is_(None),
+                UserSession.mfa_verified_at.is_not(None),
+            )
+        )
+        assert live_verified == 0
+
+
+def test_race_verification_holds_the_lock_first(scratch) -> None:
+    """A sign-in verification locks the enrollment and creates its session; the reset waits,
+    then revokes that very session when it proceeds."""
+    import threading
+
+    from app.mfa import session_satisfies_mfa
+
+    result, secret = setup_owner(scratch)
+    verify_session = Session(scratch)
+    new = _verify_and_open_session(verify_session, result.owner_user_id, secret)  # holds lock
+    new_id = new.id
+    outcome: dict = {}
+
+    def resetter() -> None:
+        with Session(scratch) as s:
+            outcome["pid"] = s.scalar(text("SELECT pg_backend_pid()"))
+            ready.set()
+            outcome["result"] = reset_user_mfa(s, email="owner@acme.example", reason=REASON)
+            s.commit()
+
+    ready = threading.Event()
+    worker = threading.Thread(target=resetter)
+    worker.start()
+    ready.wait(10)
+    _wait_until_blocked(scratch, outcome["pid"])  # the reset is queued behind sign-in
+    verify_session.commit()  # the verified session now exists...
+    verify_session.close()
+    worker.join(20)
+    assert outcome["result"].sessions_revoked == 1  # ...and the reset revoked it
+    with Session(scratch) as s:
+        session = s.get(UserSession, new_id)
+        assert session.revoked_at is not None and session.revoke_reason == "mfa_support_reset"
+        assert session.mfa_verified_at is None
+        assert session_satisfies_mfa(s, session) is False
+        assert s.get(UserTotp, result.owner_user_id) is None

@@ -16,8 +16,8 @@ In one transaction it:
 - removes the user's authenticator secret and every recovery code;
 - clears second-factor status on, and **revokes**, every session of that user (whoever
   holds a session may be the reason for the reset);
-- writes an audit event ``support.mfa_reset`` (operator OS user, reason, ticket, sessions
-  revoked).
+- writes an audit event ``support.mfa_reset`` (OS-verified operator account, any
+  environment-claimed name kept separately as unverified, reason, ticket, sessions revoked).
 
 The password is not changed. On next sign-in the user has no second factor, so a company
 admin is blocked (``mfa_enrollment_required``) until they set up a new authenticator.
@@ -26,7 +26,6 @@ admin is blocked (``mfa_enrollment_required``) until they set up a new authentic
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from dataclasses import dataclass
 from uuid import UUID
@@ -44,6 +43,7 @@ from app.models import (
     UserTotp,
     normalize_email,
 )
+from app.operator_identity import operator_identity
 
 MIN_REASON_CHARS = 10
 
@@ -66,7 +66,12 @@ class MfaResetResult:
 
 
 def reset_user_mfa(
-    db: Session, *, email: str, reason: str, ticket: str | None = None, operator: str = ""
+    db: Session,
+    *,
+    email: str,
+    reason: str,
+    ticket: str | None = None,
+    operator: dict | None = None,
 ) -> MfaResetResult:
     """Remove a user's TOTP enrollment, revoke their sessions and audit it.
 
@@ -111,7 +116,9 @@ def reset_user_mfa(
             target_type="user",
             target_id=str(user.id),
             details={
-                "operator": (operator or "")[:120],
+                # ``operator`` is OS-verified (or None); environment claims are recorded
+                # separately as unverified (see app.operator_identity).
+                **(operator or {"operator": None, "operator_uid": None, "operator_claimed": None}),
                 "reason": cleaned_reason,
                 "ticket": cleaned_ticket,
                 "recovery_codes_removed": codes,
@@ -207,11 +214,14 @@ def main(argv: list[str] | None = None) -> int:
         if normalize_email(typed) != normalize_email(args.email):
             print("Confirmation didn't match; nothing was changed.", file=sys.stderr)
             return 1
-    operator = os.getenv("SUDO_USER") or os.getenv("USER") or os.getenv("USERNAME") or ""
     with SessionLocal() as db:
         try:
             result = reset_user_mfa(
-                db, email=args.email, reason=args.reason, ticket=args.ticket, operator=operator
+                db,
+                email=args.email,
+                reason=args.reason,
+                ticket=args.ticket,
+                operator=operator_identity(),
             )
             db.commit()
         except MfaResetRefused as exc:
