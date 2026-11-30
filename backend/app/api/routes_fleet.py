@@ -10,8 +10,6 @@ from sqlalchemy import select
 from app import assignments as assign
 from app import fleet
 from app.api.deps import DB, Reader, Writer
-from app.models import CompanyMembership, User
-from app.tenant import scope_to_company
 from app.api.schemas import (
     ActivateIn,
     AssignIn,
@@ -27,6 +25,8 @@ from app.api.schemas import (
     TruckOut,
     TruckStatusIn,
 )
+from app.models import CompanyMembership, User
+from app.tenant import scope_to_company
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: fleet"])
 CREATED = status.HTTP_201_CREATED
