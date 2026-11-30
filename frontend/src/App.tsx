@@ -40,9 +40,9 @@ export default function App() {
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
 
-  const enterWorkspace = useCallback(async (token: string) => {
-    setCsrf(token);
+  const enterWorkspace = useCallback(async () => {
     const [profile, memberships] = await Promise.all([api.me(), api.companies()]);
+    setCsrf(profile.csrf_token);
     setUser(profile);
     setCompanies(memberships);
     const preferred = localStorage.getItem("stm.company_id");
@@ -116,7 +116,7 @@ export default function App() {
       setPendingEmail(result.email);
       setCsrf(result.csrf_token);
       if (result.mfa_required) setScreen("verify");
-      else await enterWorkspace(result.csrf_token);
+      else await enterWorkspace();
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
   }
@@ -125,7 +125,7 @@ export default function App() {
     event.preventDefault(); setBusy(true); setError("");
     try {
       const result = await api.verifyMfa(csrf, recoveryMode ? { recovery_code: code.trim() } : { code: code.trim() });
-      await enterWorkspace(result.csrf_token);
+      await enterWorkspace();
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
   }
