@@ -163,6 +163,21 @@ def test_driver_list_includes_names_within_the_selected_company(http, db, shop) 
     assert not ({str(driver.id) for driver in other.drivers} & {row["id"] for row in rows})
 
 
+def test_driver_create_and_duty_responses_include_display_name(http, db, shop) -> None:
+    owner = sign_in(db, shop.owner)
+    expected_name = db.get(User, shop.billing.user_id).display_name
+    created = owner.post("/drivers", {"membership_id": str(shop.billing.membership_id)})
+    assert created.status_code == 201, created.text
+    driver = created.json()
+    assert driver["display_name"] == expected_name
+    assert driver["membership_id"] == str(shop.billing.membership_id)
+
+    changed = owner.post(f"/drivers/{driver['id']}/duty", {"status": "on_duty"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["display_name"] == expected_name
+    assert changed.json()["duty_status"] == "on_duty"
+
+
 # ------------------------------------------------------------------ the security layers
 
 
