@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AuditEvent, AuthRateLimit, Company, CompanyMembership, User, UserSession
+from app.models import AuditEvent, AuthRateLimit, Company, CompanyMembership, MembershipStatus, User, UserSession
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
@@ -552,7 +552,7 @@ def list_my_companies(
         .join(Company, Company.id == CompanyMembership.company_id)
         .where(
             CompanyMembership.user_id == auth.user.id,
-            CompanyMembership.status == "active",
+            CompanyMembership.status == MembershipStatus.ACTIVE.value,
             Company.is_active.is_(True),
         )
         .order_by(Company.name, Company.id)
