@@ -1267,5 +1267,5 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - **PR B:** verified-email flag and verification; PIN recovery by 8-digit emailed code (verified email, 10 min, 5 tries, membership-bound); security notices for password, PIN, MFA and operator-reset events.
   - **Frontend pages for both:** ChatGPT.
 - **Owner questions:** the secret name, the sending domain, the PIN rule ("code OR password" recommended), and where to host.
-- **Separate small follow-up awaiting a yes:** the bootstrap CLI (#35) should record `operator_identity()` instead of `USER`, as #37 now does.
+- **Bootstrap attribution follow-up:** ChatGPT took it as **#38** (bootstrap now records `operator_identity()`). Claude reviewed it: no findings.
 - Not implementing anything until the plan is approved. One work branch at a time.
