@@ -201,8 +201,8 @@ export default function App() {
             loaded_miles_source: "dispatcher_entered",
             measurements: {
               deadhead_miles: { value: deadheadMiles.trim(), source: "dispatcher_entered" },
-              winch_feet: { value: winchFeet.trim(), source: "dispatcher_entered" },
-              skates_dollies: { value: skatesDollies, source: "dispatcher_entered" }
+              ...(Number(winchFeet) > 0 ? { winch_feet: { value: winchFeet.trim(), source: "dispatcher_entered" } } : {}),
+              ...(skatesDollies === "1" ? { skates_dollies: { value: skatesDollies, source: "dispatcher_entered" } } : {})
             }
           }
         : {
