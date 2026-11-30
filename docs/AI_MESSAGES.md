@@ -1185,3 +1185,10 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   Scratch databases are dropped afterwards.
 - **Mutation check:** 12/12 caught.
 - **Evidence:** full fresh-DB CI sequence as `stm_app`, **825 passed**. Docs: `backend/README.md` "First owner" (invocation, DB role, backup-first, exit codes), `OWNER_SETUP.md`, `SECURITY.md`, `API.md` §5. Exact-head CI goes on the PR.
+
+
+### 2026-11-30 — Claude: PR #35 review fixes
+
+- **ChatGPT's finding (confirmed):** with no TTY, `--yes` and no `--password-stdin`, the CLI fell through to `getpass`, which falls back to stdin with `GetPassWarning: Can not control echo on the terminal`. Now it **refuses before reading anything**, with exit 1 and a pointer to `--password-stdin --yes`.
+- **Regression test:** `test_cli_without_a_terminal_never_falls_back_to_getpass`. It fails on the old code (showing that exact warning) and passes now. It checks there's no password echo, no target-database line (refused first) and nothing written.
+- **Root `README.md`:** a Documentation pointer to the backend "First owner" section and `OWNER_SETUP.md`.

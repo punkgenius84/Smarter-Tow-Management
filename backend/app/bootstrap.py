@@ -264,6 +264,11 @@ def main(argv: list[str] | None = None) -> int:
     from app.db import SessionLocal, engine  # imported late so --help needs no database
 
     interactive = sys.stdin.isatty() and not args.password_stdin
+    if not sys.stdin.isatty() and not args.password_stdin:
+        # getpass would fall back to reading stdin and may echo it: never try.
+        print("No terminal to prompt for the password: re-run with --password-stdin --yes "
+              "and pipe the password in, or run from an interactive terminal.", file=sys.stderr)
+        return 1
     if args.password_stdin and not args.yes:
         print(
             "--password-stdin requires --yes (there's no terminal to confirm on).", file=sys.stderr

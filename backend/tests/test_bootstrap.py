@@ -324,6 +324,19 @@ def test_cli_needs_explicit_confirmation_without_a_terminal(scratch_url, scratch
     assert count(scratch, User) == 0
 
 
+def test_cli_without_a_terminal_never_falls_back_to_getpass(scratch_url, scratch) -> None:
+    """Review finding on #35: with no TTY, ``--yes`` alone must not reach ``getpass`` (which
+    falls back to stdin and may echo). It refuses before reading anything."""
+    secret = "Piped-in secret 123456"
+    done = _cli(scratch_url, *ARGS, "--yes", stdin=secret + "\n")
+    assert done.returncode == 1
+    assert "--password-stdin" in done.stderr
+    assert secret not in done.stdout and secret not in done.stderr
+    assert "GetPassWarning" not in done.stderr and "echoed" not in done.stderr
+    assert "Target database" not in done.stdout  # refused before doing anything else
+    assert count(scratch, User) == 0 and count(scratch, Company) == 0
+
+
 # ------------------------------------------------------------------ first login
 
 
