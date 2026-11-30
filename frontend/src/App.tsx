@@ -137,7 +137,7 @@ export default function App() {
       } else if (err instanceof ApiError && err.status === 403) {
         try { setJobs(await api.myJobs(companyId)); setDriverMode(true); }
         catch { reportError(err); }
-      } else setError(explain(err));
+      } else reportError(err);
     });
     return () => { live = false; };
   }, [screen, companyId, csrf]);
@@ -179,7 +179,7 @@ export default function App() {
   }
 
   async function beginEnrollment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
     try { setEnrollment(await api.beginMfa(csrf, password)); setPassword(""); }
     catch (err) { reportError(err); }
     finally { setBusy(false); }
@@ -209,7 +209,7 @@ export default function App() {
   }
 
   async function createCall(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!companyId) return;
+    event.preventDefault(); if (!companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
       const vehicle: Record<string, unknown> = {};
@@ -356,7 +356,7 @@ export default function App() {
       <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
       {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
-      <button className="primary full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+      <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>
     <p className="fine-print">Access is provided by your company administrator. Self-service sign-up is not enabled.</p>
   </section></main>;
@@ -368,8 +368,8 @@ export default function App() {
       <label>{recoveryMode ? "Recovery code" : "6-digit authenticator code"}
         <input value={code} onChange={event => setCode(event.target.value)} inputMode={recoveryMode ? "text" : "numeric"} autoComplete="one-time-code" required />
       </label>
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary full" disabled={busy || !code.trim()}>{busy ? "Verifying…" : "Verify and continue"}</button>
+      {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+      <button className="primary full" disabled={busy || retryAfter > 0 || !code.trim()}>{busy ? "Verifying…" : "Verify and continue"}</button>
     </form>
     <button className="text-button" onClick={() => { setRecoveryMode(value => !value); setCode(""); setError(""); }}>{recoveryMode ? "Use authenticator app instead" : "Use a recovery code"}</button>
     <button className="text-button subdued" onClick={() => { setScreen("login"); setError(""); }}>Back to sign in</button>
@@ -382,7 +382,7 @@ export default function App() {
       <form onSubmit={beginEnrollment}>
         <label>Current password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary full" disabled={busy}>{busy ? "Preparing setup…" : "Generate setup QR code"}</button>
+        <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Preparing setup…" : "Generate setup QR code"}</button>
       </form>
     </> : <>
       <p className="muted">Scan with Google Authenticator, Microsoft Authenticator, 1Password or another TOTP app.</p>
@@ -391,7 +391,7 @@ export default function App() {
       <form onSubmit={confirmEnrollment}>
         <label>Enter the 6-digit code from your app<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required /></label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary full" disabled={busy || code.trim().length !== 6}>{busy ? "Confirming…" : "Confirm authenticator"}</button>
+        <button className="primary full" disabled={busy || retryAfter > 0 || code.trim().length !== 6}>{busy ? "Confirming…" : "Confirm authenticator"}</button>
       </form>
     </>}
   </section></main>;
@@ -422,7 +422,7 @@ export default function App() {
       </header>
       {page === "security" ? <div className="content-area">
         <section className="panel security-panel">
-          <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div><badge className="unused" /></div>
+          <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
           <p className="security-status">Status: <strong>{mfaStatus?.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
           {mfaStatus?.enrolled ? <>
             <div className="security-form">
@@ -473,7 +473,7 @@ export default function App() {
               <h2>{job.service_type.replaceAll("_", " ")}</h2><p><strong>Pickup</strong><br />{job.pickup_address}</p>
               {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}</p>}
               {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
-              {next && <button className="primary full touch-button" disabled={busy} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
+              {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
             </article>;
           })}
         </section> : <>
@@ -491,7 +491,7 @@ export default function App() {
               <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
             </div>
             <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
-            <button className="primary" disabled={busy || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
+            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
           </form>}
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
@@ -509,8 +509,8 @@ export default function App() {
                 <label>Distance from shop (miles)<input type="number" min="0" step="any" required value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
               </div>}
               <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
-              <button className="primary" disabled={busy || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
-              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
+              <button className="primary" disabled={busy || retryAfter > 0 || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
+              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || retryAfter > 0 || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
             </div>}
             {selectedJob.status === "quoted" && <div className="workflow-step">
               <h3>2. Assign a qualified driver and truck</h3>
@@ -520,7 +520,7 @@ export default function App() {
                 <label className="span-two">Suitability override reason (only if required)<input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Leave blank unless dispatch policy requires an override" /></label>
               </div>
               <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
-              <div className="assignment-actions"><button className="primary" disabled={busy || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
+              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
           </section>}
