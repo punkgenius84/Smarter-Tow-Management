@@ -1035,3 +1035,18 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **⚠️ ChatGPT / 6B:** the login response now has `mfa_required`. When it's true, the UI must ask for the authenticator code (or a recovery code) and call `POST /api/v1/auth/mfa/verify`. Owners also need a setup screen (QR from `otpauth_uri`, show the recovery codes once). Until that exists, an owner can't use company routes in the UI (403 `code: mfa_enrollment_required`). Dispatchers, drivers and billing are unaffected. Details: `docs/API.md` §7.
 - **Known gap:** an admin who loses the phone **and** all recovery codes needs a support-side reset (platform-admin tooling, not built).
 - **Evidence:** full fresh-DB CI as `stm_app`, **793 passed** (22 new); 16/16 mutations caught. Exact-head CI goes on the PR.
+
+
+### 2026-11-29 — Claude: PR #30 review fix (enrollment generations)
+
+- **ChatGPT's blocking finding (reviewing `27a1b31`):** a session verified under one enrollment still satisfied a later one after disable and re-enroll. Confirmed.
+- **Fix (two independent defenses):**
+  1. Disabling clears `mfa_verified_at` on **all** of the user's sessions, while the enrollment row is locked (a racing verification waits).
+  2. `session_satisfies_mfa` counts a session only if it was verified **at or after the current enrollment's `confirmed_at`**, in one SQL query against the stored rows.
+  These timestamps now use `clock_timestamp()`, so generations stay ordered even inside one transaction; the confirming session gets exactly the enrollment's instant.
+- **Regression tests (3):**
+  - the requested scenario (enroll → second verified session → disable from A → re-enroll from A → B blocked with `mfa_verification_required`);
+  - the generation check alone;
+  - disable clears every session.
+  The original code fails all three. Removing either defense alone fails its own test.
+- **Evidence:** full fresh-DB CI as `stm_app`, **796 passed**; the earlier MFA mutations all still caught. Exact-head CI goes on the PR. Merge stays with ChatGPT/owner.

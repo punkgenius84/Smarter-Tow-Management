@@ -212,8 +212,27 @@ def requires_mfa(db: Session, tenant: TenantContext) -> bool:
 
 
 def session_satisfies_mfa(db: Session, session: UserSession) -> bool:
-    """Enrolled now, and this session passed the second factor."""
-    return session.mfa_verified_at is not None and is_enrolled(db, session.user_id)
+    """Enrolled now, and this session passed the second factor **for this enrollment**.
+
+    Each enrollment is a generation: a session counts only if it was verified at or after
+    the current enrollment was confirmed. A session verified under an earlier enrollment
+    (since disabled and re-enrolled) never satisfies the new one, even if something kept
+    its old ``mfa_verified_at``. One query against the stored rows, so a stale in-memory
+    session object can't decide it.
+    """
+    return (
+        db.scalar(
+            select(UserTotp.user_id)
+            .join(UserSession, UserSession.user_id == UserTotp.user_id)
+            .where(
+                UserSession.id == session.id,
+                UserTotp.confirmed_at.is_not(None),
+                UserSession.mfa_verified_at.is_not(None),
+                UserSession.mfa_verified_at >= UserTotp.confirmed_at,
+            )
+        )
+        is not None
+    )
 
 
 # ------------------------------------------------------------------ enrolling
@@ -261,9 +280,13 @@ def confirm_enrollment(db: Session, user: User, session: UserSession, *, code: o
         rate_limits.finish_failure(db, key, ok=ok)
     if not ok:
         raise MfaCodeRejected()
-    row.confirmed_at = func.now()
+    # One wall-clock instant for both: the confirming session is verified exactly at the
+    # enrollment's start (clock_timestamp, not transaction-start now(), so generations stay
+    # ordered even within one transaction).
+    instant = db.scalar(select(func.clock_timestamp()))
+    row.confirmed_at = instant
     codes = _new_recovery_codes(db, user.id)
-    session.mfa_verified_at = func.now()
+    session.mfa_verified_at = instant
     _audit(db, user.id, "auth.mfa_enabled", session_id=str(session.id))
     db.flush()
     return codes
@@ -356,5 +379,13 @@ def disable(db: Session, user: User, *, current_password: object, code: object) 
         raise MfaCodeRejected()
     db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user.id))
     db.delete(row)
-    _audit(db, user.id, "auth.mfa_disabled")
+    # No session keeps second-factor status across an enrollment: clear it everywhere.
+    # (The enrollment row stays locked until commit, so a verification racing this one
+    # waits for it; and ``session_satisfies_mfa`` also checks the enrollment generation.)
+    cleared = db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.mfa_verified_at.is_not(None))
+        .values(mfa_verified_at=None)
+    ).rowcount
+    _audit(db, user.id, "auth.mfa_disabled", sessions_cleared=cleared)
     db.flush()

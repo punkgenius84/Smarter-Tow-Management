@@ -382,6 +382,82 @@ def test_turning_it_off_needs_password_and_code_and_ends_admin_access(http, db, 
     )
 
 
+def test_old_verified_sessions_dont_survive_disable_and_reenroll(http, db, shop) -> None:
+    """Review finding on #30: a session verified under one enrollment must not satisfy the
+    next one."""
+    a_client, a_login = password_login(db, shop.owner)
+    secret, _ = enroll_over_http(a_client, a_login["csrf_token"])
+    allow_reuse_of_step(db, shop.owner.user_id)
+    # A second, independently verified session (another browser).
+    b_client, b_login = password_login(db, shop.owner)
+    verified = post(
+        b_client,
+        "/api/v1/auth/mfa/verify",
+        b_login["csrf_token"],
+        {"code": totp.hotp(secret, totp.current_step())},
+    )
+    assert verified.status_code == 200
+    b = Api(b_client, verified.json()["csrf_token"], shop.company.id)
+    assert b.get("/jobs").status_code == 200
+    # Disable from session A, then enroll again from A.
+    allow_reuse_of_step(db, shop.owner.user_id)
+    off = post(
+        a_client,
+        "/api/v1/auth/mfa/totp/disable",
+        a_login["csrf_token"],
+        {"current_password": PASSWORD, "code": totp.hotp(secret, totp.current_step())},
+    )
+    assert off.status_code == 204
+    assert b.get("/jobs").json()["code"] == "mfa_enrollment_required"
+    enroll_over_http(a_client, a_login["csrf_token"])
+    assert a_client.get(base(shop) + "/jobs").status_code == 200  # A confirmed the new one
+    blocked = b.get("/jobs")
+    assert blocked.status_code == 403
+    assert blocked.json()["code"] == "mfa_verification_required"  # B must sign in again
+
+
+def test_verification_counts_only_for_the_current_enrollment(http, db, shop) -> None:
+    """Even if a session kept an old ``mfa_verified_at``, it predates the current
+    enrollment, so it doesn't count (the generation check, independent of disable)."""
+    client, login = password_login(db, shop.owner)
+    enroll_over_http(client, login["csrf_token"])
+    assert client.get(base(shop) + "/jobs").status_code == 200
+    db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == shop.owner.user_id, UserSession.mfa_verified_at.is_not(None))
+        .values(mfa_verified_at=text("mfa_verified_at - interval '1 second'"))
+    )
+    db.commit()
+    blocked = client.get(base(shop) + "/jobs")
+    assert blocked.status_code == 403 and blocked.json()["code"] == "mfa_verification_required"
+
+
+def test_disable_clears_verification_on_every_session(http, db, shop) -> None:
+    client, login = password_login(db, shop.owner)
+    secret, _ = enroll_over_http(client, login["csrf_token"])
+    allow_reuse_of_step(db, shop.owner.user_id)
+    other, other_login = password_login(db, shop.owner)
+    post(
+        other,
+        "/api/v1/auth/mfa/verify",
+        other_login["csrf_token"],
+        {"code": totp.hotp(secret, totp.current_step())},
+    )
+    allow_reuse_of_step(db, shop.owner.user_id)
+    post(
+        client,
+        "/api/v1/auth/mfa/totp/disable",
+        login["csrf_token"],
+        {"current_password": PASSWORD, "code": totp.hotp(secret, totp.current_step())},
+    )
+    still = db.scalar(
+        select(UserSession.id).where(
+            UserSession.user_id == shop.owner.user_id, UserSession.mfa_verified_at.is_not(None)
+        )
+    )
+    assert still is None
+
+
 # ------------------------------------------------------------------ storage and audit
 
 

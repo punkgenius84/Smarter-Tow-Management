@@ -397,7 +397,8 @@ def issue_session(
         idle_expires_at=idle,
         absolute_expires_at=expires,
         mfa_pending=pending,
-        mfa_verified_at=now if mfa_verified else None,
+        # Wall-clock, so it orders correctly against the enrollment it satisfies.
+        mfa_verified_at=db.scalar(select(func.clock_timestamp())) if mfa_verified else None,
     )
     db.add(session)
     db.flush()
