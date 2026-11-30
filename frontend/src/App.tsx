@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Truck, User } from "./api";
+import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
 type Enrollment = { secret: string; otpauth_uri: string };
@@ -46,6 +46,8 @@ export default function App() {
   const [selectedTruckId, setSelectedTruckId] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
   const [jobActionMessage, setJobActionMessage] = useState("");
+  const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
+  const [customerAccepted, setCustomerAccepted] = useState(false);
   const [, setMfaStatus] = useState<MfaStatus | null>(null);
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
@@ -191,7 +193,7 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  async function quoteJob(job: Job) {
+  async function createEstimate(job: Job) {
     if (!companyId) return;
     setBusy(true); setError(""); setJobActionMessage("");
     try {
@@ -211,9 +213,21 @@ export default function App() {
             }
           };
       const estimate = await api.estimate(companyId, csrf, job.id, body);
+      setPendingEstimate(estimate);
+      setCustomerAccepted(false);
+      setJobActionMessage(`Estimate prepared: ${new Intl.NumberFormat("en-US", { style: "currency", currency: estimate.currency }).format(estimate.total_minor / 100)}. Record acceptance only after the customer agrees.`);
+    } catch (err) { setError(explain(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function acceptEstimate(job: Job) {
+    if (!companyId || !pendingEstimate || !customerAccepted) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
       const fresh = await api.job(companyId, job.id);
-      const quote = await api.acceptQuote(companyId, csrf, job.id, estimate.id, fresh.version);
-      setJobActionMessage(`Quote accepted: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
+      const quote = await api.acceptQuote(companyId, csrf, job.id, pendingEstimate.id, fresh.version);
+      setPendingEstimate(null); setCustomerAccepted(false);
+      setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
       setJobs(await api.jobs(companyId));
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
@@ -363,7 +377,8 @@ export default function App() {
                 <label>Distance from shop (miles)<input inputMode="decimal" value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
               </div>}
               <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
-              <button className="primary" disabled={busy} onClick={() => quoteJob(selectedJob)}>{busy ? "Calculating…" : "Calculate and accept quote"}</button>
+              <button className="primary" disabled={busy} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
+              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
             </div>}
             {selectedJob.status === "quoted" && <div className="workflow-step">
               <h3>2. Assign a qualified driver and truck</h3>
@@ -386,7 +401,7 @@ export default function App() {
           <div className="dispatch-grid">
             <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
               {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
-                <div><span className="job-number">#${job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
+                <div><span className="job-number">#${job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
                 <time>{new Date(job.created_at).toLocaleString()}</time>
               </article>)}</div>}
             </section>
