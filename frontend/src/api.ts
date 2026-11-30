@@ -40,8 +40,9 @@ export type Job = {
   status: string; urgency: string | null; pickup_address: string; pickup_notes: string | null;
   destination_address: string | null; destination_notes: string | null; created_at: string;
 };
-export type Driver = { id: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
+export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
 export type Truck = { id: string; unit_number: string; truck_class: string; body_type: string; status: string };
+export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
 
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
@@ -68,6 +69,7 @@ export const api = {
     request<{ recovery_codes: string[] }>("/auth/mfa/totp/confirm", { method: "POST", body: { code }, csrf }),
   logout: (csrf: string) => request<void>("/auth/logout", { method: "POST", csrf }),
   jobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/jobs?limit=200`),
+  job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
@@ -75,6 +77,23 @@ export const api = {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string;
   }) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: crypto.randomUUID() }, csrf }),
+  estimate: (companyId: string, csrf: string, jobId: string, body: {
+    loaded_miles?: string;
+    loaded_miles_source?: string;
+    measurements: Record<string, { value: string; source: string }>;
+  }) => request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/estimates`, { method: "POST", body, csrf }),
+  acceptQuote: (companyId: string, csrf: string, jobId: string, estimateId: string, version: number) =>
+    request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/quote`, {
+      method: "POST", body: { estimate_id: estimateId, expected_version: version }, csrf
+    }),
+  assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, overrideReason?: string) =>
+    request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
+      method: "POST", body: {
+        driver_id: driverId, truck_id: truckId,
+        ...(overrideReason?.trim() ? { override_reason: overrideReason.trim() } : {}),
+        idempotency_key: crypto.randomUUID()
+      }, csrf
+    }),
   changeStatus: (companyId: string, csrf: string, job: Job, to_status: string) =>
     request<Job>(`/companies/${companyId}/jobs/${job.id}/status`, {
       method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: crypto.randomUUID() }
