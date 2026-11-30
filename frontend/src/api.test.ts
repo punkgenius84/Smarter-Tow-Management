@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { nextDriverStatus, type Job } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, nextDriverStatus, type Job } from "./api";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const job = (status: string, service_type = "tow"): Job => ({
   id: "job-1", number: 1, version: 1, source: "phone", service_type,
@@ -29,5 +31,21 @@ describe("nextDriverStatus", () => {
     expect(nextDriverStatus(job("completed"))).toBeNull();
     expect(nextDriverStatus(job("cancelled"))).toBeNull();
     expect(nextDriverStatus(job("new"))).toBeNull();
+  });
+});
+
+
+describe("API retry handling", () => {
+  it("surfaces Retry-After and does not automatically retry a throttled request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ detail: "Too many requests." }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "4" } }
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.me()).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 4
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
