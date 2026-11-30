@@ -278,7 +278,9 @@ def test_cli_without_a_terminal_never_falls_back_to_getpass(scratch_url, scratch
     assert count(scratch, User) == 0 and count(scratch, Company) == 0
 
 
-def test_cli_operator_attribution_ignores_spoofed_environment(scratch_url, scratch, monkeypatch) -> None:
+def test_cli_operator_attribution_ignores_spoofed_environment(
+    scratch_url, scratch, monkeypatch
+) -> None:
     """The audit operator must come from the OS, never caller-controlled environment names."""
     pwd = pytest.importorskip("pwd")
 
