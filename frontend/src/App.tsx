@@ -40,11 +40,11 @@ export default function App() {
   const [vehicleWeight, setVehicleWeight] = useState("");
   const [lowClearance, setLowClearance] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
-  const [loadedMiles, setLoadedMiles] = useState("10");
-  const [deadheadMiles, setDeadheadMiles] = useState("0");
-  const [serviceDistanceMiles, setServiceDistanceMiles] = useState("5");
-  const [winchFeet, setWinchFeet] = useState("0");
-  const [skatesDollies, setSkatesDollies] = useState("0");
+  const [loadedMiles, setLoadedMiles] = useState("");
+  const [deadheadMiles, setDeadheadMiles] = useState("");
+  const [serviceDistanceMiles, setServiceDistanceMiles] = useState("");
+  const [winchFeet, setWinchFeet] = useState("");
+  const [skatesDollies, setSkatesDollies] = useState("");
   const [selectedDriverId, setSelectedDriverId] = useState("");
   const [selectedTruckId, setSelectedTruckId] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
@@ -411,12 +411,12 @@ export default function App() {
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
                 <label>Winch feet (0 if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
-                <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)}><option value="0">No</option><option value="1">Yes</option></select></label>
+                <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)} required><option value="">Select</option><option value="0">No</option><option value="1">Yes</option></select></label>
               </div> : <div className="form-grid">
                 <label>Distance from shop (miles)<input type="number" min="0" step="any" required value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
               </div>}
               <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
-              <button className="primary" disabled={busy} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
+              <button className="primary" disabled={busy || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
               {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
             </div>}
             {selectedJob.status === "quoted" && <div className="workflow-step">
