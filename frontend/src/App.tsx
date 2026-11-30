@@ -3,9 +3,11 @@ import QRCode from "qrcode";
 import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { JobHistoryList } from "./JobHistory";
+import { CustomerDirectory } from "./CustomerDirectory";
+import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
-type Page = "dispatch" | "security";
+type Page = "dispatch" | "customers" | "security";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -73,7 +75,17 @@ export default function App() {
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
-  const selectedCustomer = useMemo(() => customers.find(item => item.id === customerSelection) ?? null, [customers, customerSelection]);
+  const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
+  const updateIntake = (patch: Partial<IntakeDraft>) => {
+    if (patch.selection !== undefined) setCustomerSelection(patch.selection);
+    if (patch.customerType !== undefined) setCustomerType(patch.customerType);
+    if (patch.name !== undefined) setCustomerName(patch.name);
+    if (patch.phone !== undefined) setCustomerPhone(patch.phone);
+    if (patch.email !== undefined) setCustomerEmail(patch.email);
+    if (patch.smsConsent !== undefined) setSmsConsent(patch.smsConsent);
+  };
+  const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
+  const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
 
   function actionKey(action: string): string {
@@ -128,7 +140,7 @@ export default function App() {
   }, [screen, companyId, page, reportError]);
 
   useEffect(() => {
-    if (screen !== "workspace" || !companyId || page === "security" || !customerSelection || customerSelection === "__new__") {
+    if (screen !== "workspace" || !companyId || page === "security" || !customerSelection || customerSelection === NEW_CUSTOMER) {
       setCustomerContacts([]);
       return;
     }
@@ -288,8 +300,8 @@ export default function App() {
     event.preventDefault(); if (!companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
-      let customerId = customerSelection && customerSelection !== "__new__" ? customerSelection : "";
-      if (customerSelection === "__new__") {
+      let customerId = customerSelection && customerSelection !== NEW_CUSTOMER ? customerSelection : "";
+      if (customerSelection === NEW_CUSTOMER) {
         if (!customerName.trim() || !customerPhone.trim()) {
           setError("Enter the customer's name and phone number.");
           return;
@@ -543,12 +555,13 @@ export default function App() {
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
       <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{driverMode ? "My jobs" : "Dispatch"}</button>
+      {!driverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
       {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
@@ -592,6 +605,8 @@ export default function App() {
           {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
           {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         </section>
+      </div> : page === "customers" && company && !driverMode ? <div className="content-area">
+        <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
@@ -614,16 +629,7 @@ export default function App() {
           {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
-              <label className="span-two">Customer<select value={customerSelection} onChange={event => setCustomerSelection(event.target.value)}><option value="">No customer yet</option><option value="__new__">+ New customer</option>{customers.map(item => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>
-              {customerSelection === "__new__" && <>
-                <label>Customer type<select value={customerType} onChange={event => setCustomerType(event.target.value)}><option value="individual">Individual</option><option value="commercial">Commercial</option><option value="agency">Agency</option><option value="motor_club">Motor club</option></select></label>
-                <label>Customer name<input value={customerName} onChange={event => setCustomerName(event.target.value)} required autoComplete="off" /></label>
-                <label>Phone<input type="tel" value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} required placeholder="(352) 555-0100" autoComplete="off" /></label>
-                <label>Email (optional)<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} autoComplete="off" /></label>
-                <label className="check-row span-two"><input type="checkbox" checked={smsConsent} onChange={event => setSmsConsent(event.target.checked)} /> Customer agreed to receive text messages at this number.</label>
-                <p className="fine-print span-two">If a customer with this exact name and phone already exists, the call is linked to that record instead of creating a duplicate.</p>
-              </>}
-              {selectedCustomer && <p className="muted span-two">{selectedCustomer.display_name} · {selectedCustomer.customer_type.replaceAll("_", " ")}{customerContacts.length ? ` · ${customerContacts.map(contact => contact.value).join(", ")}` : ""}</p>}
+              <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               {serviceType === "tow" && <>
