@@ -56,7 +56,7 @@ def run_bootstrap(engine, **overrides):
 
 
 def test_first_run_creates_company_roles_and_owner(scratch) -> None:
-    result = run_bootstrap(scratch, operator="ops-admin")
+    result = run_bootstrap(scratch, operator={"operator": "ops-admin", "operator_uid": 1000, "operator_claimed": None})
     with Session(scratch) as s:
         company = s.get(Company, result.company_id)
         assert (company.name, company.slug, company.timezone, company.is_active) == (
@@ -94,6 +94,7 @@ def test_first_run_creates_company_roles_and_owner(scratch) -> None:
             select(AuditEvent).where(AuditEvent.action == "platform.first_owner_bootstrapped")
         )
         assert event.company_id == company.id and event.details["operator"] == "ops-admin"
+        assert event.details["operator_uid"] == 1000 and event.details["operator_claimed"] is None
         assert event.details["owner_user_id"] == str(user.id)
     assert count(scratch, PlatformAdminAssignment) == 0  # no platform admin is invented
 
@@ -273,6 +274,29 @@ def test_cli_without_a_terminal_never_falls_back_to_getpass(scratch_url, scratch
     assert "GetPassWarning" not in done.stderr and "echoed" not in done.stderr
     assert "Target database" not in done.stdout  # refused before doing anything else
     assert count(scratch, User) == 0 and count(scratch, Company) == 0
+
+
+def test_cli_operator_attribution_ignores_spoofed_environment(scratch_url, scratch, monkeypatch) -> None:
+    """The audit operator must come from the OS, never caller-controlled environment names."""
+    import pwd
+
+    real = pwd.getpwuid(os.geteuid()).pw_name
+    monkeypatch.setenv("USER", "mallory")
+    monkeypatch.setenv("USERNAME", "mallory")
+    monkeypatch.setenv("SUDO_USER", "alice")
+    done = _cli(scratch_url, *ARGS, "--password-stdin", "--yes", stdin=PASSWORD + "\n")
+    assert done.returncode == 0, done.stderr
+    with Session(scratch) as s:
+        event = s.scalar(
+            select(AuditEvent).where(AuditEvent.action == "platform.first_owner_bootstrapped")
+        )
+        assert event.details["operator"] == real != "mallory"
+        assert event.details["operator_uid"] == os.geteuid()
+        assert event.details["operator_claimed"] == {
+            "SUDO_USER": "alice",
+            "USER": "mallory",
+            "USERNAME": "mallory",
+        }
 
 
 # ------------------------------------------------------------------ first login
