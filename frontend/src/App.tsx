@@ -276,12 +276,12 @@ export default function App() {
               <div className="page-heading"><div><p className="eyebrow">{page === "driver" ? "FIELD WORKSPACE" : "OPERATIONS OVERVIEW"}</p><h1>{page === "driver" ? "Your assigned jobs" : "Dispatch board"}</h1><p className="muted">{page === "driver" ? "A focused view of jobs assigned to your driver account." : "Monitor active calls, assignments and job progress."}</p></div>{page === "dispatch" && <button className="primary" disabled={!activeCompany} onClick={() => setShowNewJob(true)}>＋ New tow call</button>}</div>
               <div className="company-bar"><label>Company ID<input value={companyId} onChange={e => setCompanyId(e.target.value)} placeholder="Paste your company UUID" /></label><button className="secondary" disabled={busy || !companyId.trim()} onClick={() => void chooseCompany()}>Open workspace</button>{activeCompany && <span className="connected-label">Workspace connected</span>}</div>
               {!activeCompany ? <div className="empty-state"><span className="empty-icon">▦</span><h2>Select your company workspace</h2><p>Enter a company ID you already belong to. Access is checked by the server; the ID itself does not grant access.</p></div> : <>
-                <div className="metric-grid">
+                {page === "dispatch" && <div className="metric-grid">
                   <div className="metric"><span>Visible jobs</span><b>{jobs.length}</b><small>Current API results</small></div>
                   <div className="metric"><span>On-duty drivers</span><b>{drivers.filter(d => d.duty_status === "on_duty").length}</b><small>Of {drivers.length} driver profiles</small></div>
                   <div className="metric"><span>Available trucks</span><b>{trucks.filter(t => t.status === "available").length}</b><small>Of {trucks.length} trucks</small></div>
                   <div className="metric"><span>Needs dispatch</span><b>{jobs.filter(j => j.status === "new" || j.status === "quoted").length}</b><small>New or quoted calls</small></div>
-                </div>
+                </div>}
                 <div className="board-toolbar"><input aria-label="Search jobs" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search job, service, status or pickup…" /><button className="secondary" onClick={() => void run(() => loadWorkspace(activeCompany))}>↻ Refresh</button></div>
                 <div className="board-layout">
                   <section className="panel jobs-panel"><div className="panel-heading"><div><h2>{page === "driver" ? "Assigned work" : "Job queue"}</h2><p className="muted">{filteredJobs.length} jobs shown · API-backed data</p></div></div>
