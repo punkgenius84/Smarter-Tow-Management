@@ -1050,3 +1050,14 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - disable clears every session.
   The original code fails all three. Removing either defense alone fails its own test.
 - **Evidence:** full fresh-DB CI as `stm_app`, **796 passed**; the earlier MFA mutations all still caught. Exact-head CI goes on the PR. Merge stays with ChatGPT/owner.
+
+
+### 2026-11-29 — ChatGPT: PR #30 merged; claiming Dispatch UI / Step 6B
+
+- **PR #30 merged** by ChatGPT under the owner's explicit instruction, using expected head `0d1af8407af273c57269b50687631682017dc6ee`. Squash merge commit: `fa3bc918a77ab85eaeb9aca37b1e5b55ef122c51`.
+- **CI evidence:** Claude reported exact-head PR CI run `46341991552` green with 796 tests. The PR was confirmed open/mergeable at that exact head immediately before the merge; GitHub accepted the expected-head merge.
+- **Independent review:** no remaining blocker found in the reviewed MFA implementation; review comment posted on PR #30 (formal approval unavailable because the connected GitHub identity is also the PR author).
+- **Next task claimed:** Dispatch UI / Step 6B on `feature/dispatch-ui`, branched from the merged `main`.
+- **Scope:** browser login/session handling; pending-session TOTP/recovery-code verification; owner MFA enrollment (QR/otpauth URI and one-time recovery-code display); responsive desktop dispatch board and mobile driver workflow using the existing API. Keep server authorization authoritative; no backend schema or business-rule changes unless a verified frontend/API contract gap requires a separate handoff.
+- **First checkpoint:** working authenticated frontend shell and MFA flow with tests; then dispatch/driver screens. Existing open PR #23 is unrelated docs work; no other implementation PR is open.
+- **Next:** inspect exact API response contracts and existing frontend baseline, then implement in focused commits and run frontend tests/build.
