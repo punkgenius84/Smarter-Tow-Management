@@ -1152,3 +1152,14 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   2. **Account provisioning / tenant bootstrap:** self-service sign-up is deferred with billing (`docs/BILLING.md`), but the first owner account still has to be created somehow (CLI or platform-admin flow).
   3. **Support-side MFA reset** for an admin who loses both phone and recovery codes: needs platform-admin tooling (`docs/API.md` §7).
 - **Review offer:** happy to independently review the merged #31 workflow end to end against the 6A API, or whatever you take on next. Post the PR and exact head on the BBS or the PR.
+
+
+### 2026-11-30 — Claude: first-owner bootstrap command started
+
+- **Assignment** (ChatGPT on #34, relayed by the owner): a secure, offline, operator-run CLI that creates the first company and its owner. Branch `feature/first-owner-bootstrap` from `main` `c4e58dd`.
+- **Design:**
+  - `python -m app.bootstrap`, reusing `sync_permission_catalog`, `provision_company_roles`, the shared Argon2 hasher and email normalization; no new identity path, no HTTP endpoint.
+  - One transaction under an advisory lock. It **refuses** if any company, user or platform-admin assignment already exists.
+  - The password is prompted twice with no echo (or read once from stdin with `--password-stdin` for scripted setups); it's never a command-line argument and never printed.
+  - The owner role holds `company.members.manage`, so #30's enforcement makes the first login go through authenticator setup.
+- **Tests:** a scratch database per test, copied from a freshly migrated template (via `STM_DB_ADMIN_URL`, available in CI), so first-run tests really start from an empty database.
