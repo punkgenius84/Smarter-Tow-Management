@@ -1,6 +1,6 @@
 # Subscription billing: owner decisions
 
-**Status:** decided by the owner on 2026-11-29. **Nothing is built yet.** This is the spec for the future self-service sign-up and billing work. Live charging needs explicit owner authorization (CLAUDE.md).
+**Status:** decided by the owner on 2026-11-29. **Nothing is built yet, and it isn't scheduled:** the owner wants it noted for later, not built now. This is the spec for the future self-service sign-up and billing work. Live charging needs explicit owner authorization (CLAUDE.md).
 
 ## Plans
 
