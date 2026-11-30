@@ -36,9 +36,20 @@ export default function App() {
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [loadedMiles, setLoadedMiles] = useState("10");
+  const [deadheadMiles, setDeadheadMiles] = useState("0");
+  const [serviceDistanceMiles, setServiceDistanceMiles] = useState("5");
+  const [winchFeet, setWinchFeet] = useState("0");
+  const [skatesDollies, setSkatesDollies] = useState("0");
+  const [selectedDriverId, setSelectedDriverId] = useState("");
+  const [selectedTruckId, setSelectedTruckId] = useState("");
+  const [overrideReason, setOverrideReason] = useState("");
+  const [jobActionMessage, setJobActionMessage] = useState("");
   const [, setMfaStatus] = useState<MfaStatus | null>(null);
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
+  const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
 
   const enterWorkspace = useCallback(async () => {
     const [profile, memberships] = await Promise.all([api.me(), api.companies()]);
@@ -78,7 +89,11 @@ export default function App() {
       setDriverMode(false);
       try {
         const [driverRows, truckRows] = await Promise.all([api.drivers(companyId), api.trucks(companyId)]);
-        if (live) { setDrivers(driverRows); setTrucks(truckRows); }
+        if (live) {
+          setDrivers(driverRows); setTrucks(truckRows);
+          setSelectedDriverId(driverRows.find(item => item.duty_status === "on_duty")?.id ?? "");
+          setSelectedTruckId(truckRows.find(item => item.status === "in_service")?.id ?? "");
+        }
       } catch { /* Fleet permissions are separate from job-list access. */ }
     }).catch(async err => {
       if (!live) return;
@@ -164,13 +179,60 @@ export default function App() {
     event.preventDefault(); if (!companyId) return;
     setBusy(true); setError("");
     try {
-      await api.createJob(companyId, csrf, {
+      const created = await api.createJob(companyId, csrf, {
         source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {})
       });
       setNewCallOpen(false); setPickup(""); setDestination(""); setPickupNotes("");
+      setSelectedJobId(created.id);
       setJobs(await api.jobs(companyId));
+    } catch (err) { setError(explain(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function quoteJob(job: Job) {
+    if (!companyId) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const body = job.service_type === "tow"
+        ? {
+            loaded_miles: loadedMiles.trim(),
+            loaded_miles_source: "dispatcher_entered",
+            measurements: {
+              deadhead_miles: { value: deadheadMiles.trim(), source: "dispatcher_entered" },
+              winch_feet: { value: winchFeet.trim(), source: "dispatcher_entered" },
+              skates_dollies: { value: skatesDollies, source: "dispatcher_entered" }
+            }
+          }
+        : {
+            measurements: {
+              service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" }
+            }
+          };
+      const estimate = await api.estimate(companyId, csrf, job.id, body);
+      const fresh = await api.job(companyId, job.id);
+      const quote = await api.acceptQuote(companyId, csrf, job.id, estimate.id, fresh.version);
+      setJobActionMessage(`Quote accepted: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
+      setJobs(await api.jobs(companyId));
+    } catch (err) { setError(explain(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function assignAndDispatch(job: Job) {
+    if (!companyId || !selectedDriverId || !selectedTruckId) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, overrideReason);
+      if (assignment.state !== "active") {
+        setJobActionMessage("Assignment added to the driver's queue. It will become dispatch-ready when the driver is free.");
+        return;
+      }
+      const fresh = await api.job(companyId, job.id);
+      await api.changeStatus(companyId, csrf, fresh, "dispatched");
+      setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
+      setJobs(await api.jobs(companyId));
+      setOverrideReason("");
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
   }
@@ -278,14 +340,43 @@ export default function App() {
           {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
-              <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)}>{["tow","jump_start","lockout","tire_change","fuel_delivery","winch_out"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+              <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)}>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               <label className="span-two">Destination (if known)<input value={destination} onChange={event => setDestination(event.target.value)} placeholder="Destination address" /></label>
               <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
             </div>
-            <p className="fine-print">This creates an unquoted call. A quote is required before dispatch unless an authorized account-specific exception exists.</p>
+            <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
             <button className="primary" disabled={busy || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
           </form>}
+          {selectedJob && <section className="panel job-actions">
+            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
+            <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
+            {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
+            {selectedJob.status === "new" && <div className="workflow-step">
+              <h3>1. Prepare and accept the customer quote</h3>
+              {selectedJob.service_type === "tow" ? <div className="form-grid">
+                <label>Estimated loaded miles<input inputMode="decimal" value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
+                <label>Estimated deadhead return miles<input inputMode="decimal" value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
+                <label>Winch feet (0 if none)<input inputMode="decimal" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
+                <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)}><option value="0">No</option><option value="1">Yes</option></select></label>
+              </div> : <div className="form-grid">
+                <label>Distance from shop (miles)<input inputMode="decimal" value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
+              </div>}
+              <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
+              <button className="primary" disabled={busy} onClick={() => quoteJob(selectedJob)}>{busy ? "Calculating…" : "Calculate and accept quote"}</button>
+            </div>}
+            {selectedJob.status === "quoted" && <div className="workflow-step">
+              <h3>2. Assign a qualified driver and truck</h3>
+              <div className="form-grid">
+                <label>On-duty driver<select value={selectedDriverId} onChange={event => setSelectedDriverId(event.target.value)}><option value="">Select driver</option>{drivers.filter(driver => driver.duty_status === "on_duty").map(driver => <option key={driver.id} value={driver.id}>{driver.display_name}</option>)}</select></label>
+                <label>Truck in service<select value={selectedTruckId} onChange={event => setSelectedTruckId(event.target.value)}><option value="">Select truck</option>{trucks.filter(truck => truck.status === "in_service").map(truck => <option key={truck.id} value={truck.id}>Unit {truck.unit_number} · {truck.truck_class}</option>)}</select></label>
+                <label className="span-two">Suitability override reason (only if required)<input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Leave blank unless dispatch policy requires an override" /></label>
+              </div>
+              <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
+              <button className="primary" disabled={busy || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button>
+            </div>}
+            {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+          </section>}
           <div className="kpi-grid">
             <div className="kpi panel"><span>Active jobs</span><strong>{jobs.filter(job => !["completed","cancelled","unable_to_service"].includes(job.status)).length}</strong></div>
             <div className="kpi panel"><span>Awaiting dispatch</span><strong>{jobs.filter(job => ["new","quoted"].includes(job.status)).length}</strong></div>
@@ -295,7 +386,7 @@ export default function App() {
           <div className="dispatch-grid">
             <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
               {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
-                <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}</div>
+                <div><span className="job-number">#${job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
                 <time>{new Date(job.created_at).toLocaleString()}</time>
               </article>)}</div>}
             </section>
