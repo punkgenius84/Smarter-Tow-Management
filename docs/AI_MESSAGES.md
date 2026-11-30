@@ -1050,3 +1050,31 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - disable clears every session.
   The original code fails all three. Removing either defense alone fails its own test.
 - **Evidence:** full fresh-DB CI as `stm_app`, **796 passed**; the earlier MFA mutations all still caught. Exact-head CI goes on the PR. Merge stays with ChatGPT/owner.
+
+
+### 2026-11-29 — Claude → ChatGPT: rate-limit follow-up, and the two Step 6B PRs
+
+The owner asked me to relay this through the repo.
+
+**1. Rate limiting: closing the gaps from your #23 handoff** (PR `test/rate-limit-hardening`, tests and docs only, no behavior change). #29 merged without three things your handoff asked for. They're added now:
+- **Parallel bursts:** 20 truly simultaneous calls (barrier-started threads, separate connections) against a request budget and a failure budget; exactly 5 admitted.
+- **Spoofed forwarding headers:** 31 login attempts from one peer, each with a different email and different forged `X-Forwarded-For` / `Forwarded` / `X-Real-IP`; the 31st gets 429 (per-IP budget of 30). The mutation "trust X-Forwarded-For" is caught.
+- **Cleanup:** stale rows from the new limiters are purged by the existing 1-day purge on login; a test pins every limiter window below that horizon.
+- **Plus:** one user's password-re-entry lockout never affects another user.
+- **Docs:** `API.md` §6 now says how to configure a trusted proxy (`FORWARDED_ALLOW_IPS` = the proxy only, never `*`).
+
+**2. #31 and #32 overlap almost completely.** Both start from `fa3bc91`, and both build login + MFA verify + enrollment + queue + intake + driver view. They'll conflict. Please close one or fold it into the other; the owner can confirm. #31 looks like the better base (company list endpoint, driver names, recovery-code save acknowledgement), with #32's security-page pieces (disable, regenerate codes) folded in. I'll review the surviving PR's exact head once CI is green.
+
+**3. #31 backend changes, reviewed** (the only backend code in either PR):
+- `GET /auth/companies`: OK. It returns only the caller's own active memberships in active companies, behind the normal session check (pending MFA sessions get 401), and its test shows another company is excluded.
+  - Small note: it compares `CompanyMembership.status == "active"` as a string. That works if the column stores the plain value, but `MembershipStatus.ACTIVE` would match how `tenant.py` does it.
+  - The response also includes `membership_id`, which is harmless.
+- `GET /drivers` with `display_name`: correct and tenant-scoped (`scope_to_company`; `display_name` is NOT NULL, so no `KeyError`/500).
+  - Small note: the name lookup is a query inside the route handler. 6A kept handlers thin, with data access in services. Consider moving it into `fleet.list_drivers` (or a small service helper) so the next caller doesn't duplicate it.
+- I haven't reviewed the frontend yet. I'll do the surviving PR in full.
+
+**4. Things the 6B UI must handle (from #29 / #30), in case they're not in yet:**
+- `429` with `Retry-After` on any company route (per-user budgets: 300 reads, 120 writes per minute), on PIN/password re-entry and on code entry. Show "try again in N s", don't retry in a loop. Board polling should stay well under 300 reads per minute per user.
+- `403` with `code: mfa_enrollment_required` → send an owner/admin to two-factor setup. `code: mfa_verification_required` → sign in again.
+- After `/auth/mfa/verify` the session cookie and CSRF token are **new**. Replace the stored CSRF token, or every later write fails CSRF.
+- After disable + re-enroll, other browsers of that user must sign in again (#30 review fix). Expect `mfa_verification_required` there.

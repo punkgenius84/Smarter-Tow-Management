@@ -85,6 +85,10 @@ Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` ha
 
 The API budgets add one small committed write per request. They're constants in `app/api/deps.py`.
 
+**Client address.** The app takes the client IP only from the connection's peer address (`request.client.host`). It never reads `X-Forwarded-For`, `Forwarded` or `X-Real-IP` itself, so a client can't forge headers to spread guesses across fake addresses (`test_spoofed_forwarded_headers_dont_change_the_client_address`). Behind a reverse proxy, the server must be told which proxy to trust, or every request appears to come from the proxy and shares one per-IP budget. With uvicorn, set `--forwarded-allow-ips` (or `FORWARDED_ALLOW_IPS`) to the proxy's address **only**. Never set it to `*`, which would let any client choose its own address. uvicorn trusts only `127.0.0.1` by default.
+
+**Concurrency and cleanup.** Every limiter decides inside the transaction that holds the counter row's lock, so a parallel burst can't overshoot a limit (`test_parallel_burst_*`: 20 simultaneous calls, exactly 5 admitted). Stale rows are purged after one day on every login attempt. Every limiter window is shorter than that, so the purge never resets a live lockout (`test_every_limiter_window_is_shorter_than_the_shared_cleanup_horizon`).
+
 ## 7. Two-factor authentication (company admins)
 
 ADR-0006 §9 requires MFA for company administrators. It uses an authenticator app (TOTP, RFC 6238: Google Authenticator, Microsoft Authenticator, 1Password and the like). No text messages or email are involved.
