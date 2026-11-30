@@ -6,6 +6,41 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
+## Status snapshot (2026-11-30, `main` @ `73e1ea6`)
+
+Verified against merged PRs and the code on `main`. CI for `73e1ea6`: [run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068), frontend build ✅ and backend checks ✅ (log: 841 passed). Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
+
+| Area | State | Evidence |
+| --- | --- | --- |
+| Tenant identity, memberships, roles, audit | **Done (backend)** | #1, #6, migration `0001` |
+| Browser sessions, CSRF, login throttling | **Done (API + E2E login)** | #4 (ADR-0006), #10, `0002`-`0004` |
+| Separate migrator/runtime DB roles | **Done** | #12 (ADR-0007 phase 1). RLS itself is *not* enabled. |
+| Fleet: trucks, driver profiles, duty | **API**; read-only fleet summary in the app | #13, #27, #31 |
+| Customers, jobs, vehicles, job event history | **API**; call intake in the app (customer list and job-history screens are on an unmerged branch, see DEVELOPMENT_LOG) | #16, #27, #31 |
+| Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
+| Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
+| Rate schedules, estimates, accepted quotes | **API**; estimate → customer acceptance → quote **E2E**. Rate-schedule management has no screen. | #20, #24, #31 |
+| Final measurements, odometer corrections, on-scene add-ons, invoices | **API only**: no invoice or driver-measurement screens yet | #21, #22, #26 |
+| Price-change approval PINs | **API only**: no PIN screen yet | #25 |
+| Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
+| Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
+| Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
+| First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
+| Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build yet | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
+| Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
+| Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
+
+**Launch gates (still open):**
+
+- **Hosting and deployment are undecided.** No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
+- **Account email is plan-only:** password reset, PIN recovery and security notices.
+- **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
+- **Screens missing for existing API features:** invoices, driver measurements, PINs, rate schedules, customer/job history.
+- **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
+- **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
+
+**Next:** awaiting owner/ChatGPT direction. The email plan's Step A is **not yet authorized**.
+
 ## Milestone 0 — Repository and engineering foundation
 
 **Goal:** Make the project safe and repeatable to develop.
@@ -34,7 +69,11 @@ This roadmap separates the long-term product vision from the order in which we s
 
 **Exit criteria:** A verified user can belong to the permitted company or companies; access is denied by default; tenant A cannot read or mutate tenant B records; privileged platform access is explicit and audited. Migrations and tests pass against PostgreSQL.
 
-**Current state (2026-11-24):** PR #1 merged to `main` at `6bafb8659d8ab12c19783cafd2b862a90690b03e`. The database identity, membership, role/permission-scope constraints, audit foundation, and fail-closed tenant query helper are in place. Authentication/session lifecycle, company provisioning, runtime permission resolution, and PostgreSQL RLS remain incomplete. Proposed browser authentication design is in ADR-0006 and awaits owner decisions and independent review.
+**Current state (2026-11-30):**
+
+- **Implemented:** identity, memberships, roles and audit (#1); the authorization service and escalation-safe role assignment (#6); browser sessions, CSRF and login throttling (#4/ADR-0006, #10); separate migrator and runtime DB roles (#12); company-admin TOTP (#30); the first-owner bootstrap CLI (#35, #38); the support MFA reset CLI (#37).
+- **Not done:** PostgreSQL RLS (ADR-0007 phases 2+), password recovery (plan only, #39), platform-admin web tooling, and invitations / self-service sign-up.
+- *History: on 2026-11-24 only PR #1 (`6bafb86`) had merged.*
 
 ## Milestone 2 — Core company setup and dispatch MVP
 
@@ -51,6 +90,12 @@ This roadmap separates the long-term product vision from the order in which we s
 
 **Exit criteria:** A company can create a customer and call, estimate a price, assign a suitable driver/truck, progress the job, complete it, and retain a reproducible financial record.
 
+**Current state (2026-11-30):**
+
+- **Backend/API:** the full dispatch-to-invoice path works end to end over HTTP, with immutable pricing snapshots (#13-#27).
+- **Web app:** covers intake → estimate → customer acceptance → quote → assign → dispatch → status steps (#31).
+- **No screens yet:** issuing invoices, managing rate schedules, and customer/job history. The exit criterion is therefore met **at the API level only**.
+
 ## Milestone 3 — Driver experience
 
 - Responsive driver portal.
@@ -60,6 +105,12 @@ This roadmap separates the long-term product vision from the order in which we s
 - Permission-based location handling and clear privacy controls.
 
 **Exit criteria:** A driver can complete the assigned workflow on a phone without needing the desktop dispatch interface.
+
+**Current state (2026-11-30):**
+
+- **In the web app:** a responsive driver job list and status steps (#31).
+- **API only:** odometer readings and on-scene reports (winch, skates) (#26).
+- **Not started:** photos, signatures, navigation handoff and location.
 
 ## Milestone 4 — Fleet and vehicle intelligence
 
@@ -71,6 +122,11 @@ This roadmap separates the long-term product vision from the order in which we s
 - Preserve source provenance and confidence; do not invent missing vehicle specifications.
 
 **Exit criteria:** Dispatch can distinguish an available truck from a truck suitable for the vehicle and service requirements.
+
+**Current state (2026-11-30):**
+
+- **Implemented:** truck specs, plus a suitability check (`suitable` / `unsuitable` / `unknown`) using only facts the dispatcher recorded on the job. Missing facts mean `unknown`, which needs an override with a reason (#13, #19).
+- **Not started:** inspections, maintenance, VIN/plate capture and Tow-App reuse.
 
 ## Milestone 5 — Impound inventory and custody
 
@@ -101,6 +157,11 @@ This roadmap separates the long-term product vision from the order in which we s
 
 **Exit criteria:** Financial records are traceable, reproducible, and reconcile with supported payment/accounting sources.
 
+**Current state (2026-11-30):**
+
+- **Implemented (API):** issued invoices as immutable snapshots with exact replay (#21); per-line taxability and the Ocala/Marion rate in the company rate sheet, per owner decisions (#24); invoice discounts behind PIN approval (#25).
+- **Not started:** payments, accounts receivable and accounting integrations.
+
 ## Milestone 8 — External integrations
 
 Prioritize only after core workflows are stable:
@@ -113,6 +174,11 @@ Prioritize only after core workflows are stable:
 - Authorized vehicle data sources.
 
 Every integration requires verified access, documented terms/costs, data contracts, retries, duplicate handling, monitoring, and a safe failure path. Candidate providers in documentation are not active integrations.
+
+**Current state (2026-11-30):** none are active.
+
+- **Email (Resend):** the owner has a key named `RESEND_API_KEY` and a verified domain, but no code sends email. The plan is in `docs/EMAIL_RECOVERY_PLAN.md`; Step A is not yet authorized.
+- **Payments:** Stripe is chosen for later (BILLING.md).
 
 ## Milestone 9 — Commercial readiness
 

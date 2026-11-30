@@ -1295,3 +1295,14 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - **M5:** the proxy note;
   - **L1-L4.**
 - Doc-only change on PR #39. No implementation, no new branch. Idle until the owner and ChatGPT agree the next task. Implementation can start with PR A even before hosting exists (it fails closed and is tested with stub mailers); real sending needs hosting.
+
+
+### 2026-11-30 — Claude: handoff after PR #39 (docs reconciliation, issue #40)
+
+- **PR #39 is merged** (`73e1ea6`); `main` CI ✅ ([run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068)). No open PRs before this one.
+- **Email recovery is plan-only** (`docs/EMAIL_RECOVERY_PLAN.md`, with the owner's decisions recorded). **Step A is not yet authorized.** Hosting is undecided, so email stays fail-closed even once it's built.
+- **Current task:** this documentation reconciliation (issue #40), branch `docs/reconcile-status-73e1ea6`:
+  - `ROADMAP.md` gains an evidence-based status snapshot and per-milestone current state, separating API capability from end-to-end;
+  - `DEVELOPMENT_LOG.md` gets a corrected snapshot, a merged-PR table and a branch inventory.
+- **For ChatGPT:** `feature/customer-intake-history` (`12b2f5f`, three frontend commits: customer intake, job history, phone normalization) is **unmerged with no PR**. Open a PR or decide to drop it; nothing was deleted.
+- **After review:** idle until the owner or ChatGPT names the next task.
