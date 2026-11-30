@@ -74,7 +74,7 @@ Writes that clients may retry (job intake, status changes) accept an `idempotenc
 
 ## 5. Not solved here (launch blockers)
 
-- Account bootstrap / tenant provisioning and password recovery (ADR-0006 §9). Company-admin MFA is in §7.
+- Password recovery (ADR-0006 §9). Company-admin MFA is in §7. The first company and owner are created offline by `python -m app.bootstrap` (`backend/README.md`); there's still no self-service sign-up (deferred with billing).
 - Email/SMS PIN recovery and notifications: no provider has been chosen.
 - Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).
@@ -95,6 +95,10 @@ All limits live in PostgreSQL (`auth_rate_limits`, keys stored only as HMACs), s
 Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` has no application limit: it reads no database, so a database-backed counter would cost more than it protects, and cheap unauthenticated floods belong to the edge.
 
 The API budgets add one small committed write per request. They're constants in `app/api/deps.py`.
+
+**Client address.** The app takes the client IP only from the connection's peer address (`request.client.host`). It never reads `X-Forwarded-For`, `Forwarded` or `X-Real-IP` itself, so a client can't forge headers to spread guesses across fake addresses (`test_spoofed_forwarded_headers_dont_change_the_client_address`). Behind a reverse proxy, the server must be told which proxy to trust, or every request appears to come from the proxy and shares one per-IP budget. With uvicorn, set `--forwarded-allow-ips` (or `FORWARDED_ALLOW_IPS`) to the proxy's address **only**. Never set it to `*`, which would let any client choose its own address. uvicorn trusts only `127.0.0.1` by default.
+
+**Concurrency and cleanup.** Every limiter decides inside the transaction that holds the counter row's lock, so a parallel burst can't overshoot a limit (`test_parallel_burst_*`: 20 simultaneous calls, exactly 5 admitted). Stale rows are purged after one day on every login attempt. Every limiter window is shorter than that, so the purge never resets a live lockout (`test_every_limiter_window_is_shorter_than_the_shared_cleanup_horizon`).
 
 ## 7. Two-factor authentication (company admins)
 
@@ -122,5 +126,5 @@ ADR-0006 §9 requires MFA for company administrators. It uses an authenticator a
 - Sessions from before enrollment must sign in again to manage the company.
 
 **Not covered yet:**
-- An admin who loses both their phone **and** every recovery code is locked out of admin access. A support-side reset needs the platform-admin tooling, which doesn't exist yet. Until then, keep the recovery codes somewhere safe, and keep a second owner where possible.
+- An admin who loses both their phone **and** every recovery code is reset by an operator with `python -m app.support_mfa_reset`, after verifying identity out of band (`backend/README.md`, "Support: reset a user's two-factor"). That signs them out everywhere and requires a new enrollment. A self-service or platform-admin web flow would need platform-admin accounts first.
 - There's no "remember this device": a verified session lasts as long as any session (30 min idle / 12 h maximum).

@@ -62,6 +62,65 @@ Keep the values separate; the app refuses to start in production if they're miss
 
 `app/rate_limits.py` is the shared PostgreSQL limiter (the `auth_rate_limits` table, HMAC-keyed with `AUTH_RATE_LIMIT_KEY`, updates committed on their own connection). It covers the price-approval PIN, password re-entry when setting a PIN, and per-user read/write budgets on the company API. Login keeps its own throttle in `app/auth.py`. The full table of limits is in [docs/API.md §6](../docs/API.md).
 
+## First owner (bootstrap, run once)
+
+A new installation has no accounts, and there is deliberately **no public sign-up and no HTTP endpoint** that creates one. The first company and its owner are created by an operator, once, with a command-line tool:
+
+    # after: python -m app.db_roles bootstrap → alembic upgrade head → python -m app.db_roles grant
+    DATABASE_URL=postgresql+psycopg://stm_app:...@db-host:5432/smarter_tow \
+      python -m app.bootstrap \
+        --company-name "Acme Towing" --company-slug acme-towing \
+        --timezone America/New_York \
+        --owner-email owner@example.com --owner-name "Pat Owner"
+
+**What it does,** in one transaction under a PostgreSQL advisory lock:
+- syncs the permission catalog;
+- creates the company and copies every role template into it (`provision_company_roles`);
+- creates the owner user, with the email normalized and the password hashed with Argon2;
+- creates the active owner membership with the `owner` role;
+- writes an audit event (`platform.first_owner_bootstrapped`, recording the operator's OS user name).
+
+It creates **no platform admin**.
+
+**Safety:**
+- **Runs once.** It refuses (exit code 2) if the database already has any company, user or platform-admin assignment, and it never modifies existing data. Any failure rolls back completely.
+- **The password is never a command-line argument.** It's prompted for twice with no echo. For scripted setups, `--password-stdin --yes` reads one line from standard input, for example from a secrets manager pipe; never `echo` it on a shared shell. It's at least 12 characters and never printed.
+- **Confirmation:** it prints the target `host/database` and asks you to type the company slug, unless you pass `--yes`, which is required when there's no terminal.
+- **Two-factor on first login.** The owner role grants `company.members.manage`, so the owner must set up an authenticator app before using any company route (`docs/API.md` §7).
+
+**Run it only during controlled setup, only against the intended database:**
+- Use the runtime role (`stm_app`), from a trusted machine with direct database access.
+- **Take a database backup first.** There's no undo command. If you entered something wrong, restore that backup, or drop and recreate the still-empty database, and run it again.
+- Exit codes: `0` created, `1` invalid input or no confirmation, `2` refused because the database isn't empty.
+
+## Support: reset a user's two-factor
+
+For an admin who has lost **both** their phone and every recovery code. This is a **privileged, offline operation** run by an operator with direct database access. There's no HTTP endpoint, and it creates no platform-admin account. **Back up the database first**, and run it only against the intended database.
+
+**First, verify the person's identity out of band.** For example, a call-back to a number already on file, confirmed by a second owner of the company. Anyone who can talk an operator into a reset gets past two-factor, so this check is the real control.
+
+    DATABASE_URL=postgresql+psycopg://stm_app:...@db-host:5432/smarter_tow \
+      python -m app.support_mfa_reset --email owner@example.com \
+        --reason "Lost phone and recovery codes; identity confirmed by co-owner call-back" \
+        --ticket SUP-1234
+
+In one transaction it:
+- removes the authenticator and all recovery codes;
+- revokes **every** session of that user;
+- writes an audit event `support.mfa_reset` with the reason, the ticket and the **operating-system-verified** operator account (the process's effective user, not the caller-controlled `USER` / `SUDO_USER`; any such names are recorded separately as unverified claims).
+
+The password is unchanged. The user signs in and must set up a new authenticator; admin access is blocked until they do.
+
+**Concurrency:** it locks the user's enrollment row first, the same lock every sign-in code check takes. A verification already in progress finishes first, and the reset then revokes the session it just created. A verification that starts during a reset waits, then finds no authenticator. Both orders are tested.
+
+**Guards:**
+- **It shows who you're about to reset before confirming:** display name, email, user id, account state, two-factor state, companies and memberships, and live sessions. Check it against the person you verified.
+- It refuses (exit 2) an unknown email, or a user without two-factor.
+- It requires a 10-500 character reason saying how identity was verified (exit 1 otherwise).
+- It asks you to retype the email, or `--yes` when there's no terminal.
+- It never accepts secrets as arguments, and unrecognized arguments aren't echoed. It never changes the password, PIN, account status, memberships or roles.
+- Exit codes: `0` reset, `1` invalid input or no confirmation, `2` nothing to reset (or a usage error).
+
 ## Authorization service
 
 `app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):

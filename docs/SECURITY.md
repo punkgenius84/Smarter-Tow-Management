@@ -30,7 +30,7 @@ The dispatch API (step 6A) applies this per request: the company comes from the 
 
 Sensitive operations are rate limited in the application (login, PIN approvals, password re-entry, per-user API read/write budgets), with counters shared through PostgreSQL. Network-edge flood protection stays a deployment responsibility. See [API.md](API.md) §6.
 
-Company administrators (any role granting `company.members.manage`) must use authenticator-app two-factor; the API enforces it per request for every company they administer. See [API.md](API.md) §7.
+The first company and owner are created only by an operator-run, run-once command (`python -m app.bootstrap`); there's no public sign-up or unauthenticated account creation. Company administrators (any role granting `company.members.manage`) must use authenticator-app two-factor; the API enforces it per request for every company they administer. See [API.md](API.md) §7.
 
 PostgreSQL Row-Level Security may be used as defense in depth after connection-pool and transaction-context behavior is carefully designed and tested.
 
