@@ -289,7 +289,7 @@ export default function App() {
         const candidates = (await api.customers(companyId, customerName.trim()))
           .filter(item => item.display_name.trim().toLowerCase() === customerName.trim().toLowerCase());
         const digits = (value: string) => {
-          const raw = value.replace(/\\D/g, "");
+          const raw = value.replace(/\D/g, "");
           return raw.length === 10 ? `1${raw}` : raw;
         };
         const matches: Customer[] = [];
