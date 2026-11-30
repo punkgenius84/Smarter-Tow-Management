@@ -139,6 +139,18 @@ def version(api: Api, job_id: str) -> int:
     return api.get(f"/jobs/{job_id}").json()["version"]
 
 
+def test_authenticated_user_lists_only_active_companies(http, db, shop, catalog) -> None:
+    other = Shop(db, "b-towing")
+    disp = sign_in(db, shop.disp)
+    response = disp.client.get("/api/v1/auth/companies")
+    assert response.status_code == 200, response.text
+    companies = response.json()
+    assert [row["company_id"] for row in companies] == [str(shop.company.id)]
+    assert companies[0]["name"] == shop.company.name
+    assert companies[0]["membership_id"]
+    assert str(other.company.id) not in {row["company_id"] for row in companies}
+
+
 # ------------------------------------------------------------------ the security layers
 
 
