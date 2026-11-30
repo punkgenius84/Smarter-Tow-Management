@@ -27,7 +27,7 @@ from app.fleet_models import (
     TruckStatus,
 )
 from app.job_models import AssignmentState, JobAssignment
-from app.models import AuditEvent, CompanyMembership, MembershipStatus
+from app.models import AuditEvent, CompanyMembership, MembershipStatus, User
 from app.tenant import TenantContext, scope_to_company
 
 FLEET_VIEW = "fleet.view"
@@ -258,3 +258,39 @@ def list_drivers(
     if on_duty_only:
         stmt = stmt.where(Driver.duty_status == DutyStatus.ON_DUTY.value)
     return list(db.scalars(scope_to_company(stmt, Driver, actor)))
+
+
+def driver_response_rows(
+    db: Session, actor: TenantContext, drivers: list[Driver]
+) -> list[dict[str, object]]:
+    """Serialize driver profiles with names from this tenant's memberships."""
+    if not drivers:
+        return []
+    membership_ids = [driver.membership_id for driver in drivers]
+    names = dict(
+        db.execute(
+            scope_to_company(
+                select(CompanyMembership.id, User.display_name)
+                .join(User, User.id == CompanyMembership.user_id)
+                .where(CompanyMembership.id.in_(membership_ids)),
+                CompanyMembership,
+                actor,
+            )
+        ).all()
+    )
+    if len(names) != len(set(membership_ids)):
+        raise FleetNotFound("Driver membership not found in this company.")
+    return [
+        {
+            "id": driver.id,
+            "membership_id": driver.membership_id,
+            "display_name": names[driver.membership_id],
+            "license_class": driver.license_class,
+            "license_expires_on": driver.license_expires_on,
+            "can_operate_light": driver.can_operate_light,
+            "can_operate_medium": driver.can_operate_medium,
+            "can_operate_heavy": driver.can_operate_heavy,
+            "duty_status": driver.duty_status,
+        }
+        for driver in drivers
+    ]
