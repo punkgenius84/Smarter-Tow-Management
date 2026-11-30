@@ -88,8 +88,8 @@ export function nextDriverStatus(job: Job): string | null {
     en_route: "on_scene"
   };
   if (common[job.status]) return common[job.status];
-  const roadside = ["jump_start", "lockout", "tire_change", "fuel_delivery"].includes(job.service_type);
-  if (job.status === "on_scene") return roadside ? "completed" : "loaded";
+  const towing = ["tow", "transport", "accident_recovery"].includes(job.service_type);
+  if (job.status === "on_scene") return towing ? "loaded" : "completed";
   if (job.status === "loaded") return "en_route_to_dest";
   if (job.status === "en_route_to_dest") return "at_dest";
   if (job.status === "at_dest") return "completed";
