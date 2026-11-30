@@ -20,7 +20,7 @@ describe("nextDriverStatus", () => {
     expect(nextDriverStatus(job(from))).toBe(to);
   });
 
-  it.each(["jump_start", "lockout", "tire_change", "fuel_delivery"])(
+  it.each(["jump_start", "lockout", "tire_change", "fuel_delivery", "winch_out"])(
     "completes roadside work directly from on_scene for %s",
     service => expect(nextDriverStatus(job("on_scene", service))).toBe("completed")
   );
