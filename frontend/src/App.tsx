@@ -410,7 +410,7 @@ export default function App() {
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
-                <label>Winch feet (0 if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
+                <label>Winch feet (leave blank if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
                 <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)} required><option value="">Select</option><option value="0">No</option><option value="1">Yes</option></select></label>
               </div> : <div className="form-grid">
                 <label>Distance from shop (miles)<input type="number" min="0" step="any" required value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
