@@ -124,7 +124,7 @@ export default function App() {
   async function verify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const result = await api.verifyMfa(csrf, recoveryMode ? { recovery_code: code.trim() } : { code: code.trim() });
+      await api.verifyMfa(csrf, recoveryMode ? { recovery_code: code.trim() } : { code: code.trim() });
       await enterWorkspace();
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
