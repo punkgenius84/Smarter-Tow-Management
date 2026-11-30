@@ -1324,3 +1324,11 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 
 - Started only after #46 (issue #44) was merged, per the owner. One new branch, `feature/driver-measurements`, from `main` `1ec57bc`. It's my only active branch.
 - Frontend only, using the existing `…/measurements`, `…/measurements/odometer` and `…/measurements/driver-reports` endpoints with `report_method: "driver_app"`. No photos, signatures, GPS, corrections or dispatcher on-behalf entry.
+
+### 2026-11-30 — Claude: issue #48 preflight and plan (rate-schedule UI)
+
+- **`feature/company-pricing-config` is superseded.** Its 4 commits are PR #24, squash-merged as `2c8aad6`; `git diff 980466c 2c8aad6 -- backend docs/DISPATCH.md` is empty. It has no frontend code. Not reused, not deleted.
+- **Branch plan:** the owner relaxed the cap (issue #48, 19:04). New branch `feature/rate-schedule-ui` from `main` `6d6eaa5`; no rebase or force-push.
+- **Scope used from the existing API:** list versions, view rules, draft a one-rule revision (`amount`, or `rate` / `included_qty`), publish with a PIN, and set your own PIN.
+- **Not built:** create-from-scratch drafts. `POST /rate-schedules` takes raw engine-encoded rules, and a safe editor for that would be a new generic rule editor, which #48 rules out. Proposed later step: copy a version to a new draft with no rule editing.
+- **API gap, for the owner:** no endpoint lists a company's approvers, so publish uses the signed-in user as approver (owner's choice). An approver-list endpoint would be a backend follow-up.
