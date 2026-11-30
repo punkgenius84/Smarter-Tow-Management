@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
+type Page = "dispatch" | "security";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -13,11 +14,13 @@ function Brand() {
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("loading");
+  const [page, setPage] = useState<Page>("dispatch");
   const [user, setUser] = useState<User | null>(null);
   const [csrf, setCsrf] = useState("");
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState("");
   const [error, setError] = useState("");
+  const [retryAfter, setRetryAfter] = useState(0);
   const [busy, setBusy] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
   const [code, setCode] = useState("");
@@ -51,10 +54,34 @@ export default function App() {
   const [jobActionMessage, setJobActionMessage] = useState("");
   const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
   const [customerAccepted, setCustomerAccepted] = useState(false);
-  const [, setMfaStatus] = useState<MfaStatus | null>(null);
+  const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+
+  function reportError(err: unknown) {
+    setError(explain(err));
+    if (err instanceof ApiError) {
+      if (err.retryAfterSeconds > 0) setRetryAfter(err.retryAfterSeconds);
+      if (err.code === "mfa_enrollment_required") setScreen("enroll");
+      if (err.code === "mfa_verification_required") {
+        setUser(null); setCsrf(""); setScreen("login");
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (retryAfter <= 0) return;
+    const timer = window.setTimeout(() => setRetryAfter(value => Math.max(0, value - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !csrf) return;
+    let live = true;
+    api.mfaStatus(csrf).then(status => { if (live) setMfaStatus(status); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [screen, csrf]);
 
   const enterWorkspace = useCallback(async () => {
     const [profile, memberships] = await Promise.all([api.me(), api.companies()]);
@@ -104,12 +131,12 @@ export default function App() {
       if (!live) return;
       if (err instanceof ApiError && err.code === "mfa_enrollment_required") {
         try { setMfaStatus(await api.mfaStatus(csrf)); setScreen("enroll"); }
-        catch { setError(explain(err)); }
+        catch { reportError(err); }
       } else if (err instanceof ApiError && err.code === "mfa_verification_required") {
         setError("This session predates your current authenticator setup. Sign out and sign in again to verify.");
       } else if (err instanceof ApiError && err.status === 403) {
         try { setJobs(await api.myJobs(companyId)); setDriverMode(true); }
-        catch { setError(explain(err)); }
+        catch { reportError(err); }
       } else setError(explain(err));
     });
     return () => { live = false; };
@@ -126,6 +153,7 @@ export default function App() {
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (retryAfter > 0) return;
     const form = event.currentTarget;
     const email = (form.elements.namedItem("email") as HTMLInputElement).value;
     const secret = (form.elements.namedItem("password") as HTMLInputElement).value;
@@ -137,23 +165,23 @@ export default function App() {
       setCsrf(result.csrf_token);
       if (result.mfa_required) setScreen("verify");
       else await enterWorkspace();
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function verify(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault(); if (retryAfter > 0) return; setBusy(true); setError("");
     try {
       await api.verifyMfa(csrf, recoveryMode ? { recovery_code: code.trim() } : { code: code.trim() });
       await enterWorkspace();
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function beginEnrollment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError("");
     try { setEnrollment(await api.beginMfa(csrf, password)); setPassword(""); }
-    catch (err) { setError(explain(err)); }
+    catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -164,7 +192,7 @@ export default function App() {
       setRecoveryCodes(result.recovery_codes);
       setCode("");
       setScreen("recovery");
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -199,12 +227,12 @@ export default function App() {
       setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function createEstimate(job: Job) {
-    if (!companyId) return;
+    if (!companyId || retryAfter > 0) return;
     if (!["tow", "jump_start", "lockout", "tire_change"].includes(job.service_type)) {
       setError("This service does not have an active company rate schedule yet.");
       return;
@@ -227,12 +255,12 @@ export default function App() {
       setPendingEstimate(estimate);
       setCustomerAccepted(false);
       setJobActionMessage(`Estimate prepared: ${new Intl.NumberFormat("en-US", { style: "currency", currency: estimate.currency }).format(estimate.total_minor / 100)}. Record acceptance only after the customer agrees.`);
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function acceptEstimate(job: Job) {
-    if (!companyId || !pendingEstimate || !customerAccepted) return;
+    if (!companyId || !pendingEstimate || !customerAccepted || retryAfter > 0) return;
     setBusy(true); setError(""); setJobActionMessage("");
     try {
       const fresh = await api.job(companyId, job.id);
@@ -240,12 +268,12 @@ export default function App() {
       setPendingEstimate(null); setCustomerAccepted(false);
       setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
       setJobs(await api.jobs(companyId));
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function assignAndDispatch(job: Job) {
-    if (!companyId || !selectedDriverId || !selectedTruckId) return;
+    if (!companyId || !selectedDriverId || !selectedTruckId || retryAfter > 0) return;
     setBusy(true); setError(""); setJobActionMessage("");
     try {
       const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, overrideReason);
@@ -258,12 +286,12 @@ export default function App() {
       setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
       setJobs(await api.jobs(companyId));
       setOverrideReason("");
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function checkQueueAndDispatch(job: Job) {
-    if (!companyId || !selectedDriverId) return;
+    if (!companyId || !selectedDriverId || retryAfter > 0) return;
     setBusy(true); setError(""); setJobActionMessage("");
     try {
       const queue = await api.driverQueue(companyId, selectedDriverId);
@@ -280,18 +308,42 @@ export default function App() {
       await api.changeStatus(companyId, csrf, fresh, "dispatched");
       setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
       setJobs(await api.jobs(companyId));
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function regenerateCodes() {
+    if (retryAfter > 0 || code.trim().length !== 6) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      const result = await api.regenerateRecoveryCodes(csrf, code.trim());
+      setRecoveryCodes(result.recovery_codes); setRecoverySaved(false); setCode("");
+      setMfaStatus(await api.mfaStatus(csrf));
+      setJobActionMessage("New recovery codes generated. All previous recovery codes are now invalid.");
+    } catch (err) { reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function disableMfa() {
+    if (retryAfter > 0 || !password || code.trim().length !== 6) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      await api.disableMfa(csrf, password, code.trim());
+      setPassword(""); setCode(""); setRecoveryCodes([]); setRecoverySaved(false);
+      setMfaStatus(await api.mfaStatus(csrf));
+      setJobActionMessage("Two-factor has been disabled. All signed-in sessions have had their previous verification cleared.");
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
-    if (!next || !companyId) return;
+    if (!next || !companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
       const updated = await api.changeStatus(companyId, csrf, job, next);
       setJobs(current => current.map(item => item.id === updated.id ? updated : item));
-    } catch (err) { setError(explain(err)); }
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -303,7 +355,7 @@ export default function App() {
     <form onSubmit={signIn}>
       <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
       <button className="primary full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>
     <p className="fine-print">Access is provided by your company administrator. Self-service sign-up is not enabled.</p>
@@ -357,15 +409,56 @@ export default function App() {
     <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
       <a className="nav-link active" href="#dispatch">{driverMode ? "My jobs" : "Dispatch"}</a>
       {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
+      <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
+      <button className="nav-link" onClick={() => { setPage("dispatch"); setError(""); }}>Back to workspace</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
         </div>
       </header>
+      {page === "security" ? <div className="content-area">
+        <section className="panel security-panel">
+          <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div><badge className="unused" /></div>
+          <p className="security-status">Status: <strong>{mfaStatus?.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
+          {mfaStatus?.enrolled ? <>
+            <div className="security-form">
+              <label>Current authenticator code<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" /></label>
+              <button className="secondary" disabled={busy || retryAfter > 0 || code.trim().length !== 6} onClick={regenerateCodes}>Replace recovery codes</button>
+            </div>
+            <div className="divider" />
+            <h3>Turn off two-factor</h3>
+            <p className="muted">This clears two-factor verification from every signed-in session. Re-enabling it will require fresh verification on each browser.</p>
+            <label>Account password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+            <button className="danger" disabled={busy || retryAfter > 0 || !password || code.trim().length !== 6} onClick={disableMfa}>Turn off two-factor</button>
+          </> : <>
+            <p className="muted">Set up an authenticator app and confirm it with a current six-digit code. Recovery codes are shown only once.</p>
+            {!enrollment ? <form onSubmit={beginEnrollment}>
+              <label>Current password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+              <button className="primary" disabled={busy || retryAfter > 0 || !password}>Begin setup</button>
+            </form> : <>
+              {qr && <img className="qr-code" src={qr} alt="Authenticator enrollment QR code" />}
+              <div className="secret-box"><span>Manual setup key</span><code>{enrollment.secret}</code><button className="secondary" onClick={() => navigator.clipboard?.writeText(enrollment.secret)}>Copy key</button></div>
+              <form onSubmit={confirmEnrollment}>
+                <label>Six-digit authenticator code<input value={code} onChange={event => setCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} required /></label>
+                <button className="primary" disabled={busy || retryAfter > 0 || code.trim().length !== 6}>Confirm and enable</button>
+              </form>
+            </>}
+          </>}
+          {recoveryCodes.length > 0 && <div className="recovery-save">
+            <h3>Save your recovery codes</h3><p className="muted">Each code works once. These codes replace any previous set and cannot be viewed again.</p>
+            <div className="recovery-grid">{recoveryCodes.map(item => <code key={item}>{item}</code>)}</div>
+            <button className="secondary" onClick={() => navigator.clipboard?.writeText(recoveryCodes.join("\n"))}>Copy all codes</button>
+            <label className="check-row"><input type="checkbox" checked={recoverySaved} onChange={event => setRecoverySaved(event.target.checked)} /> I saved these recovery codes somewhere safe.</label>
+            <button className="primary" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); }}>I saved them</button>
+          </div>}
+          {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
+          {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+        </section>
+      </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
         <div className="page-toolbar"><div><p className="muted">{company.name} · {company.timezone}</p><p className="fine-print">Records are loaded from your authorized company workspace.</p></div>
@@ -406,7 +499,7 @@ export default function App() {
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
             {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
-              <h3>1. Prepare and accept the customer quote</h3>
+              <h3>1. Prepare the customer estimate</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
@@ -440,7 +533,7 @@ export default function App() {
           <div className="dispatch-grid">
             <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
               {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
-                <div><span className="job-number">#${job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
+                <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
                 <time>{new Date(job.created_at).toLocaleString()}</time>
               </article>)}</div>}
             </section>
@@ -453,6 +546,7 @@ export default function App() {
           </section>
         </>}
       </div>}
+      </>}
       <footer className="workspace-footer">Smarter Tow Management <span>Server-authorized · Tenant-scoped · Audit-aware</span></footer>
     </main>
   </div>;
