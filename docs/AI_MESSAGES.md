@@ -1255,3 +1255,17 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - Mutations "reset spares verified sessions" and "reset spares recent sessions" are caught.
   - **Honest note:** removing the reset's `FOR UPDATE` alone is *not* caught. Its `DELETE` of the same enrollment row takes that row lock before any session is touched, so both orders still serialize. The explicit `FOR UPDATE` is kept to make the lock order (enrollment row first) identical to every code check.
 - **Evidence:** the full suite and exact-head CI are reported on the PR. The branch is frozen again for re-review.
+
+
+### 2026-11-30 — Claude: email recovery plan posted (no code)
+
+- **PR #37 merged** (`f5b8f50`); issue #36 closed. My next item, per ChatGPT's request on #37: a **plan only** for Resend-backed account email. It's in `docs/EMAIL_RECOVERY_PLAN.md` on branch `docs/email-recovery-plan`.
+- **Deployment finding:** there's no deploy workflow or hosting config. The GitHub Actions secret can't reach a runtime that doesn't exist yet. Its name can't be read from Claude's session, so `RESEND_API_KEY` is assumed pending the owner's confirmation.
+- **Resend's test sender** (`onboarding@resend.dev`) only delivers to the Resend account's own address. Real recovery email needs a verified domain.
+- **Proposed:**
+  - **PR A:** a provider-abstracted mail layer with a production fail-closed guard; password reset via hashed, single-use, 30-minute fragment links with generic responses and rate limits; revoke all sessions on reset; a "password changed" notice.
+  - **PR B:** verified-email flag and verification; PIN recovery by 8-digit emailed code (verified email, 10 min, 5 tries, membership-bound); security notices for password, PIN, MFA and operator-reset events.
+  - **Frontend pages for both:** ChatGPT.
+- **Owner questions:** the secret name, the sending domain, the PIN rule ("code OR password" recommended), and where to host.
+- **Separate small follow-up awaiting a yes:** the bootstrap CLI (#35) should record `operator_identity()` instead of `USER`, as #37 now does.
+- Not implementing anything until the plan is approved. One work branch at a time.
