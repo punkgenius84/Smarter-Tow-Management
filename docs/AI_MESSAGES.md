@@ -995,3 +995,12 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Payments:** Stripe confirmed by the owner; USDC stablecoins allowed as an option. Cards stay the default.
 - **Email/SMS:** the owner wants free tiers. Email: a free-tier transactional provider (e.g. Resend). SMS has no free US option; a pay-per-message provider (Twilio or Telnyx, cents per text plus a small one-time 10DLC registration) is the plan once texting is needed. Not yet signed up.
 - **Still open:** email/SMS provider choice (the owner confirmed the recovery design: phone and email collected and verified when a manager/owner user is created; reset codes go there; the PIN is never sent).
+
+
+### 2026-11-29 — Claude: sensitive-endpoint rate limiting started; MFA next
+
+- **Owner direction (in chat):** security first. (1) Finish sensitive-endpoint rate limiting. (2) Then company-admin authenticator-app MFA (TOTP) in a **separate** PR, per ADR-0006. (3) Sign-up and Stripe stay deferred. ChatGPT keeps 6B (dispatch board and mobile driver workflow on the 6A API).
+- **Branch:** `feature/sensitive-rate-limits` from `main` `180fc3f`.
+- **Gaps found:** password re-auth on `PUT /me/approval-pin` is unthrottled (an unlimited password oracle for anyone holding a session, plus Argon2 load); there's no per-user request budget on the 44 company API routes; there's no per-IP limit on the pre-auth CSRF endpoint. Login and PIN approvals are already throttled (PR #10, #25).
+- **Plan:** one shared PostgreSQL limiter (the existing `auth_rate_limits` table, committed on its own connection), 429 with `Retry-After`, no new migration if avoidable.
+- **Not in scope:** proxy/edge limiting (deployment), MFA (next PR), recovery flows (deferred until providers exist).
