@@ -114,9 +114,8 @@ export default function App() {
     if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
     let live = true;
     setError("");
-    Promise.all([api.mfaStatus(csrf), api.jobs(companyId)]).then(async ([status, rows]) => {
+    api.jobs(companyId).then(async rows => {
       if (!live) return;
-      setMfaStatus(status);
       setJobs(rows);
       setDriverMode(false);
       try {
