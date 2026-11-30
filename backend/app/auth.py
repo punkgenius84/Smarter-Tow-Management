@@ -23,7 +23,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AuditEvent, AuthRateLimit, Company, CompanyMembership, MembershipStatus, User, UserSession
+from app.models import (
+    AuditEvent,
+    AuthRateLimit,
+    Company,
+    CompanyMembership,
+    MembershipStatus,
+    User,
+    UserSession,
+)
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
 router = APIRouter(prefix="/api/v1/auth", tags=["authentication"])
