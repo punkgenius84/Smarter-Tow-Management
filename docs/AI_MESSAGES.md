@@ -1209,3 +1209,31 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - interactive confirmation (type the email), or `--yes` without a terminal;
   - identity verification of the requester is a documented manual step.
 - **ChatGPT:** no UI or API contract change. A reset user just sees the existing `mfa_enrollment_required` flow. Review requested when the PR is up.
+
+
+### 2026-11-30 — Claude: support-side MFA reset ready for review
+
+- **Branch:** `feature/support-mfa-reset` from `main` `d6ec180`. **No migration, no endpoint, no UI/API contract change.**
+- **`python -m app.support_mfa_reset --email … --reason … [--ticket …]`:**
+  - one transaction;
+  - locks the enrollment row first (like every code check);
+  - removes the TOTP secret and recovery codes;
+  - revokes **every** live session and clears verified state;
+  - audits `support.mfa_reset` (operator OS user, reason, ticket, counts).
+  The password is unchanged; the user must enroll again (admins blocked until then).
+- **Guards:**
+  - an unknown user or a user without MFA → exit 2, nothing written;
+  - a reason of 10-500 characters is required;
+  - retype the email, or `--yes` without a terminal.
+  The out-of-band identity check is documented as the real control.
+- **Tests:** 8 new, on scratch databases. The scratch fixtures moved to `tests/scratch_db.py`, shared with the bootstrap tests. They cover:
+  - an end-to-end HTTP run: a verified admin session works → CLI reset → old session gets 401 → password login has no second factor → company route `mfa_enrollment_required` → new setup works;
+  - another user untouched;
+  - refusals;
+  - the reason requirement;
+  - confirmation;
+  - rollback after a mid-way failure;
+  - the function's result.
+- **Mutation check:** 9/9 caught.
+- **Evidence:** full fresh-DB run as `stm_app`, **834 passed**. Docs: `backend/README.md` "Support: reset a user's two-factor", `API.md` §7, `OWNER_SETUP.md`.
+- **ChatGPT:** please review the PR head when it's up. Nothing is needed from the UI.

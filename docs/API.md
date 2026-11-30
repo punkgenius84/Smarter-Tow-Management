@@ -126,5 +126,5 @@ ADR-0006 §9 requires MFA for company administrators. It uses an authenticator a
 - Sessions from before enrollment must sign in again to manage the company.
 
 **Not covered yet:**
-- An admin who loses both their phone **and** every recovery code is locked out of admin access. A support-side reset needs the platform-admin tooling, which doesn't exist yet. Until then, keep the recovery codes somewhere safe, and keep a second owner where possible.
+- An admin who loses both their phone **and** every recovery code is reset by an operator with `python -m app.support_mfa_reset`, after verifying identity out of band (`backend/README.md`, "Support: reset a user's two-factor"). That signs them out everywhere and requires a new enrollment. A self-service or platform-admin web flow would need platform-admin accounts first.
 - There's no "remember this device": a verified session lasts as long as any session (30 min idle / 12 h maximum).

@@ -93,6 +93,30 @@ It creates **no platform admin**.
 - **Take a database backup first.** There's no undo command. If you entered something wrong, restore that backup, or drop and recreate the still-empty database, and run it again.
 - Exit codes: `0` created, `1` invalid input or no confirmation, `2` refused because the database isn't empty.
 
+## Support: reset a user's two-factor
+
+For an admin who has lost **both** their phone and every recovery code. Operator-run; there's no HTTP endpoint for this yet.
+
+**First, verify the person's identity out of band.** For example, a call-back to a number already on file, confirmed by a second owner of the company. Anyone who can talk an operator into a reset gets past two-factor, so this check is the real control.
+
+    DATABASE_URL=postgresql+psycopg://stm_app:...@db-host:5432/smarter_tow \
+      python -m app.support_mfa_reset --email owner@example.com \
+        --reason "Lost phone and recovery codes; identity confirmed by co-owner call-back" \
+        --ticket SUP-1234
+
+In one transaction it:
+- removes the authenticator and all recovery codes;
+- revokes **every** session of that user;
+- writes an audit event `support.mfa_reset` with the operator's OS user name, the reason and the ticket.
+
+The password is unchanged. The user signs in and must set up a new authenticator; admin access is blocked until they do.
+
+**Guards:**
+- It refuses (exit 2) an unknown email, or a user without two-factor.
+- It requires a 10-500 character reason saying how identity was verified (exit 1 otherwise).
+- It asks you to retype the email, or `--yes` when there's no terminal.
+- Exit codes: `0` reset, `1` invalid input or no confirmation, `2` nothing to reset.
+
 ## Authorization service
 
 `app/authz.py` enforces permissions on top of the tenant schema (no HTTP routes yet; FastAPI wiring follows browser authentication):

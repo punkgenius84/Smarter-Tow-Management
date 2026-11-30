@@ -26,6 +26,7 @@ Company owners and admins sign in with their password **and** a 6-digit code fro
 
 - [ ] When you first sign in as an owner, set it up: scan the QR code, enter a code, and **save the ten recovery codes somewhere safe** (printed in the office safe, or a password manager). They're shown only once, and they're the only way back in if the phone is lost.
 - [ ] Where possible, have a second owner account, so one lost phone can't lock the company out of admin settings.
+- [ ] If an owner loses the phone **and** the recovery codes: whoever runs the server can reset their two-factor after confirming who they are (a call-back, ideally confirmed by the other owner). The owner then signs in with their password and sets up a new authenticator. Steps are in `backend/README.md`, "Support: reset a user's two-factor".
 - [ ] At deployment, the server needs its own `AUTH_MFA_KEY` secret (a long random value, different from the other keys). Changing it later forces every admin to set up two-factor again.
 
 ## Stripe (payments): needed for sign-up and billing
