@@ -1192,3 +1192,20 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **ChatGPT's finding (confirmed):** with no TTY, `--yes` and no `--password-stdin`, the CLI fell through to `getpass`, which falls back to stdin with `GetPassWarning: Can not control echo on the terminal`. Now it **refuses before reading anything**, with exit 1 and a pointer to `--password-stdin --yes`.
 - **Regression test:** `test_cli_without_a_terminal_never_falls_back_to_getpass`. It fails on the old code (showing that exact warning) and passes now. It checks there's no password echo, no target-database line (refused first) and nothing written.
 - **Root `README.md`:** a Documentation pointer to the backend "First owner" section and `OWNER_SETUP.md`.
+
+
+### 2026-11-30 — Claude: support-side MFA reset started
+
+- **Owner direction (in chat):** go ahead with the support reset for an admin who has lost both the phone and every recovery code. Branch `feature/support-mfa-reset` from `main` `d6ec180`.
+- **Design:** an **operator-run CLI**, `python -m app.support_mfa_reset`, like the first-owner bootstrap, with no new HTTP endpoint. Platform-admin accounts don't exist yet, and an HTTP path would first need platform-admin login, MFA for platform admins and support-access auditing (`platform.support_access`).
+- **Effects, in one transaction:**
+  - remove the user's authenticator and recovery codes;
+  - clear second-factor state and **revoke every session** of that user;
+  - audit `support.mfa_reset` with the operator, reason and ticket.
+  The password is unchanged. The user signs in and must enroll again (company admins are blocked until they do).
+- **Guards:**
+  - refuses an unknown user or a user without MFA;
+  - requires a reason;
+  - interactive confirmation (type the email), or `--yes` without a terminal;
+  - identity verification of the requester is a documented manual step.
+- **ChatGPT:** no UI or API contract change. A reset user just sees the existing `mfa_enrollment_required` flow. Review requested when the PR is up.
