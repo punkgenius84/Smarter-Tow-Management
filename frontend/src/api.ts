@@ -1,12 +1,14 @@
 export class ApiError extends Error {
   status: number;
   code?: string;
+  retryAfterSeconds: number;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, retryAfterSeconds = 0) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -28,7 +30,8 @@ async function request<T>(path: string, options: {
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
     const detail = payload.detail ?? (Array.isArray(payload.problems) ? payload.problems.join("; ") : `Request failed (${response.status})`);
-    throw new ApiError(String(detail), response.status, typeof payload.code === "string" ? payload.code : undefined);
+    const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+    throw new ApiError(String(detail), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
   }
   return payload as T;
 }
@@ -55,7 +58,8 @@ export const api = {
     });
     const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
     if (!response.ok) {
-      throw new ApiError(String(payload.detail ?? "Sign in failed."), response.status, typeof payload.code === "string" ? payload.code : undefined);
+      const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+      throw new ApiError(String(payload.detail ?? "Sign in failed."), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
     }
     return payload as { csrf_token: string; user_id: string; email: string; mfa_required: boolean };
   },
@@ -68,6 +72,10 @@ export const api = {
     request<{ secret: string; otpauth_uri: string }>("/auth/mfa/totp/setup", { method: "POST", body: { current_password }, csrf }),
   confirmMfa: (csrf: string, code: string) =>
     request<{ recovery_codes: string[] }>("/auth/mfa/totp/confirm", { method: "POST", body: { code }, csrf }),
+  regenerateRecoveryCodes: (csrf: string, code: string) =>
+    request<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes", { method: "POST", body: { code }, csrf }),
+  disableMfa: (csrf: string, current_password: string, code: string) =>
+    request<void>("/auth/mfa/totp/disable", { method: "POST", body: { current_password, code }, csrf }),
   logout: (csrf: string) => request<void>("/auth/logout", { method: "POST", csrf }),
   jobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/jobs?limit=200`),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
