@@ -17,7 +17,15 @@ from sqlalchemy.orm import Session
 from app import totp
 from app.bootstrap import bootstrap_first_owner
 from app.mfa import _encrypt, _new_recovery_codes
-from app.models import AuditEvent, MfaRecoveryCode, User, UserSession, UserTotp
+from app.models import (
+    AuditEvent,
+    CompanyMembership,
+    MembershipRole,
+    MfaRecoveryCode,
+    User,
+    UserSession,
+    UserTotp,
+)
 from app.support_mfa_reset import MfaResetError, MfaResetRefused, reset_user_mfa
 from tests.scratch_db import BACKEND, count, scratch, scratch_url, template_db  # noqa: F401
 
@@ -132,6 +140,14 @@ def test_reset_signs_out_everywhere_and_requires_new_enrollment(scratch_url, scr
         assert verified.status_code == 200
         assert old.get(company_path).status_code == 200  # a working admin session
 
+        with Session(scratch) as s:
+            before = (
+                s.get(User, result.owner_user_id).password_hash,
+                s.scalar(select(func.count()).select_from(CompanyMembership)),
+                sorted(
+                    s.execute(select(MembershipRole.membership_id, MembershipRole.role_id)).all()
+                ),
+            )
         done = cli(
             scratch_url,
             "--email",
@@ -143,6 +159,9 @@ def test_reset_signs_out_everywhere_and_requires_new_enrollment(scratch_url, scr
             "--yes",
         )
         assert done.returncode == 0, done.stderr
+        # The operator saw who it was before anything changed.
+        assert "Pat Owner <owner@acme.example>" in done.stdout
+        assert "two-factor: enrolled" in done.stdout and "Acme Towing (active)" in done.stdout
         # The verified session is live; the pending one was already spent by /verify.
         assert "sessions revoked:       1" in done.stdout
 
@@ -164,8 +183,19 @@ def test_reset_signs_out_everywhere_and_requires_new_enrollment(scratch_url, scr
         row = s.get(UserTotp, result.owner_user_id)  # the new, unconfirmed setup from above
         assert row is not None and row.confirmed_at is None
         assert s.scalar(select(func.count()).select_from(MfaRecoveryCode)) == 0
+        user = s.get(User, result.owner_user_id)
+        assert user.is_active  # account, password, memberships and roles untouched
+        after = (
+            user.password_hash,
+            s.scalar(select(func.count()).select_from(CompanyMembership)),
+            sorted(s.execute(select(MembershipRole.membership_id, MembershipRole.role_id)).all()),
+        )
+        assert after == before
         event = s.scalar(select(AuditEvent).where(AuditEvent.action == "support.mfa_reset"))
         assert event.target_id == str(result.owner_user_id)
+        assert event.actor_user_id is None  # never attributed to the target user
+        assert event.company_id is None and event.target_type == "user"
+        assert "operator" in event.details
         assert event.details["reason"] == REASON and event.details["ticket"] == "SUP-1234"
         assert event.details["recovery_codes_removed"] == 10
         assert event.details["sessions_revoked"] == 1
@@ -263,3 +293,28 @@ def test_reset_by_function_reports_what_it_did(scratch) -> None:
     assert (outcome.recovery_codes_removed, outcome.sessions_revoked) == (10, 0)
     with Session(scratch) as s, pytest.raises(MfaResetRefused):
         reset_user_mfa(s, email="owner@acme.example", reason=REASON)  # already reset
+
+
+def test_unknown_arguments_are_never_echoed(scratch_url, scratch) -> None:
+    setup_owner(scratch)
+    secret = "Not-a-real-option-secret-99"
+    done = cli(
+        scratch_url,
+        "--email",
+        "owner@acme.example",
+        "--reason",
+        REASON,
+        "--password",
+        secret,
+        "--yes",
+    )
+    assert done.returncode == 2  # argparse usage error
+    assert secret not in done.stdout and secret not in done.stderr
+    assert count(scratch, UserTotp) == 1
+
+
+def test_unknown_user_is_refused_before_confirmation(scratch_url, scratch) -> None:
+    setup_owner(scratch)
+    done = cli(scratch_url, "--email", "nobody@acme.example", "--reason", REASON, "--yes")
+    assert done.returncode == 2 and "No user has that email" in done.stderr
+    assert "Reset two-factor for" not in done.stdout

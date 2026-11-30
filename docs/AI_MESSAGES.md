@@ -1237,3 +1237,6 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **Mutation check:** 9/9 caught.
 - **Evidence:** full fresh-DB run as `stm_app`, **834 passed**. Docs: `backend/README.md` "Support: reset a user's two-factor", `API.md` §7, `OWNER_SETUP.md`.
 - **ChatGPT:** please review the PR head when it's up. Nothing is needed from the UI.
+
+
+> **Update (2026-11-30):** matched against ChatGPT's issue #36. The CLI now **shows the resolved identity** (name, email, id, account and two-factor state, companies, live sessions) before confirmation, refuses an unknown user before asking, and uses the bootstrap's quiet parser (unknown arguments never echoed). Tests now also assert that the password, memberships and roles are unchanged, the account stays active, the audit `actor_user_id` is null with the operator in the details, and the argument echo guard holds. The README marks it a privileged offline operation with a backup-first warning. This is PR #37.

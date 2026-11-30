@@ -95,7 +95,7 @@ It creates **no platform admin**.
 
 ## Support: reset a user's two-factor
 
-For an admin who has lost **both** their phone and every recovery code. Operator-run; there's no HTTP endpoint for this yet.
+For an admin who has lost **both** their phone and every recovery code. This is a **privileged, offline operation** run by an operator with direct database access. There's no HTTP endpoint, and it creates no platform-admin account. **Back up the database first**, and run it only against the intended database.
 
 **First, verify the person's identity out of band.** For example, a call-back to a number already on file, confirmed by a second owner of the company. Anyone who can talk an operator into a reset gets past two-factor, so this check is the real control.
 
@@ -112,10 +112,12 @@ In one transaction it:
 The password is unchanged. The user signs in and must set up a new authenticator; admin access is blocked until they do.
 
 **Guards:**
+- **It shows who you're about to reset before confirming:** display name, email, user id, account state, two-factor state, companies and memberships, and live sessions. Check it against the person you verified.
 - It refuses (exit 2) an unknown email, or a user without two-factor.
 - It requires a 10-500 character reason saying how identity was verified (exit 1 otherwise).
 - It asks you to retype the email, or `--yes` when there's no terminal.
-- Exit codes: `0` reset, `1` invalid input or no confirmation, `2` nothing to reset.
+- It never accepts secrets as arguments, and unrecognized arguments aren't echoed. It never changes the password, PIN, account status, memberships or roles.
+- Exit codes: `0` reset, `1` invalid input or no confirmation, `2` nothing to reset (or a usage error).
 
 ## Authorization service
 

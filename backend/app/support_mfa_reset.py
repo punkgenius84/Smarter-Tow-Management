@@ -34,7 +34,16 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from app.models import AuditEvent, MfaRecoveryCode, User, UserSession, UserTotp, normalize_email
+from app.models import (
+    AuditEvent,
+    Company,
+    CompanyMembership,
+    MfaRecoveryCode,
+    User,
+    UserSession,
+    UserTotp,
+    normalize_email,
+)
 
 MIN_REASON_CHARS = 10
 
@@ -118,8 +127,43 @@ def reset_user_mfa(
 # ------------------------------------------------------------------ command line
 
 
+def describe_target(db: Session, email: str) -> list[str] | None:
+    """Read-only summary of who would be reset (for the operator to check), or None."""
+    user = db.scalar(select(User).where(User.email == normalize_email(email or "")))
+    if user is None:
+        return None
+    enrollment = db.get(UserTotp, user.id)
+    companies = db.execute(
+        select(Company.name, CompanyMembership.status)
+        .join(CompanyMembership, CompanyMembership.company_id == Company.id)
+        .where(CompanyMembership.user_id == user.id)
+        .order_by(Company.name)
+    ).all()
+    live = db.scalar(
+        select(func.count())
+        .select_from(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+    )
+    return [
+        f"  user:       {user.display_name} <{user.email}> ({user.id})",
+        f"  account:    {'active' if user.is_active else 'INACTIVE'}",
+        "  two-factor: "
+        + (
+            "none"
+            if enrollment is None
+            else "enrolled"
+            if enrollment.confirmed_at
+            else "setup started, not confirmed"
+        ),
+        "  companies:  " + (", ".join(f"{n} ({st})" for n, st in companies) or "none"),
+        f"  sessions not yet revoked: {live}",
+    ]
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    from app.bootstrap import _QuietParser  # same rule: never echo unrecognized arguments
+
+    parser = _QuietParser(
         prog="python -m app.support_mfa_reset",
         description=(
             "Remove a user's two-factor (authenticator and recovery codes) and sign them out "
@@ -151,7 +195,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     url = engine.url
     print(f"Target database: {url.host or 'local socket'}/{url.database}")
-    print(f"Reset two-factor for: {normalize_email(args.email)}")
+    with SessionLocal() as db:
+        summary = describe_target(db, args.email)
+    if summary is None:
+        print("Refused: No user has that email address.", file=sys.stderr)
+        return 2
+    print("Reset two-factor for:")
+    print("\n".join(summary))
     if not args.yes:
         typed = input("Type the email address again to confirm: ").strip()
         if normalize_email(typed) != normalize_email(args.email):
