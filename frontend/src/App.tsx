@@ -36,6 +36,9 @@ export default function App() {
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
+  const [vehicleClass, setVehicleClass] = useState("");
+  const [vehicleWeight, setVehicleWeight] = useState("");
+  const [lowClearance, setLowClearance] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [loadedMiles, setLoadedMiles] = useState("10");
   const [deadheadMiles, setDeadheadMiles] = useState("0");
@@ -181,12 +184,19 @@ export default function App() {
     event.preventDefault(); if (!companyId) return;
     setBusy(true); setError("");
     try {
+      const vehicle: Record<string, unknown> = {};
+      if (serviceType === "tow") {
+        if (vehicleClass) vehicle.vehicle_class = vehicleClass;
+        if (vehicleWeight.trim()) vehicle.weight_lbs = Number(vehicleWeight);
+        if (lowClearance) vehicle.low_clearance = lowClearance === "yes";
+      }
       const created = await api.createJob(companyId, csrf, {
         source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
-        ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {})
+        ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
+        ...(Object.keys(vehicle).length ? { vehicle } : {})
       });
-      setNewCallOpen(false); setPickup(""); setDestination(""); setPickupNotes("");
+      setNewCallOpen(false); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { setError(explain(err)); }
@@ -379,6 +389,11 @@ export default function App() {
             <div className="form-grid">
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)}>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
+              {serviceType === "tow" && <>
+                <label>Vehicle class<select value={vehicleClass} onChange={event => setVehicleClass(event.target.value)}><option value="">Unknown</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
+                <label>Approximate vehicle weight (lbs)<input type="number" min="1" step="1" value={vehicleWeight} onChange={event => setVehicleWeight(event.target.value)} placeholder="If known" /></label>
+                <label>Low-clearance vehicle?<select value={lowClearance} onChange={event => setLowClearance(event.target.value)}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+              </>}
               <label className="span-two">Destination (if known)<input value={destination} onChange={event => setDestination(event.target.value)} placeholder="Destination address" /></label>
               <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
             </div>
