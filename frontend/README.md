@@ -18,7 +18,8 @@ The browser client uses same-origin requests with the server-issued HttpOnly ses
 - Company-admin TOTP enrollment with an in-browser QR code and one-time recovery-code display.
 - Active company membership chooser (only companies returned by the authenticated API are shown).
 - Initial desktop dispatch overview and a phone-first assigned-job view.
-- Tow-call intake and driver status progression through the existing API.
+- Tow-call intake, estimate calculation, explicit customer-acceptance recording, driver/truck assignment, dispatch, and driver status progression through the existing API.
+- Only service types with configured company rates are offered for quoting; unpriced services fail closed.
 
 The dispatch UI intentionally shows an unavailable map state. No map provider, live GPS feed, notification service, account provisioning, or password recovery has been connected yet. Company membership and every job/resource operation remain server-authorized; client-side navigation is not an access-control boundary.
 
