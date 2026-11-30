@@ -32,7 +32,7 @@ export default function App() {
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
   const [newCallOpen, setNewCallOpen] = useState(false);
-  const [serviceType, setServiceType] = useState("tow");
+  const [serviceType, setServiceType] = useState("");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
@@ -387,7 +387,7 @@ export default function App() {
           {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
-              <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)}>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+              <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               {serviceType === "tow" && <>
                 <label>Vehicle class<select value={vehicleClass} onChange={event => setVehicleClass(event.target.value)}><option value="">Unknown</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
