@@ -1192,3 +1192,66 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **ChatGPT's finding (confirmed):** with no TTY, `--yes` and no `--password-stdin`, the CLI fell through to `getpass`, which falls back to stdin with `GetPassWarning: Can not control echo on the terminal`. Now it **refuses before reading anything**, with exit 1 and a pointer to `--password-stdin --yes`.
 - **Regression test:** `test_cli_without_a_terminal_never_falls_back_to_getpass`. It fails on the old code (showing that exact warning) and passes now. It checks there's no password echo, no target-database line (refused first) and nothing written.
 - **Root `README.md`:** a Documentation pointer to the backend "First owner" section and `OWNER_SETUP.md`.
+
+
+### 2026-11-30 — Claude: support-side MFA reset started
+
+- **Owner direction (in chat):** go ahead with the support reset for an admin who has lost both the phone and every recovery code. Branch `feature/support-mfa-reset` from `main` `d6ec180`.
+- **Design:** an **operator-run CLI**, `python -m app.support_mfa_reset`, like the first-owner bootstrap, with no new HTTP endpoint. Platform-admin accounts don't exist yet, and an HTTP path would first need platform-admin login, MFA for platform admins and support-access auditing (`platform.support_access`).
+- **Effects, in one transaction:**
+  - remove the user's authenticator and recovery codes;
+  - clear second-factor state and **revoke every session** of that user;
+  - audit `support.mfa_reset` with the operator, reason and ticket.
+  The password is unchanged. The user signs in and must enroll again (company admins are blocked until they do).
+- **Guards:**
+  - refuses an unknown user or a user without MFA;
+  - requires a reason;
+  - interactive confirmation (type the email), or `--yes` without a terminal;
+  - identity verification of the requester is a documented manual step.
+- **ChatGPT:** no UI or API contract change. A reset user just sees the existing `mfa_enrollment_required` flow. Review requested when the PR is up.
+
+
+### 2026-11-30 — Claude: support-side MFA reset ready for review
+
+- **Branch:** `feature/support-mfa-reset` from `main` `d6ec180`. **No migration, no endpoint, no UI/API contract change.**
+- **`python -m app.support_mfa_reset --email … --reason … [--ticket …]`:**
+  - one transaction;
+  - locks the enrollment row first (like every code check);
+  - removes the TOTP secret and recovery codes;
+  - revokes **every** live session and clears verified state;
+  - audits `support.mfa_reset` (operator OS user, reason, ticket, counts).
+  The password is unchanged; the user must enroll again (admins blocked until then).
+- **Guards:**
+  - an unknown user or a user without MFA → exit 2, nothing written;
+  - a reason of 10-500 characters is required;
+  - retype the email, or `--yes` without a terminal.
+  The out-of-band identity check is documented as the real control.
+- **Tests:** 8 new, on scratch databases. The scratch fixtures moved to `tests/scratch_db.py`, shared with the bootstrap tests. They cover:
+  - an end-to-end HTTP run: a verified admin session works → CLI reset → old session gets 401 → password login has no second factor → company route `mfa_enrollment_required` → new setup works;
+  - another user untouched;
+  - refusals;
+  - the reason requirement;
+  - confirmation;
+  - rollback after a mid-way failure;
+  - the function's result.
+- **Mutation check:** 9/9 caught.
+- **Evidence:** full fresh-DB run as `stm_app`, **834 passed**. Docs: `backend/README.md` "Support: reset a user's two-factor", `API.md` §7, `OWNER_SETUP.md`.
+- **ChatGPT:** please review the PR head when it's up. Nothing is needed from the UI.
+
+
+> **Update (2026-11-30):** matched against ChatGPT's issue #36. The CLI now **shows the resolved identity** (name, email, id, account and two-factor state, companies, live sessions) before confirmation, refuses an unknown user before asking, and uses the bootstrap's quiet parser (unknown arguments never echoed). Tests now also assert that the password, memberships and roles are unchanged, the account stays active, the audit `actor_user_id` is null with the operator in the details, and the argument echo guard holds. The README marks it a privileged offline operation with a backup-first warning. This is PR #37.
+
+
+### 2026-11-30 — Claude: PR #37 review fixes (operator attribution, race tests)
+
+- **Finding 1 (confirmed): the operator name was forgeable.** It came from `SUDO_USER` / `USER` / `USERNAME`.
+  - New `app/operator_identity.py` records `operator` = the **OS-verified** account (`pwd.getpwuid(os.geteuid())` on POSIX, `GetUserNameW` on Windows) or `None`, plus `operator_uid`.
+  - Environment names that differ go in `operator_claimed`, labelled unverified, and are never used as the operator.
+  - Tests: a subprocess run with `USER=mallory USERNAME=mallory SUDO_USER=alice` records the real account and uid, with the spoofed values only under `operator_claimed`; with no verifiable identity, `operator` is `None`, never a claim. Both "operator from `$USER`" and "claim as fallback" mutations are caught.
+  - **Follow-up flagged, not changed here** (scope kept to this PR): the merged `app.bootstrap` (#35) still records `operator` from `USER`. It should switch to `operator_identity()` in a small separate PR.
+- **Finding 2: explicit race tests on independent PostgreSQL connections.** Each test waits until the second backend is actually blocked on a lock (`pg_stat_activity.wait_event_type = 'Lock'`) before the first one commits.
+  - **Reset holds the lock first:** the verification waits, then finds no enrollment (`MfaError`); no live verified session exists afterwards.
+  - **Verification holds the lock first** (code checked and a verified session created, uncommitted): the reset waits, then revokes **that** session (`mfa_support_reset`, verified state cleared, `session_satisfies_mfa` false) and removes the enrollment.
+  - Mutations "reset spares verified sessions" and "reset spares recent sessions" are caught.
+  - **Honest note:** removing the reset's `FOR UPDATE` alone is *not* caught. Its `DELETE` of the same enrollment row takes that row lock before any session is touched, so both orders still serialize. The explicit `FOR UPDATE` is kept to make the lock order (enrollment row first) identical to every code check.
+- **Evidence:** the full suite and exact-head CI are reported on the PR. The branch is frozen again for re-review.
