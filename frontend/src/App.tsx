@@ -55,6 +55,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
+  const [statusReason, setStatusReason] = useState("");
   const [showNewJob, setShowNewJob] = useState(false);
   const [newJob, setNewJob] = useState({ source: "phone", service_type: "tow", pickup_address: "", destination_address: "", urgency: "normal", year: "", make: "", model: "", color: "", plate: "" });
 
@@ -148,10 +149,10 @@ export default function App() {
     if (!selected) return;
     await run(async () => {
       const updated = await api<Job>(`/companies/${activeCompany}/jobs/${selected.id}/status`,
-        post({ expected_version: selected.version, to_status, idempotency_key: crypto.randomUUID() }), csrf);
+        post({ expected_version: selected.version, to_status, reason: statusReason.trim() || undefined, idempotency_key: crypto.randomUUID() }), csrf);
       await loadWorkspace(activeCompany); setSelected(updated);
       const rows = await api<Array<Record<string, unknown>>>(`/companies/${activeCompany}/jobs/${updated.id}/history`);
-      setHistory(rows); setNotice(`Job #${updated.number} updated to ${updated.status.replaceAll("_", " ")}.`);
+      setHistory(rows); setStatusReason(""); setNotice(`Job #${updated.number} updated to ${updated.status.replaceAll("_", " ")}.`);
     });
   };
 
@@ -271,8 +272,8 @@ export default function App() {
                   <section className="panel detail-panel">{selected ? <>
                     <div className="panel-heading"><div><p className="eyebrow">JOB #{selected.number}</p><h2>{selected.service_type.replaceAll("_", " ")}</h2></div><span className={`status-tag status-${selected.status}`}>{selected.status.replaceAll("_", " ")}</span></div>
                     <dl className="job-facts"><dt>Pickup</dt><dd>{selected.pickup_address}</dd><dt>Destination</dt><dd>{selected.destination_address || "Not provided"}</dd><dt>Urgency</dt><dd>{selected.urgency || "Not specified"}</dd><dt>Last updated</dt><dd>{dateTime(selected.updated_at)}</dd><dt>Version</dt><dd>{selected.version}</dd></dl>
-                    <div className="divider" /><h3>Available status actions</h3><p className="muted">The server validates every transition and permission. Invalid transitions are rejected.</p>
-                    <div className="status-actions">{["quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "completed", "on_hold", "cancelled", "unable_to_service"].map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
+                    <div className="divider" /><h3>Available status actions</h3><p className="muted">The server validates every transition and permission. A reason is required for cancellation, unable-to-service and dispatcher updates on a driver’s behalf.</p><label>Reason (when required)<input value={statusReason} onChange={e => setStatusReason(e.target.value)} placeholder="Explain the change when required" /></label>
+                    <div className="status-actions">{(["new", "quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "on_hold"].includes(selected.status) ? ["quoted", "dispatched", "accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "completed", "on_hold", "cancelled", "unable_to_service", "new"] : []).map(status => <button key={status} className="secondary small" disabled={busy || selected.status === status} onClick={() => void updateStatus(status)}>{status.replaceAll("_", " ")}</button>)}</div>
                     <div className="divider" /><h3>Job history</h3>{history.length === 0 ? <p className="muted">No events returned.</p> : <ol className="timeline">{history.map((event, i) => <li key={String(event.id ?? i)}><b>{String(event.event_type ?? "Event").replaceAll("_", " ")}</b><small>{event.occurred_at ? dateTime(String(event.occurred_at)) : ""}</small></li>)}</ol>}
                   </> : <div className="empty-state compact"><span className="empty-icon">↗</span><h2>Select a job</h2><p>Job details, status actions and the event history appear here.</p></div>}</section>
                 </div>
