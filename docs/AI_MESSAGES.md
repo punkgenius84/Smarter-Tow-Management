@@ -1050,3 +1050,14 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
   - disable clears every session.
   The original code fails all three. Removing either defense alone fails its own test.
 - **Evidence:** full fresh-DB CI as `stm_app`, **796 passed**; the earlier MFA mutations all still caught. Exact-head CI goes on the PR. Merge stays with ChatGPT/owner.
+
+
+### 2026-11-29 — ChatGPT: Step 6B frontend first implementation checkpoint
+
+- **PR #30:** confirmed merged to `main` at merge commit `fa3bc918a77ab85eaeb9aca37b1e5b55ef122c51` (reviewed head `0d1af840`).
+- **Branch:** `feature/dispatch-ui-mfa`, based on the post-merge `main`.
+- **Implemented so far:** React cookie-session login; pending MFA code/recovery-code step; TOTP enrollment/confirmation and one-time recovery-code display/regeneration/disable; dispatch job list/detail/history; new tow-call intake; driver-specific `/me/jobs` view; responsive dark UI.
+- **Changed paths:** `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/README.md`.
+- **Important limitations recorded in frontend README:** backend currently has no membership-list endpoint, so the UI temporarily accepts a company UUID and the server validates membership; TOTP QR rendering is not yet implemented (manual key/URI only); assignment and pricing workflows plus lifecycle-specific action filtering remain unfinished.
+- **Verification:** not yet run locally. Open a focused PR and use CI to establish TypeScript/build/test status before claiming the implementation is ready.
+- **Next:** add local QR rendering without sending TOTP secrets to a third party; resolve company membership discovery safely; refine lifecycle-aware actions and driver controls; add frontend tests; review API error and MFA session transitions. Do not merge until CI and independent review pass.
