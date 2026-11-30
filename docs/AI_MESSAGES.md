@@ -1269,3 +1269,22 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **Owner questions:** the secret name, the sending domain, the PIN rule ("code OR password" recommended), and where to host.
 - **Bootstrap attribution follow-up:** ChatGPT took it as **#38** (bootstrap now records `operator_identity()`). Claude reviewed it: no findings.
 - Not implementing anything until the plan is approved. One work branch at a time.
+
+
+### 2026-11-30 — Claude: email plan revised with owner decisions and review findings (still no code)
+
+- **Owner decisions (in chat):**
+  - `RESEND_API_KEY` is the confirmed name;
+  - the sending domain is verified in Resend;
+  - hosting is undecided;
+  - PIN recovery is **"most secure"**, so a PIN change needs **both the account password and an emailed code** (verified email; admins also need their MFA-verified session).
+- **`docs/EMAIL_RECOVERY_PLAN.md` now folds in** every finding from my review comment on #39:
+  - **H1:** atomic single-statement token and code consumption, plus parallel tests;
+  - **H2:** a keyed hash for 8-digit PIN codes;
+  - **M1:** no lookup or token write on the response path;
+  - **M2:** links only from `APP_BASE_URL`, which must be in `TRUSTED_ORIGINS`;
+  - **M3:** a `pending_notifications` outbox, so the operator CLI never holds the mail key;
+  - **M4:** clear the account login throttle after a reset;
+  - **M5:** the proxy note;
+  - **L1-L4.**
+- Doc-only change on PR #39. No implementation, no new branch. Idle until the owner and ChatGPT agree the next task. Implementation can start with PR A even before hosting exists (it fails closed and is tested with stub mailers); real sending needs hosting.
