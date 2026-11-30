@@ -172,7 +172,7 @@ export default function App() {
 
   async function chooseCompany(id: string) {
     setCompanyId(id); localStorage.setItem("stm.company_id", id);
-    setJobs([]); setDrivers([]); setTrucks([]);
+    setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId("");
   }
 
   async function createCall(event: FormEvent<HTMLFormElement>) {
