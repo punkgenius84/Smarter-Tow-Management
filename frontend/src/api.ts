@@ -38,13 +38,6 @@ export type Truck = { id: string; unit_number: string; truck_class: string; body
 
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
-  login: (email: string, password: string, token: string) =>
-    request<{ csrf_token: string; user_id: string; email: string; mfa_required: boolean }>(
-      "/auth/login", { method: "POST", body: { email, password }, csrf: undefined }
-    ).then(async result => {
-      // The pre-auth token uses its own header rather than the session CSRF header.
-      return result;
-    }),
   loginWithPreAuth: async (email: string, password: string, token: string) => {
     const response = await fetch("/api/v1/auth/login", {
       method: "POST", credentials: "include",
