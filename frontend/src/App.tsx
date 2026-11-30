@@ -201,21 +201,18 @@ export default function App() {
     }
     setBusy(true); setError(""); setJobActionMessage("");
     try {
+      const towMeasurements: Record<string, { value: string; source: string }> = {
+        deadhead_miles: { value: deadheadMiles.trim(), source: "dispatcher_entered" }
+      };
+      if (Number(winchFeet) > 0) {
+        towMeasurements.winch_feet = { value: winchFeet.trim(), source: "dispatcher_entered" };
+      }
+      if (skatesDollies === "1") {
+        towMeasurements.skates_dollies = { value: skatesDollies, source: "dispatcher_entered" };
+      }
       const body = job.service_type === "tow"
-        ? {
-            loaded_miles: loadedMiles.trim(),
-            loaded_miles_source: "dispatcher_entered",
-            measurements: {
-              deadhead_miles: { value: deadheadMiles.trim(), source: "dispatcher_entered" },
-              ...(Number(winchFeet) > 0 ? { winch_feet: { value: winchFeet.trim(), source: "dispatcher_entered" } } : {}),
-              ...(skatesDollies === "1" ? { skates_dollies: { value: skatesDollies, source: "dispatcher_entered" } } : {})
-            }
-          }
-        : {
-            measurements: {
-              service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" }
-            }
-          };
+        ? { loaded_miles: loadedMiles.trim(), loaded_miles_source: "dispatcher_entered", measurements: towMeasurements }
+        : { measurements: { service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" } } };
       const estimate = await api.estimate(companyId, csrf, job.id, body);
       setPendingEstimate(estimate);
       setCustomerAccepted(false);
