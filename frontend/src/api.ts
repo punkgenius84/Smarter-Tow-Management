@@ -86,7 +86,7 @@ export const api = {
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>;
-  }) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: crypto.randomUUID() }, csrf }),
+  }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;
     loaded_miles_source?: string;
@@ -96,17 +96,17 @@ export const api = {
     request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/quote`, {
       method: "POST", body: { estimate_id: estimateId, expected_version: version }, csrf
     }),
-  assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, overrideReason?: string) =>
+  assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {
         driver_id: driverId, truck_id: truckId,
         ...(overrideReason?.trim() ? { override_reason: overrideReason.trim() } : {}),
-        idempotency_key: crypto.randomUUID()
+        idempotency_key: idempotencyKey
       }, csrf
     }),
-  changeStatus: (companyId: string, csrf: string, job: Job, to_status: string) =>
+  changeStatus: (companyId: string, csrf: string, job: Job, to_status: string, idempotencyKey: string) =>
     request<Job>(`/companies/${companyId}/jobs/${job.id}/status`, {
-      method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: crypto.randomUUID() }
+      method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: idempotencyKey }
     })
 };
 
