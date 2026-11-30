@@ -41,9 +41,12 @@ export type Company = { company_id: string; membership_id: string; name: string;
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
 export type Job = {
   id: string; number: number; version: number; source: string; service_type: string;
-  status: string; urgency: string | null; pickup_address: string; pickup_notes: string | null;
+  status: string; urgency: string | null; customer_id?: string | null; billing_customer_id?: string | null; pickup_address: string; pickup_notes: string | null;
   destination_address: string | null; destination_notes: string | null; created_at: string;
 };
+export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
+export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
+export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
 export type Truck = { id: string; unit_number: string; truck_class: string; body_type: string; status: string };
 export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
@@ -78,6 +81,15 @@ export const api = {
     request<void>("/auth/mfa/totp/disable", { method: "POST", body: { current_password, code }, csrf }),
   logout: (csrf: string) => request<void>("/auth/logout", { method: "POST", csrf }),
   jobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/jobs?limit=200`),
+  customers: (companyId: string, search?: string) => request<Customer[]>(`/companies/${companyId}/customers?limit=200${search ? `&search=${encodeURIComponent(search)}` : ""}`),
+  createCustomer: (companyId: string, csrf: string, body: {
+    customer_type: string; display_name: string;
+    contacts: { kind: "phone" | "email"; value: string; label?: string; sms_consent?: boolean }[];
+  }) => request<Customer>(`/companies/${companyId}/customers`, { method: "POST", body, csrf }),
+  contacts: (companyId: string, customerId: string) => request<Contact[]>(`/companies/${companyId}/customers/${customerId}/contacts`),
+  history: (companyId: string, jobId: string) => request<JobEvent[]>(`/companies/${companyId}/jobs/${jobId}/history`),
+  addNote: (companyId: string, csrf: string, jobId: string, note: string) =>
+    request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note }, csrf }),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
@@ -85,7 +97,7 @@ export const api = {
   driverQueue: (companyId: string, driverId: string) => request<{ id: string; job_id: string; state: string }[]>(`/companies/${companyId}/drivers/${driverId}/queue`),
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
-    destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>;
+    destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>; customer_id?: string;
   }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;

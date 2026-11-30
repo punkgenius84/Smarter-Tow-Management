@@ -1,9 +1,13 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Driver, Job, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { findExistingCustomers } from "./customers";
+import { JobHistoryList } from "./JobHistory";
+import { CustomerDirectory } from "./CustomerDirectory";
+import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
-type Page = "dispatch" | "security";
+type Page = "dispatch" | "customers" | "security";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -32,6 +36,18 @@ export default function App() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [recoverySaved, setRecoverySaved] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerSelection, setCustomerSelection] = useState("");
+  const [customerType, setCustomerType] = useState("individual");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+  const [smsConsent, setSmsConsent] = useState(false);
+  const [customerContacts, setCustomerContacts] = useState<Contact[]>([]);
+  const [jobHistory, setJobHistory] = useState<JobEvent[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [noteText, setNoteText] = useState("");
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
@@ -59,6 +75,18 @@ export default function App() {
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+  const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
+  const updateIntake = (patch: Partial<IntakeDraft>) => {
+    if (patch.selection !== undefined) setCustomerSelection(patch.selection);
+    if (patch.customerType !== undefined) setCustomerType(patch.customerType);
+    if (patch.name !== undefined) setCustomerName(patch.name);
+    if (patch.phone !== undefined) setCustomerPhone(patch.phone);
+    if (patch.email !== undefined) setCustomerEmail(patch.email);
+    if (patch.smsConsent !== undefined) setSmsConsent(patch.smsConsent);
+  };
+  const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
+  const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
+  const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
 
   function actionKey(action: string): string {
     const existing = actionKeys[action];
@@ -96,6 +124,45 @@ export default function App() {
     const timer = window.setTimeout(() => setRetryAfter(value => Math.max(0, value - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [retryAfter]);
+
+  useEffect(() => {
+    // Never carry a customer picked in one company into another company's call form.
+    setCustomers([]); setCustomerSelection(""); setCustomerContacts([]);
+  }, [companyId]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security") return;
+    let live = true;
+    api.customers(companyId).then(rows => { if (live) setCustomers(rows); }).catch(err => {
+      if (live && (!(err instanceof ApiError) || err.status !== 403)) reportError(err);
+    });
+    return () => { live = false; };
+  }, [screen, companyId, page, reportError]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security" || !customerSelection || customerSelection === NEW_CUSTOMER) {
+      setCustomerContacts([]);
+      return;
+    }
+    let live = true;
+    api.contacts(companyId, customerSelection).then(rows => { if (live) setCustomerContacts(rows); }).catch(err => {
+      if (live) reportError(err);
+    });
+    return () => { live = false; };
+  }, [screen, companyId, page, customerSelection, reportError]);
+
+  useEffect(() => {
+    if (screen !== "workspace" || !companyId || page === "security" || !selectedJobId) {
+      setJobHistory([]);
+      return;
+    }
+    let live = true;
+    setJobHistory([]); setHistoryFailed(false); setHistoryLoading(true);
+    api.history(companyId, selectedJobId).then(rows => { if (live) setJobHistory(rows); }).catch(err => {
+      if (live) { setHistoryFailed(true); reportError(err); }
+    }).finally(() => { if (live) setHistoryLoading(false); });
+    return () => { live = false; };
+  }, [screen, companyId, page, selectedJobId, reportError]);
 
   useEffect(() => {
     if (screen !== "workspace" || !csrf) return;
@@ -233,6 +300,39 @@ export default function App() {
     event.preventDefault(); if (!companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
+      let customerId = customerSelection && customerSelection !== NEW_CUSTOMER ? customerSelection : "";
+      if (customerSelection === NEW_CUSTOMER) {
+        if (!customerName.trim() || !customerPhone.trim()) {
+          setError("Enter the customer's name and phone number.");
+          return;
+        }
+        const matches = await findExistingCustomers({
+          customers: search => api.customers(companyId, search),
+          contacts: id => api.contacts(companyId, id)
+        }, customerName, customerPhone);
+        if (matches.length > 1) {
+          setError("More than one customer matches that name and phone. Select the correct existing customer instead.");
+          return;
+        }
+        if (matches.length === 1) {
+          customerId = matches[0].id;
+        } else {
+          const contacts: { kind: "phone" | "email"; value: string; label: string; sms_consent?: boolean }[] = [
+            { kind: "phone", value: customerPhone.trim(), label: "Primary", sms_consent: smsConsent }
+          ];
+          if (customerEmail.trim()) contacts.push({ kind: "email", value: customerEmail.trim(), label: "Primary" });
+          const createdCustomer = await api.createCustomer(companyId, csrf, {
+            customer_type: customerType,
+            display_name: customerName.trim(),
+            contacts
+          });
+          customerId = createdCustomer.id;
+        }
+        setCustomerSelection(customerId);
+        setCustomers(await api.customers(companyId));
+        setCustomerContacts(await api.contacts(companyId, customerId));
+      }
+
       const vehicle: Record<string, unknown> = {};
       if (serviceType === "tow") {
         if (vehicleClass) vehicle.vehicle_class = vehicleClass;
@@ -242,15 +342,30 @@ export default function App() {
       const idempotencyKey = actionKey(`create-job:${companyId}`);
       const created = await api.createJob(companyId, csrf, {
         source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
+        ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
         ...(Object.keys(vehicle).length ? { vehicle } : {})
       }, idempotencyKey);
       setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
       clearActionKey(`create-job:${companyId}`);
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function addJobNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!companyId || !selectedJobId || !noteText.trim() || busy || retryAfter > 0) return;
+    setBusy(true); setError("");
+    try {
+      await api.addNote(companyId, csrf, selectedJobId, noteText.trim());
+      setNoteText("");
+      setJobHistory(await api.history(companyId, selectedJobId)); setHistoryFailed(false);
+      setJobActionMessage("Dispatch note added to the job history.");
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -440,12 +555,13 @@ export default function App() {
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
       <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{driverMode ? "My jobs" : "Dispatch"}</button>
+      {!driverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
       {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
@@ -489,6 +605,8 @@ export default function App() {
           {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
           {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         </section>
+      </div> : page === "customers" && company && !driverMode ? <div className="content-area">
+        <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
@@ -511,6 +629,7 @@ export default function App() {
           {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
+              <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               {serviceType === "tow" && <>
@@ -527,6 +646,7 @@ export default function App() {
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
+            {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
             {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
@@ -554,6 +674,14 @@ export default function App() {
               <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+            <div className="workflow-step">
+              <h3>Job history</h3>
+              <JobHistoryList events={jobHistory} loading={historyLoading} failed={historyFailed} />
+              <form onSubmit={addJobNote} className="note-form">
+                <label>Dispatch note<textarea value={noteText} onChange={event => setNoteText(event.target.value)} rows={2} maxLength={2000} /></label>
+                <button className="secondary" disabled={busy || retryAfter > 0 || !noteText.trim()}>{busy ? "Saving…" : "Add note"}</button>
+              </form>
+            </div>
           </section>}
           <div className="kpi-grid">
             <div className="kpi panel"><span>Active jobs</span><strong>{jobs.filter(job => !["completed","cancelled","unable_to_service"].includes(job.status)).length}</strong></div>
