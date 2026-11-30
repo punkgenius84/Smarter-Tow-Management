@@ -12,15 +12,15 @@ Towing dispatch can't stop because one server, database or provider fails. The o
 ## Options considered
 
 1. **Single VM running everything** (app + PostgreSQL + backups on one machine). Cheapest. One host failure stops dispatch and risks data; backups on the same machine are not recovery. **Rejected** for production.
-2. **Managed platform baseline in one region, multiple zones** (container/app platform with ≥2 instances, managed PostgreSQL with zone standby and PITR, CDN, managed DNS, independent off-account backups). Survives instance, zone and database-primary failures; region loss is covered by rebuild-from-backup plus manual mode. **Chosen** as the launch baseline.
+2. **Managed platform baseline in one region, multiple zones** (container/app platform with ≥2 instances, managed PostgreSQL with a synchronous zone standby and PITR, CDN, managed DNS, independent off-account backups). Survives instance, zone and database-primary failures without losing acknowledged writes; region loss is covered by rebuild-from-backup plus manual mode. **Recommended** as the launch baseline, pending owner approval.
 3. **Multi-region from day one** (warm standby region, cross-region replica). Better regional RTO/RPO, roughly double the infrastructure and operational load, and no evidence yet that it's needed. **Deferred** to Phase 3 of `RELIABILITY.md`.
 4. **Self-managed Kubernetes / microservices.** More moving parts than the team can operate safely now. **Rejected** for now (ADR-0003).
 
 ## Decision (proposed)
 
-Adopt option 2 as the minimum production baseline, chosen from any provider that meets these criteria:
+Recommend option 2 as the minimum production baseline. If the owner approves, these are **provider-selection criteria only**; the hosting provider itself stays undecided until the owner chooses one that meets them:
 
-- Managed PostgreSQL 16 with automatic failover to another zone, PITR with ≥14 days' retention, deletion protection, and encrypted storage.
+- Managed PostgreSQL 16 with a **synchronous** standby and automatic failover to another zone (no acknowledged-write loss on failover), PITR with ≥14 days' retention, deletion protection, and encrypted storage.
 - Running ≥2 stateless app instances across ≥2 zones behind a health-checked load balancer, with rolling deploys and one-step rollback to the previous image.
 - Static frontend on a CDN; managed DNS; TLS everywhere.
 - A secret manager; separate production, staging and development environments and credentials.

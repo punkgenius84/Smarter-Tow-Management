@@ -110,7 +110,7 @@ Guiding requirement: **Keep Trucking. Systems may fail. Operations must keep mov
 | Controlled migrations (single head; CI upgrade/parity/downgrade/re-upgrade; separate migrator and runtime roles) | Implemented |
 | Liveness endpoint `/api/v1/health` (process only) | Implemented |
 | Readiness check (database + migration head), request IDs, structured logs, metrics, alerting | Planned |
-| Separate dev/staging/production; ≥2 app instances in ≥2 zones; managed PostgreSQL standby + PITR; independent off-account backups | Planned, not deployed |
+| Separate dev/staging/production; ≥2 app instances in ≥2 zones; managed PostgreSQL synchronous standby + PITR; independent off-account backups | Planned, not deployed |
 | Outbox/queue with idempotent workers and dead-letter; graceful degradation for maps/email/payments/storage | Planned (none of those integrations exist yet) |
 | Backup verification and restore/failover drills | Planned; **nothing tested yet** |
 

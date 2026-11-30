@@ -34,7 +34,7 @@ These properties are in code today. They matter because they make retries and fa
 | Migrations: single head; CI runs upgrade → parity check → downgrade → re-upgrade; separate migrator/runtime roles | CI, ADR-0007 phase 1 | Lowers the chance a deploy breaks the schema; runtime can't run DDL. |
 | Liveness endpoint `GET /api/v1/health` | `main.py` | Process health only. It does **not** check the database. |
 
-**Known gaps (planned):** no readiness check (database reachable, migrations at head); no request IDs or structured logs; no metrics or alerting; no backups of any environment; `send_estimate`, `create_customer` and `add_job_note` have no idempotency key, so a blind retry can create a duplicate estimate, customer or note (harmless to money, but noisy). No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
+**Known gaps (planned):** no readiness check (database reachable, migrations at head); no request IDs or structured logs; no metrics or alerting; no backups of any environment; `send_estimate`, `create_customer` and `add_job_note` have no idempotency key, so a blind retry can create a duplicate estimate, customer or note. None of these charges anyone twice, but they hurt operations and data integrity: a duplicate customer splits that customer's job history and contact details across two records, and dispatch may pick the wrong one or text the wrong contact list; a duplicate sent estimate leaves two candidates when the dispatcher records the customer's acceptance, so the wrong one can be accepted and quoted; a duplicate note clutters the job's permanent, append-only history and can't be removed. Fixing these is on the launch checklist (§9). No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
 
 ## 2. Failure-mode matrix
 
@@ -46,7 +46,7 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 | F2 | Whole app host / availability zone lost | S1 | Instances spread over ≥2 zones (planned, Phase 1) | As F1 | As F1; capacity restored by autoscaling or manual scale-up | T1 |
 | F3 | Frontend hosting / CDN outage | S1 for browser users | Static build served by a CDN with origin fallback; an already-open app keeps working because it only calls the API (planned) | Open sessions continue; new page loads fail | Re-point to a second static host (Phase 2) | T4 |
 | F4 | DNS provider outage or misconfiguration | S1 | Managed DNS with low-but-sane TTL, change control, and a secondary DNS provider in Phase 2 (planned) | Users with cached records keep working for the TTL | Revert the record; switch NS to secondary | T4, T7 |
-| F5 | Database primary fails | S1: no writes | Managed PostgreSQL with a synchronous or near-synchronous standby in another zone and automatic failover (planned, Phase 1) | Writes fail for the failover window; API returns `503`; clients retry with the same keys | Provider promotes the standby; app reconnects via the same endpoint | T2 |
+| F5 | Database primary fails | S1: no writes | Managed PostgreSQL with a **synchronous** standby in another zone (a commit is acknowledged only after the standby has it) and automatic failover (planned, Phase 1) | Writes fail for the failover window; API returns `503`; clients retry with the same keys | Provider promotes the standby; app reconnects via the same endpoint | T2 |
 | F6 | Database corruption, bad migration, or destructive operator command | S1, possible data loss | Point-in-time recovery (PITR) with logs shipped off the primary; nightly logical backup to a separate account/region; migrations reviewed and reversible; runtime role can't run DDL (partly implemented) | Read-only/manual mode (§3) while restoring | Restore to a new instance at a point before the event; verify; switch over (§7.2) | T3 |
 | F7 | Cloud region or provider outage | S1 | Phase 1: backups copied to a second region/provider. Phase 3: warm standby in a second region (planned) | Manual mode (§3) | Phase 1: rebuild in another region from backups (hours). Phase 3: promote the warm standby | T3 (restore in another region) |
 | F8 | Queue or worker failure (when built) | S2: notifications, documents and integrations delayed | Durable queue with at-least-once delivery, idempotent handlers, a dead-letter queue, and "queue age" alerts (planned) | Dispatch writes never wait on the queue: jobs save, side effects run later | Restart workers; replay the dead-letter queue after the cause is fixed | T5 |
@@ -88,7 +88,7 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 | --- | --- | --- | --- |
 | App | Active/active: ≥2 stateless instances in ≥2 zones behind a load balancer | F1, F2, F13 (with rolling deploys) | Low. Works today because sessions and rate limits live in PostgreSQL. |
 | App | Active/standby second region | F7 | Medium/high. Only worth it with a cross-region database (Phase 3). |
-| Database | Managed PostgreSQL 16 with a standby in another zone and automatic failover | F5 | Roughly 2× database cost. The single biggest continuity improvement. |
+| Database | Managed PostgreSQL 16 with a synchronous standby in another zone and automatic failover | F5 | Roughly 2× database cost, plus a small write-latency cost for synchronous commits. The single biggest continuity improvement. |
 | Database | PITR (continuous WAL archiving) with ≥14 days' retention | F6, F15 | Low. Usually included with managed PostgreSQL; confirm the retention. |
 | Database | Independent nightly logical backup (`pg_dump`) to a different account and region, encrypted, retained 35 days plus monthly copies | F6, F7, provider/account loss | Low. Protects against losing the hosting account itself. |
 | Database | Cross-region read replica, promotable | F7 | Medium. Phase 3. Asynchronous: a regional failover can lose the last seconds of writes. |
@@ -106,14 +106,14 @@ RPO = how much recent data could be lost. RTO = how long until dispatch works ag
 | Failure class | RPO target | RTO target | Assumptions |
 | --- | --- | --- | --- |
 | App instance or zone (F1, F2) | 0 | ≤ 5 min (automatic) | ≥2 instances in ≥2 zones; health checks every ≤30 s. |
-| Database primary (F5) | ≤ 1 min (0 if the provider's standby is synchronous) | ≤ 15 min | Managed standby with automatic failover; app reconnects without a deploy. |
+| Database primary (F5) | 0 for acknowledged writes | ≤ 15 min | **Synchronous** zone standby with automatic failover, so a commit the API has acknowledged is already on the standby; app reconnects without a deploy. Writes in flight but not yet acknowledged may fail and are retried by the client with the same idempotency key. |
 | Bad deploy / config (F13, F14) | 0 | ≤ 15 min | Previous image kept; rollback is one command; migrations additive. |
 | Data corruption / operator error (F6, F15) | ≤ 15 min | ≤ 4 h | PITR available; restore runbook rehearsed; affected window re-entered from paper. |
 | Region or provider loss (F7), Phase 1 | ≤ 24 h (last nightly copy; less if WAL is shipped cross-region) | ≤ 24 h | Rebuild from infrastructure-as-code and backups in another region. Manual mode covers the gap. |
 | Region or provider loss (F7), Phase 3 | ≤ 5 min | ≤ 1 h | Warm standby region with a promotable replica. Higher cost; only with evidence of need. |
 | Nonessential integrations (F8–F12) | 0 (outbox) | Provider-dependent | Dispatch continues in degraded mode. |
 
-**Trade-offs to decide:** synchronous standby (RPO 0, slightly slower writes, often higher price) vs. asynchronous (seconds of possible loss). A 24-hour regional RTO in Phase 1 is a deliberate cost choice, made acceptable by manual mode; it should be revisited before onboarding many companies (§9).
+**Trade-offs to decide:** the database-primary target assumes a synchronous standby. That costs slightly slower writes and is sometimes a higher-priced tier, and it rules out providers that only offer asynchronous standbys. The alternative, an asynchronous standby, is cheaper but can lose up to about a minute of acknowledged writes on failover, which conflicts with the rule that an accepted dispatch write is never silently lost (§3). If the owner chooses it, this row and T2 must be changed to state that loss explicitly. A 24-hour regional RTO in Phase 1 is a deliberate cost choice, made acceptable by manual mode; it should be revisited before onboarding many companies (§9).
 
 ## 6. Data safety during retries and failover
 
@@ -160,7 +160,7 @@ Run in staging first, then in production during a quiet window once Phase 1 is l
 | Test | Scenario | Pass when |
 | --- | --- | --- |
 | T1 | Kill one app instance, then a whole zone, under synthetic dispatch load | No accepted write lost; failed requests succeed on retry with the same key; service restored ≤ 5 min; no duplicate jobs/invoices. |
-| T2 | Force database failover during writes | Writes resume ≤ 15 min; every write acknowledged before failover is present (RPO met); no duplicates after client retries. |
+| T2 | Force database failover during writes | Writes resume ≤ 15 min; every write acknowledged before failover is present (RPO 0 for acknowledged writes); unacknowledged writes either failed visibly or succeed exactly once on retry; no duplicates. |
 | T3 | Restore PITR to a point 1 h ago into a new instance; repeat with the logical backup in another region | Restore completes ≤ 4 h (≤ 24 h cross-region); migration head and per-tenant counts match expectations; cross-tenant check passes; invoice totals match. |
 | T4 | Block the CDN/frontend origin and change DNS | Open sessions keep working; documented re-point procedure completes in the stated time. |
 | T5 | Stop workers for 30 min, then restart; inject poison messages | Dispatch unaffected; backlog drains; poison messages land in dead-letter; replay creates no duplicates. |
@@ -176,7 +176,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 | Phase | When | Includes | Rough cost class |
 | --- | --- | --- | --- |
 | **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls (code, planned); infrastructure as code; staging environment; runbooks §7; printed run sheet; idempotency for the three gap endpoints | Engineering time; minimal hosting |
-| **1. Minimum safe launch baseline** | First paying company | ≥2 app instances in ≥2 zones; managed PostgreSQL with standby + PITR (≥14 days); independent encrypted nightly backup in another region/account; CDN + managed DNS; external uptime monitoring and alerting to a phone; weekly automated restore test; drills T1–T3, T6, T8, T9 passed | Low-to-moderate monthly (database standby is the largest line) |
+| **1. Minimum safe launch baseline** | First paying company | ≥2 app instances in ≥2 zones; managed PostgreSQL with synchronous standby + PITR (≥14 days); independent encrypted nightly backup in another region/account; CDN + managed DNS; external uptime monitoring and alerting to a phone; weekly automated restore test; drills T1–T3, T6, T8, T9 passed | Low-to-moderate monthly (database standby is the largest line) |
 | **2. Before onboarding multiple companies** | Several companies | Outbox + durable workers with dead-letter; status page; secondary DNS; object storage with versioning; cross-region WAL/backup shipping (lower regional RPO); on-call rotation; quarterly drills; RLS (ADR-0007 phases 2+) | Moderate |
 | **3. Scale / regional resilience** | Evidence-driven (customer count, contracts, measured incidents) | Warm standby region with promotable replica; cross-region object replication; regular region-failover drills | Higher; justify with a written cost/benefit |
 
@@ -185,7 +185,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 - [ ] Owner has chosen the host and approved ADR-0009 and the §5 targets.
 - [ ] Production, staging and development are separate, with separate credentials.
 - [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head.
-- [ ] Managed PostgreSQL with automatic failover to another zone, deletion protection, PITR ≥14 days.
+- [ ] Managed PostgreSQL with a synchronous standby and automatic failover to another zone, deletion protection, PITR ≥14 days.
 - [ ] Independent encrypted backup in another region/account; weekly automated restore passing.
 - [ ] Secrets in a secret manager; none in the repo; rotation runbook written.
 - [ ] External uptime monitoring and alerting reach a named person by phone.
