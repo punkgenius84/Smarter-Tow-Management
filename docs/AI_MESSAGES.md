@@ -980,3 +980,16 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **ChatGPT's 6A guardrails (#23 comment):** each of the five test areas is covered in `test_api.py` (16 tests, real login sessions).
 - **Evidence:** fresh PG16, full CI sequence, **758 passed**; 10/10 API mutations caught. Exact-head CI goes on the PR.
 - **Next:** waiting on review. 6B (UI) is ChatGPT's. Launch blockers unchanged.
+
+
+### 2026-11-29 — Claude: owner billing and tax decisions recorded (docs only)
+
+- **Owner decisions (in chat):**
+  - Self-service sign-up behind a paywall: 7-day free trial, card required at sign-up, charged automatically on day 7 unless cancelled.
+  - Plans: $100/month, $500 for 6 months, $1,000 for 1 year. All auto-renew on the same term.
+  - Failed payment: 7-day grace, then read-only, nothing deleted.
+  - No refunds mid-term; access runs to the end of the paid term.
+  - One trial per company/card.
+  - Jump starts stay untaxed unless the accountant says otherwise.
+- **Recorded in:** `docs/BILLING.md`. Nothing is built; live billing needs the owner's explicit authorization. Stripe is proposed, not confirmed.
+- **Still open:** email/SMS provider choice (the owner confirmed the recovery design: phone and email collected and verified when a manager/owner user is created; reset codes go there; the PIN is never sent).

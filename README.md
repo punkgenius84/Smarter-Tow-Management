@@ -50,6 +50,7 @@ GitHub branches, pull requests, commits, issues, and CI are the shared source of
 - [Data model](docs/DATA_MODEL.md)
 - [Security](docs/SECURITY.md)
 - [Dispatch HTTP API](docs/API.md): request context, error contract, routes (step 6A; not production-ready)
+- [Subscription billing decisions](docs/BILLING.md): trial, plans, renewal, failed payments (decided, not built)
 - [Integrations](docs/INTEGRATIONS.md)
 - [Florida compliance research checklist](docs/FLORIDA_COMPLIANCE.md)
 
