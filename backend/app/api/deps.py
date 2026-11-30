@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Path, status
 from sqlalchemy.orm import Session
 
-from app import rate_limits
+from app import mfa, rate_limits
 from app.auth import AuthenticatedSession, get_authenticated_session, require_csrf
 from app.db import get_db
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
@@ -36,12 +36,17 @@ def _spend(db: Session, auth: AuthenticatedSession, kind: str, limit: int) -> No
 
 def _resolve(db: Session, auth: AuthenticatedSession, company_id: UUID) -> TenantContext:
     try:
-        return load_active_membership(db, user_id=auth.user.id, company_id=company_id)
+        tenant = load_active_membership(db, user_id=auth.user.id, company_id=company_id)
     except TenantAccessDenied as exc:
         # Same answer for an unknown company and one the user isn't an active member of.
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Company access denied."
         ) from exc
+    # ADR-0006 §9: company administrators need a verified second factor, on every request
+    # for a company they administer (any route, read or write). Others are unaffected.
+    if mfa.requires_mfa(db, tenant) and not mfa.session_satisfies_mfa(db, auth.session):
+        raise mfa.MfaRequired(enrolled=mfa.is_enrolled(db, auth.user.id))
+    return tenant
 
 
 def tenant_reader(

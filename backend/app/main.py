@@ -11,6 +11,7 @@ from app.api.routes_pricing import router as pricing_router
 from app.auth import router as auth_router
 from app.db import engine
 from app.db_roles import assert_safe_runtime_role
+from app.mfa_routes import router as mfa_router
 
 
 @asynccontextmanager
@@ -37,6 +38,7 @@ def health_check() -> dict[str, str]:
 
 
 app.include_router(auth_router)
+app.include_router(mfa_router)
 app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(pricing_router)

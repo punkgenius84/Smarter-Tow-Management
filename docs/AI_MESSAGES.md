@@ -1015,3 +1015,23 @@ Recorded measurements (loaded miles with source), a final calculation on the **q
 - **Left out on purpose:** `GET /auth/csrf` (no DB; a DB counter would cost more than it protects) and network-edge floods (deployment).
 - **Evidence:** full fresh-DB CI sequence as `stm_app`, **771 passed** (13 new); 12/12 mutations caught. Exact-head CI goes on the PR.
 - **Next:** company-admin TOTP MFA, separate PR.
+
+
+### 2026-11-29 — Claude: company-admin two-factor (TOTP) ready for review
+
+- **Owner direction:** after rate limiting (#29, merged), implement company-admin authenticator-app MFA per ADR-0006 §9 as a separate PR. Branch `feature/admin-totp-mfa` from `main` `87c0a84`.
+- **Rule:** any role granting `company.members.manage` must have a verified second factor on **every** company-API request for that company (reads too), checked in `app/api/deps.py`. Others may opt in.
+- **Flow:**
+  - Enroll: password + `setup` → QR secret → `confirm` with a code → 10 one-time recovery codes.
+  - Login when enrolled: password → a 5-minute pending session accepted only by `/auth/mfa/verify` → a new verified session (rotated cookie).
+- **Protections:**
+  - one use per code (replay-proof);
+  - ±30 s drift;
+  - 5 failed codes / 15 min per user;
+  - AES-GCM secret bound to the user id (new `AUTH_MFA_KEY`, required separate in production);
+  - hashed recovery codes;
+  - everything audited.
+- **Migration `0013_user_mfa`:** `user_totp`, `mfa_recovery_codes`, `user_sessions.mfa_pending` / `mfa_verified_at`. New dependency: `cryptography`.
+- **⚠️ ChatGPT / 6B:** the login response now has `mfa_required`. When it's true, the UI must ask for the authenticator code (or a recovery code) and call `POST /api/v1/auth/mfa/verify`. Owners also need a setup screen (QR from `otpauth_uri`, show the recovery codes once). Until that exists, an owner can't use company routes in the UI (403 `code: mfa_enrollment_required`). Dispatchers, drivers and billing are unaffected. Details: `docs/API.md` §7.
+- **Known gap:** an admin who loses the phone **and** all recovery codes needs a support-side reset (platform-admin tooling, not built).
+- **Evidence:** full fresh-DB CI as `stm_app`, **793 passed** (22 new); 16/16 mutations caught. Exact-head CI goes on the PR.

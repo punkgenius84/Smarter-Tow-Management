@@ -16,6 +16,7 @@ from app.authz import PermissionDenied
 from app.errors import NotFound
 from app.fleet import FleetError, FleetNotFound
 from app.jobs import JobConflict, JobError, JobNotFound, StatusChangeRejected
+from app.mfa import MfaError, MfaRequired
 from app.rate_limits import RateLimited
 from app.tenant import TenantAccessDenied
 
@@ -46,6 +47,9 @@ def install_error_handlers(app: FastAPI) -> None:
     async def invalid(_: Request, exc: Exception) -> JSONResponse:
         return _json(422, str(exc))
 
+    async def mfa_required(_: Request, exc: MfaRequired) -> JSONResponse:
+        return _json(403, str(exc), code=exc.code)
+
     async def rate_limited(_: Request, exc: RateLimited) -> JSONResponse:
         return JSONResponse(
             status_code=429,
@@ -63,3 +67,5 @@ def install_error_handlers(app: FastAPI) -> None:
     for cls in (JobError, FleetError):
         app.add_exception_handler(cls, invalid)
     app.add_exception_handler(RateLimited, rate_limited)
+    app.add_exception_handler(MfaRequired, mfa_required)
+    app.add_exception_handler(MfaError, invalid)
