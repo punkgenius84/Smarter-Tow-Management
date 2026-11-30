@@ -8,3 +8,5 @@
 .job-actions{margin:0 0 16px}.job-actions h3{font-size:14px;margin:18px 0 12px}.workflow-step{margin-top:18px;padding-top:15px;border-top:1px solid var(--line)}.success-note{padding:10px 12px;border:1px solid #276749;border-radius:9px;background:#102d27;color:#a7f3d0;font-size:13px}.job-row .text-button{display:block;margin-top:8px;font-size:11px;padding:4px 0}.workflow-step .form-grid{margin-top:12px}
 
 .estimate-total{font-size:14px;color:var(--muted);margin:16px 0}.estimate-total strong{color:#fff;font-size:20px;margin-left:8px}.job-actions .check-row{font-size:12px}
+
+.assignment-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.assignment-actions .primary,.assignment-actions .secondary{min-height:42px}
