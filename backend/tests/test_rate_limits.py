@@ -202,20 +202,24 @@ def test_no_session_is_401_not_429(http, db, shop) -> None:
 # ------------------------------------------------------------------ hardening (handoff on #23)
 
 
-def _parallel(n: int, fn) -> list:
-    """Run ``fn`` ``n`` times truly at once: each thread waits on a barrier, then calls."""
+def _parallel(db: Session, n: int, fn) -> list:
+    """Run ``fn(session)`` ``n`` times truly at once. Each worker gets its **own** Session on
+    the test's Engine (Sessions aren't thread-safe), then waits on a barrier so the database
+    operations race."""
     import threading
 
+    engine = _engine(db)
     barrier = threading.Barrier(n)
     results: list = [None] * n
 
     def run(i: int) -> None:
-        barrier.wait()
-        try:
-            fn()
-            results[i] = "ok"
-        except rate_limits.RateLimited:
-            results[i] = "limited"
+        with Session(bind=engine) as own:
+            barrier.wait()
+            try:
+                fn(own)
+                results[i] = "ok"
+            except rate_limits.RateLimited:
+                results[i] = "limited"
 
     threads = [threading.Thread(target=run, args=(i,)) for i in range(n)]
     for t in threads:
@@ -227,7 +231,7 @@ def _parallel(n: int, fn) -> list:
 
 def test_parallel_burst_cannot_exceed_a_request_budget(db) -> None:
     key = _fresh_key()
-    results = _parallel(20, lambda: rate_limits.hit(db, key, limit=5, window_seconds=60))
+    results = _parallel(db, 20, lambda own: rate_limits.hit(own, key, limit=5, window_seconds=60))
     assert results.count("ok") == 5 and results.count("limited") == 15
     assert _row(db, key).attempts == 5
 
@@ -236,7 +240,9 @@ def test_parallel_burst_cannot_exceed_a_failure_budget(db) -> None:
     """Twenty simultaneous credential attempts: exactly five get to check a credential."""
     key = _fresh_key()
     results = _parallel(
-        20, lambda: rate_limits.reserve_failure(db, key, max_failures=5, window_seconds=900)
+        db,
+        20,
+        lambda own: rate_limits.reserve_failure(own, key, max_failures=5, window_seconds=900),
     )
     assert results.count("ok") == 5 and results.count("limited") == 15
     assert _row(db, key) == (0, 5)  # five in flight, none of the refused left anything behind
