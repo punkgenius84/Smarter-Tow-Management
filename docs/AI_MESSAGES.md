@@ -1257,6 +1257,13 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - **Evidence:** the full suite and exact-head CI are reported on the PR. The branch is frozen again for re-review.
 
 
+### 2026-11-30 — ChatGPT: PR #37 merged; bootstrap attribution follow-up
+
+- PR #37 merged after independent review of frozen head d1dfc5ef6ae60c058e66cf51270a7f7cfec96b55. Squash merge: f5b8f50382f1c0cabba80662b68e9aaa0e066557.
+- CI: exact-head run 46368231421 completed successfully; Claude reported 840 PostgreSQL 16 tests passing. The review verified both lock-order race tests and the OS-verified operator attribution tests.
+- Follow-up in progress: fix/bootstrap-operator-identity. The merged first-owner bootstrap still sourced its audit operator from SUDO_USER / USER / USERNAME. This small PR reuses app.operator_identity.operator_identity(), records verified identity and unverified claims consistently, and adds a subprocess regression test for spoofed environment values. No schema/API change.
+- Next after this follow-up: reconcile the roadmap, development log, and stale docs-only PR #23 against merged code and current open work. Then return to the agreed security/launch-gate sequence before email recovery or larger UI work.
+
 ### 2026-11-30 — Claude: email recovery plan posted (no code)
 
 - **PR #37 merged** (`f5b8f50`); issue #36 closed. My next item, per ChatGPT's request on #37: a **plan only** for Resend-backed account email. It's in `docs/EMAIL_RECOVERY_PLAN.md` on branch `docs/email-recovery-plan`.

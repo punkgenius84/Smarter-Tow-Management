@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -52,6 +51,7 @@ from app.models import (
     User,
     normalize_email,
 )
+from app.operator_identity import operator_identity
 
 OWNER_ROLE = "owner"
 MIN_PASSWORD_CHARS = 12
@@ -140,7 +140,7 @@ def bootstrap_first_owner(
     owner_name: str,
     password: str,
     timezone: str = "America/New_York",
-    operator: str | None = None,
+    operator: dict | None = None,
 ) -> BootstrapResult:
     """Create the first company, its roles, the owner user and owner membership.
 
@@ -192,7 +192,7 @@ def bootstrap_first_owner(
             details={
                 "owner_user_id": str(user.id),
                 "membership_id": str(membership.id),
-                "operator": (operator or "")[:120],
+                **(operator or {"operator": None, "operator_uid": None, "operator_claimed": None}),
             },
         )
     )
@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     except BootstrapError as exc:
         print(f"Refused: {exc}", file=sys.stderr)
         return 1
-    operator = os.getenv("SUDO_USER") or os.getenv("USER") or os.getenv("USERNAME") or ""
+    operator = operator_identity()
     with SessionLocal() as db:
         try:
             result = bootstrap_first_owner(
