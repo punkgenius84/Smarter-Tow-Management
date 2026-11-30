@@ -21,6 +21,7 @@ export default function App() {
   const [companyId, setCompanyId] = useState("");
   const [error, setError] = useState("");
   const [retryAfter, setRetryAfter] = useState(0);
+  const [actionKeys, setActionKeys] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
   const [code, setCode] = useState("");
@@ -58,6 +59,26 @@ export default function App() {
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+
+  function actionKey(action: string): string {
+    const existing = actionKeys[action];
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    setActionKeys(current => current[action] ? current : { ...current, [action]: created });
+    return created;
+  }
+
+  function clearActionKey(action: string) {
+    setActionKeys(current => {
+      const next = { ...current };
+      delete next[action];
+      return next;
+    });
+  }
+
+  function clearRejectedActionKey(error: unknown, action: string) {
+    if (error instanceof ApiError && [400, 409, 422].includes(error.status)) clearActionKey(action);
+  }
 
   const reportError = useCallback((err: unknown) => {
     setError(explain(err));
@@ -218,16 +239,18 @@ export default function App() {
         if (vehicleWeight.trim()) vehicle.weight_lbs = Number(vehicleWeight);
         if (lowClearance) vehicle.low_clearance = lowClearance === "yes";
       }
+      const idempotencyKey = actionKey(`create-job:${companyId}`);
       const created = await api.createJob(companyId, csrf, {
         source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
         ...(Object.keys(vehicle).length ? { vehicle } : {})
-      });
+      }, idempotencyKey);
       setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      clearActionKey(`create-job:${companyId}`);
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
-    } catch (err) { reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -276,17 +299,20 @@ export default function App() {
     if (!companyId || !selectedDriverId || !selectedTruckId || retryAfter > 0) return;
     setBusy(true); setError(""); setJobActionMessage("");
     try {
-      const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, overrideReason);
+      const assignmentKey = `assignment:${job.id}`;
+      const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, actionKey(assignmentKey), overrideReason);
       if (assignment.state !== "active") {
         setJobActionMessage("Assignment added to the driver's queue. It will become dispatch-ready when the driver is free.");
         return;
       }
       const fresh = await api.job(companyId, job.id);
-      await api.changeStatus(companyId, csrf, fresh, "dispatched");
+      const dispatchKey = `status:${job.id}:dispatched`;
+      await api.changeStatus(companyId, csrf, fresh, "dispatched", actionKey(dispatchKey));
+      clearActionKey(dispatchKey);
       setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
       setJobs(await api.jobs(companyId));
       setOverrideReason("");
-    } catch (err) { reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, `assignment:${job.id}`); reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -308,7 +334,7 @@ export default function App() {
       await api.changeStatus(companyId, csrf, fresh, "dispatched");
       setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
       setJobs(await api.jobs(companyId));
-    } catch (err) { reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -343,9 +369,11 @@ export default function App() {
     if (!next || !companyId || retryAfter > 0) return;
     setBusy(true); setError("");
     try {
-      const updated = await api.changeStatus(companyId, csrf, job, next);
+      const statusKey = `status:${job.id}:${next}`;
+      const updated = await api.changeStatus(companyId, csrf, job, next, actionKey(statusKey));
+      clearActionKey(statusKey);
       setJobs(current => current.map(item => item.id === updated.id ? updated : item));
-    } catch (err) { reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, `status:${job.id}:${next}`); reportError(err); }
     finally { setBusy(false); }
   }
 
