@@ -1,9 +1,10 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
+import { DriverMeasurements } from "./DriverMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
@@ -86,6 +87,9 @@ export default function App() {
     if (patch.email !== undefined) setCustomerEmail(patch.email);
     if (patch.smsConsent !== undefined) setSmsConsent(patch.smsConsent);
   };
+  const loadMeasurements = useCallback((jobId: string) => api.measurements(companyId, jobId), [companyId]);
+  const recordOdometer = useCallback((jobId: string, body: { stage: OdometerStage; reading: string }) => api.recordOdometer(companyId, csrf, jobId, body), [companyId, csrf]);
+  const recordReport = useCallback((jobId: string, body: { kind: DriverReportKind; value: string }) => api.recordDriverReport(companyId, csrf, jobId, body), [companyId, csrf]);
   const loadPricing = useCallback(() => api.pricingHistory(companyId, selectedJobId), [companyId, selectedJobId]);
   const issueInvoice = useCallback((body: InvoiceRequest) => api.issueInvoice(companyId, csrf, selectedJobId, body), [companyId, csrf, selectedJobId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
@@ -630,6 +634,7 @@ export default function App() {
               {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}</p>}
               {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
               {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
+              <DriverMeasurements key={`${companyId}:${job.id}:${job.status}`} job={job} load={loadMeasurements} recordOdometer={recordOdometer} recordReport={recordReport} />
             </article>;
           })}
         </section> : <>
