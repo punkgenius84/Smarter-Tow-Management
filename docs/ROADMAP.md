@@ -117,6 +117,7 @@ Every integration requires verified access, documented terms/costs, data contrac
 ## Milestone 9 — Commercial readiness
 
 - Subscription plans and entitlements.
+  - **Decided, deferred (owner, 2026-11-29):** self-service sign-up behind a 7-day card-required trial; $100/month, $500/6 months, $1,000/year on Stripe (optional USDC). Terms are in [BILLING.md](BILLING.md); the accounts the owner opens are listed in [OWNER_SETUP.md](OWNER_SETUP.md). Not scheduled. Build only when the owner says to.
 - Company onboarding, trial/activation, suspension, and offboarding.
 - Tenant-aware exports and retention controls.
 - Backup/restore and disaster recovery.
