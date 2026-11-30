@@ -74,6 +74,7 @@ export const api = {
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
+  driverQueue: (companyId: string, driverId: string) => request<{ id: string; job_id: string; state: string }[]>(`/companies/${companyId}/drivers/${driverId}/queue`),
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string;
