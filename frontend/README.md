@@ -15,6 +15,8 @@ The browser client uses same-origin requests with the server-issued HttpOnly ses
 
 - Sign-in with pre-auth CSRF protection.
 - TOTP sign-in verification, including one-time recovery-code use.
+- Account security page for MFA status, recovery-code regeneration, and two-factor disable/re-enrollment.
+- Server-provided `Retry-After` countdowns for throttled requests; the client does not automatically retry.
 - Company-admin TOTP enrollment with an in-browser QR code and one-time recovery-code display.
 - Active company membership chooser (only companies returned by the authenticated API are shown).
 - Initial desktop dispatch overview and a phone-first assigned-job view.
