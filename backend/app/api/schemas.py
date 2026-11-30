@@ -208,6 +208,7 @@ class DutyIn(In):
 class DriverOut(Out):
     id: UUID
     membership_id: UUID
+    display_name: str
     license_class: str | None
     license_expires_on: date | None
     can_operate_light: bool
