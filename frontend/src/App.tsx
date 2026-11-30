@@ -82,6 +82,8 @@ export default function App() {
     catch (e) {
       const err = e as ApiError;
       if (err.status === 401) { setUser(null); setPendingMfa(false); setCsrf(""); }
+      if (err.code === "mfa_enrollment_required") { setPage("security"); setNotice("Company administrator access requires authenticator setup."); }
+      if (err.code === "mfa_verification_required") { setUser(null); setPendingMfa(false); setCsrf(""); setNotice("Please sign in again and complete two-factor verification."); }
       setError(err.message);
       return undefined;
     } finally { setBusy(false); }
