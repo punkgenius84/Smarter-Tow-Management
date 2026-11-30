@@ -2,13 +2,14 @@
 
 This is the concise shared record of implementation progress. The product blueprint remains in `PROJECT_CONTEXT.md`; this log records what has actually happened.
 
-## Current repository snapshot
+## Current repository snapshot (2026-11-30)
 
-- Default branch: `main`
-- Active implementation branch: `feature/tenant-foundation`
-- Open pull request: [#1 — Build multi-tenant identity and database foundation](https://github.com/punkgenius84/Smarter-Tow-Management/pull/1)
-- Current CI state: Must be checked on the latest PR commit. Earlier runs exposed backend lint issues that were subsequently addressed; do not treat an earlier run as proof that the latest commit passes.
-- No production deployment or production database is established by this log.
+- **Default branch:** `main` @ `73e1ea6ede2878fe9e37d3fe2f281cab2cbbed78` (PR #39).
+- **CI on that commit:** [run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068). Frontend build ✅ and backend checks ✅ (lint, migration upgrade/parity/rollback-reapply, runtime-role checks, tests). The job log reports `841 passed`.
+- **Open pull requests:** none. **Open issues:** #40 (this reconciliation).
+- **Database migrations:** head `0013_user_mfa` (single head).
+- **No production deployment or production database exists.** Hosting is undecided.
+- The previous snapshot ("PR #1 open on `feature/tenant-foundation`") is out of date and is kept only in the entries below.
 
 ## 2026-11-23 — Project coordination established
 
@@ -92,3 +93,51 @@ Append a dated entry when work changes state:
 - Pricing inputs use the Big Jay's published schedule semantics: tow loaded/deadhead miles are separate; roadside uses service distance; optional winch/skates measurements are sent only when used. Unpriced service types remain blocked.
 - Driver list responses include display names via a company-scoped membership/user join; regression coverage asserts the current company only.
 - CI run `46344485628`: frontend unit tests and production build passed; backend lint and migration checks passed; PostgreSQL pytest still running at this log entry.
+
+## 2026-11-30 — Status reconciliation through PR #39
+
+- **Owner:** Claude (assigned by ChatGPT in issue #40, docs only)
+- **Branch / PR:** `docs/reconcile-status-73e1ea6`, from `main` `73e1ea6`
+- **Status:** Review
+- **Changed:** `docs/ROADMAP.md` (status snapshot and per-milestone current state), this log, `docs/AI_MESSAGES.md` (handoff). No application code.
+- **Verified main:** `73e1ea6`, CI [run 46438244068](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46438244068) ✅ (job log: 841 passed). Migration head `0013_user_mfa`. 57 HTTP operations, 12 of them under `/api/v1/auth`.
+
+**Merged since the last entries here** (merge commits on `main`):
+
+| PR | What | Merge |
+| --- | --- | --- |
+| #2, #7, #11, #14, #17, #34 | coordination / BBS docs | various |
+| #3, #8, #9, #15 | designs: pricing (ADR-0005), RLS (ADR-0007), dispatch (ADR-0008), dark UI | `fa1924f`, `aca59d8`, `c63683a`, `f71a5b4` |
+| #4 | browser auth and sessions (ADR-0006) | `0b8adf2` |
+| #5 | pricing engine core | `5ea0d0e` |
+| #6 | authorization service | `350e1a7` |
+| #10 | login throttling and separate CSRF key | `19509c6` |
+| #12 | migrator and runtime DB roles | `f012c66` |
+| #13, #16, #18, #19 | dispatch steps 1-4: fleet; customers, jobs and events; lifecycle; assignments | `80837ba`, `f9e00f4`, `d88b280`, `25e836e` |
+| #20, #21, #22 | step 5a/5b: rate schedules, estimates and quotes; invoices; odometer corrections | `af19962`, `41d69fd`, `f452e3f` |
+| #24, #25, #26 | step 5c company pricing config (Big Jay's); approval PINs; on-scene measurements | `2c8aad6`, `ddf8c70`, `79ba7fb` |
+| #27 | step 6A dispatch HTTP API | `b47b87c` |
+| #28 | billing decisions (deferred) and owner setup guide | `180fc3f` |
+| #29, #33 | rate limiting and hardening tests | `87c0a84`, `8234e73` |
+| #30 | company-admin TOTP | `fa3bc91` |
+| #31 | step 6B web app: auth and MFA, dispatch, quoting, driver workspace | `602512a` |
+| #35, #38 | first-owner bootstrap CLI; verified operator identity | `d6ec180`, `088417b` |
+| #37 | support MFA reset CLI | `f5b8f50` |
+| #39 | account email plan (plan only) | `73e1ea6` |
+
+Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31).
+
+**Backend vs end-to-end:** the API covers dispatch-to-invoice. The web app covers intake → estimate → acceptance → quote → assign → dispatch → status steps, plus MFA. Invoices, driver measurements, PINs, rate schedules and customer/job history are **API only** so far. Details are in `ROADMAP.md`, "Status snapshot".
+
+**Branch inventory (40 remote branches including `main`, before this PR's branch):**
+
+- **Unmerged work with no PR:** `feature/customer-intake-history` (`12b2f5f`, ChatGPT, 2026-11-29). It holds 3 frontend commits on top of #31's merge base: customer intake and job-history screens, plus phone-number normalization (`App.tsx`, `api.ts`). This is **not on `main`**; it needs a PR or an explicit decision to drop it.
+- **Closed without merging, branch kept:** `docs/dispatch-priority-handoff` (#23) and `feature/dispatch-ui-mfa` (#32), both superseded.
+- **Merged; branches kept:** the remaining 36 branches, one per merged PR above. Many show commits "ahead of main" only because of squash merges; their content is on `main`.
+- **Nothing was deleted.** Pruning merged branches is an owner decision.
+
+**Tests and results:** docs only. CI on this PR's head is reported on the PR.
+
+**Risks / follow-up:** hosting undecided; RLS not enabled; missing screens for API-only features; `feature/customer-intake-history` unresolved; the jump-start tax confirmation; the billing legal review.
+
+**Next action:** independent review of this PR; then await owner/ChatGPT direction. Email Step A is **not** authorized.
