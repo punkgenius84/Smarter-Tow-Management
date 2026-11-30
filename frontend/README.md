@@ -17,6 +17,6 @@ Configure `VITE_API_BASE_URL` to the backend origin when the frontend and API ar
 
 Important current limitations:
 - The API does not yet expose a list of the signed-in user's company memberships, so this first pass asks the user for a company UUID. The server still validates membership on every request; knowing an ID grants no access.
-- Authenticator setup currently shows the manual setup key and provisioning URI; a locally rendered QR code is still to be added. Do not send the TOTP provisioning URI to a third-party QR service.
+- Authenticator setup renders its QR code locally in the browser using the `qrcode` package; the provisioning URI is not sent to a third-party QR service.
 - Dispatch assignment controls, pricing/quote workflows, and full lifecycle-specific action filtering are not complete. The UI delegates all authorization and transition validation to the API and displays server rejections rather than pretending an action succeeded.
 - This first pass has not yet been run through the frontend build/test workflow; CI is required before merge.
