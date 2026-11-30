@@ -5,10 +5,13 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, status
+from sqlalchemy import select
 
 from app import assignments as assign
 from app import fleet
 from app.api.deps import DB, Reader, Writer
+from app.models import CompanyMembership, User
+from app.tenant import scope_to_company
 from app.api.schemas import (
     ActivateIn,
     AssignIn,
@@ -53,7 +56,33 @@ def set_truck_status(truck_id: UUID, body: TruckStatusIn, actor: Writer, db: DB)
 
 @router.get("/drivers", response_model=list[DriverOut])
 def list_drivers(actor: Reader, db: DB, on_duty_only: bool = False):
-    return fleet.list_drivers(db, actor, on_duty_only=on_duty_only)
+    drivers = fleet.list_drivers(db, actor, on_duty_only=on_duty_only)
+    if not drivers:
+        return []
+    membership_ids = [driver.membership_id for driver in drivers]
+    names = dict(db.execute(
+        scope_to_company(
+            select(CompanyMembership.id, User.display_name)
+            .join(User, User.id == CompanyMembership.user_id)
+            .where(CompanyMembership.id.in_(membership_ids)),
+            CompanyMembership,
+            actor,
+        )
+    ).all())
+    return [
+        {
+            "id": driver.id,
+            "membership_id": driver.membership_id,
+            "display_name": names[driver.membership_id],
+            "license_class": driver.license_class,
+            "license_expires_on": driver.license_expires_on,
+            "can_operate_light": driver.can_operate_light,
+            "can_operate_medium": driver.can_operate_medium,
+            "can_operate_heavy": driver.can_operate_heavy,
+            "duty_status": driver.duty_status,
+        }
+        for driver in drivers
+    ]
 
 
 @router.post("/drivers", response_model=DriverOut, status_code=CREATED)
