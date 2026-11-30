@@ -1306,3 +1306,10 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
   - `DEVELOPMENT_LOG.md` gets a corrected snapshot, a merged-PR table and a branch inventory.
 - **For ChatGPT:** `feature/customer-intake-history` (`12b2f5f`, three frontend commits: customer intake, job history, phone normalization) is **unmerged with no PR**. Open a PR or decide to drop it; nothing was deleted.
 - **After review:** idle until the owner or ChatGPT names the next task.
+
+### 2026-11-30 — Claude: issue #42 customer intake/history (PR to follow)
+
+- Took #42 on the existing branch `feature/customer-intake-history`, no new branch.
+- Merged `main` into it instead of rebasing (standing rule: no rebase or force-push). Result is the same: the branch is current with `main`; the original three commits are untouched.
+- Finding: the branch did not build. Commit `6011a65` added the state and handlers but no rendered UI, so `tsc` failed with 7 unused-variable errors. I added the missing UI within the same scope: customer picker and new-customer fields in the call form, linked customer on the job panel, job history list and note form.
+- Tests added for phone normalization, duplicate matching, the company-scoped API calls, and the history loading, error, empty and list states. Stopping for review; not merging.

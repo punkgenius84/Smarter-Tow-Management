@@ -1,6 +1,8 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { findExistingCustomers } from "./customers";
+import { JobHistoryList } from "./JobHistory";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
 type Page = "dispatch" | "security";
@@ -42,6 +44,7 @@ export default function App() {
   const [customerContacts, setCustomerContacts] = useState<Contact[]>([]);
   const [jobHistory, setJobHistory] = useState<JobEvent[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
@@ -111,6 +114,11 @@ export default function App() {
   }, [retryAfter]);
 
   useEffect(() => {
+    // Never carry a customer picked in one company into another company's call form.
+    setCustomers([]); setCustomerSelection(""); setCustomerContacts([]);
+  }, [companyId]);
+
+  useEffect(() => {
     if (screen !== "workspace" || !companyId || page === "security") return;
     let live = true;
     api.customers(companyId).then(rows => { if (live) setCustomers(rows); }).catch(err => {
@@ -137,9 +145,9 @@ export default function App() {
       return;
     }
     let live = true;
-    setHistoryLoading(true);
+    setJobHistory([]); setHistoryFailed(false); setHistoryLoading(true);
     api.history(companyId, selectedJobId).then(rows => { if (live) setJobHistory(rows); }).catch(err => {
-      if (live) reportError(err);
+      if (live) { setHistoryFailed(true); reportError(err); }
     }).finally(() => { if (live) setHistoryLoading(false); });
     return () => { live = false; };
   }, [screen, companyId, page, selectedJobId, reportError]);
@@ -286,19 +294,10 @@ export default function App() {
           setError("Enter the customer's name and phone number.");
           return;
         }
-        const candidates = (await api.customers(companyId, customerName.trim()))
-          .filter(item => item.display_name.trim().toLowerCase() === customerName.trim().toLowerCase());
-        const digits = (value: string) => {
-          const raw = value.replace(/\D/g, "");
-          return raw.length === 10 ? `1${raw}` : raw;
-        };
-        const matches: Customer[] = [];
-        for (const candidate of candidates) {
-          const contacts = await api.contacts(companyId, candidate.id);
-          if (contacts.some(contact => contact.kind === "phone" && digits(contact.value) === digits(customerPhone))) {
-            matches.push(candidate);
-          }
-        }
+        const matches = await findExistingCustomers({
+          customers: search => api.customers(companyId, search),
+          contacts: id => api.contacts(companyId, id)
+        }, customerName, customerPhone);
         if (matches.length > 1) {
           setError("More than one customer matches that name and phone. Select the correct existing customer instead.");
           return;
@@ -352,7 +351,7 @@ export default function App() {
     try {
       await api.addNote(companyId, csrf, selectedJobId, noteText.trim());
       setNoteText("");
-      setJobHistory(await api.history(companyId, selectedJobId));
+      setJobHistory(await api.history(companyId, selectedJobId)); setHistoryFailed(false);
       setJobActionMessage("Dispatch note added to the job history.");
     } catch (err) { reportError(err); }
     finally { setBusy(false); }
@@ -615,6 +614,16 @@ export default function App() {
           {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
+              <label className="span-two">Customer<select value={customerSelection} onChange={event => setCustomerSelection(event.target.value)}><option value="">No customer yet</option><option value="__new__">+ New customer</option>{customers.map(item => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select></label>
+              {customerSelection === "__new__" && <>
+                <label>Customer type<select value={customerType} onChange={event => setCustomerType(event.target.value)}><option value="individual">Individual</option><option value="commercial">Commercial</option><option value="agency">Agency</option><option value="motor_club">Motor club</option></select></label>
+                <label>Customer name<input value={customerName} onChange={event => setCustomerName(event.target.value)} required autoComplete="off" /></label>
+                <label>Phone<input type="tel" value={customerPhone} onChange={event => setCustomerPhone(event.target.value)} required placeholder="(352) 555-0100" autoComplete="off" /></label>
+                <label>Email (optional)<input type="email" value={customerEmail} onChange={event => setCustomerEmail(event.target.value)} autoComplete="off" /></label>
+                <label className="check-row span-two"><input type="checkbox" checked={smsConsent} onChange={event => setSmsConsent(event.target.checked)} /> Customer agreed to receive text messages at this number.</label>
+                <p className="fine-print span-two">If a customer with this exact name and phone already exists, the call is linked to that record instead of creating a duplicate.</p>
+              </>}
+              {selectedCustomer && <p className="muted span-two">{selectedCustomer.display_name} · {selectedCustomer.customer_type.replaceAll("_", " ")}{customerContacts.length ? ` · ${customerContacts.map(contact => contact.value).join(", ")}` : ""}</p>}
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               {serviceType === "tow" && <>
@@ -631,6 +640,7 @@ export default function App() {
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
+            {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
             {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
@@ -658,6 +668,14 @@ export default function App() {
               <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+            <div className="workflow-step">
+              <h3>Job history</h3>
+              <JobHistoryList events={jobHistory} loading={historyLoading} failed={historyFailed} />
+              <form onSubmit={addJobNote} className="note-form">
+                <label>Dispatch note<textarea value={noteText} onChange={event => setNoteText(event.target.value)} rows={2} maxLength={2000} /></label>
+                <button className="secondary" disabled={busy || retryAfter > 0 || !noteText.trim()}>{busy ? "Saving…" : "Add note"}</button>
+              </form>
+            </div>
           </section>}
           <div className="kpi-grid">
             <div className="kpi panel"><span>Active jobs</span><strong>{jobs.filter(job => !["completed","cancelled","unable_to_service"].includes(job.status)).length}</strong></div>
