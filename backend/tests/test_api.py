@@ -151,6 +151,18 @@ def test_authenticated_user_lists_only_active_companies(http, db, shop) -> None:
     assert str(other.company.id) not in {row["company_id"] for row in companies}
 
 
+def test_driver_list_includes_names_within_the_selected_company(http, db, shop) -> None:
+    other = Shop(db, "b-towing")
+    owner = sign_in(db, shop.owner)
+    response = owner.get("/drivers")
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    expected = {str(driver.id): db.get(User, actor.user_id).display_name
+                for driver, actor in zip(shop.drivers, shop.driver_ctx, strict=True)}
+    assert {row["id"]: row["display_name"] for row in rows} == expected
+    assert not ({str(driver.id) for driver in other.drivers} & {row["id"] for row in rows})
+
+
 # ------------------------------------------------------------------ the security layers
 
 
