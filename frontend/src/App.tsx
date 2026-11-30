@@ -174,7 +174,7 @@ export default function App() {
 
   async function chooseCompany(id: string) {
     setCompanyId(id); localStorage.setItem("stm.company_id", id);
-    setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId("");
+    setJobs([]); setDrivers([]); setTrucks([]); setSelectedJobId(""); setPendingEstimate(null); setCustomerAccepted(false);
   }
 
   async function createCall(event: FormEvent<HTMLFormElement>) {
@@ -187,7 +187,7 @@ export default function App() {
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {})
       });
       setNewCallOpen(false); setPickup(""); setDestination(""); setPickupNotes("");
-      setSelectedJobId(created.id);
+      setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { setError(explain(err)); }
     finally { setBusy(false); }
@@ -195,6 +195,10 @@ export default function App() {
 
   async function createEstimate(job: Job) {
     if (!companyId) return;
+    if (!["tow", "jump_start", "lockout", "tire_change"].includes(job.service_type)) {
+      setError("This service does not have an active company rate schedule yet.");
+      return;
+    }
     setBusy(true); setError(""); setJobActionMessage("");
     try {
       const body = job.service_type === "tow"
@@ -366,15 +370,16 @@ export default function App() {
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
-            {selectedJob.status === "new" && <div className="workflow-step">
+            {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
+            {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
               <h3>1. Prepare and accept the customer quote</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
-                <label>Estimated loaded miles<input inputMode="decimal" value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
-                <label>Estimated deadhead return miles<input inputMode="decimal" value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
-                <label>Winch feet (0 if none)<input inputMode="decimal" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
+                <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
+                <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
+                <label>Winch feet (0 if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
                 <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)}><option value="0">No</option><option value="1">Yes</option></select></label>
               </div> : <div className="form-grid">
-                <label>Distance from shop (miles)<input inputMode="decimal" value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
+                <label>Distance from shop (miles)<input type="number" min="0" step="any" required value={serviceDistanceMiles} onChange={event => setServiceDistanceMiles(event.target.value)} /></label>
               </div>}
               <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
               <button className="primary" disabled={busy} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
