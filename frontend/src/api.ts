@@ -50,6 +50,12 @@ export type JobEvent = { id: string; seq: number; event_type: string; from_statu
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
 export type Truck = { id: string; unit_number: string; truck_class: string; body_type: string; status: string };
 export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
+export type PricingLine = { code: string; amount_minor: number; explain?: string };
+export type PricingDocument = Snapshot & {
+  source_snapshot_id: string | null; created_at: string;
+  payload?: { lines?: PricingLine[]; totals?: { subtotal_minor?: number; adjustments_minor?: number; total_minor?: number } };
+};
+export type InvoiceRequest = { expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate" };
 
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
@@ -108,6 +114,11 @@ export const api = {
     request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/quote`, {
       method: "POST", body: { estimate_id: estimateId, expected_version: version }, csrf
     }),
+  pricingHistory: (companyId: string, jobId: string) =>
+    request<PricingDocument[]>(`/companies/${companyId}/jobs/${jobId}/pricing`),
+  // No discount field: discounts need a manager/owner PIN approval flow that the web app doesn't have yet.
+  issueInvoice: (companyId: string, csrf: string, jobId: string, body: InvoiceRequest) =>
+    request<PricingDocument>(`/companies/${companyId}/jobs/${jobId}/invoice`, { method: "POST", body, csrf }),
   assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {

@@ -1,8 +1,10 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
+import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, MfaStatus, nextDriverStatus, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { JobHistoryList } from "./JobHistory";
+import { InvoicePanel } from "./InvoicePanel";
+import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
@@ -84,6 +86,8 @@ export default function App() {
     if (patch.email !== undefined) setCustomerEmail(patch.email);
     if (patch.smsConsent !== undefined) setSmsConsent(patch.smsConsent);
   };
+  const loadPricing = useCallback(() => api.pricingHistory(companyId, selectedJobId), [companyId, selectedJobId]);
+  const issueInvoice = useCallback((body: InvoiceRequest) => api.issueInvoice(companyId, csrf, selectedJobId, body), [companyId, csrf, selectedJobId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
   const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
@@ -118,6 +122,9 @@ export default function App() {
       }
     }
   }, []);
+  const refreshJobs = useCallback(async () => {
+    try { setJobs(await api.jobs(companyId)); } catch (err) { reportError(err); }
+  }, [companyId, reportError]);
 
   useEffect(() => {
     if (retryAfter <= 0) return;
@@ -661,7 +668,7 @@ export default function App() {
               </div>}
               <p className="fine-print">These are dispatcher-entered estimate measurements, not final billing readings. The accepted quote is snapshotted by the pricing API.</p>
               <button className="primary" disabled={busy || retryAfter > 0 || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
-              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{new Intl.NumberFormat("en-US", { style: "currency", currency: pendingEstimate.currency }).format(pendingEstimate.total_minor / 100)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || retryAfter > 0 || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
+              {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{formatMoney(pendingEstimate.total_minor, pendingEstimate.currency)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || retryAfter > 0 || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
             </div>}
             {selectedJob.status === "quoted" && <div className="workflow-step">
               <h3>2. Assign a qualified driver and truck</h3>
@@ -674,6 +681,7 @@ export default function App() {
               <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+            <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} />
             <div className="workflow-step">
               <h3>Job history</h3>
               <JobHistoryList events={jobHistory} loading={historyLoading} failed={historyFailed} />
