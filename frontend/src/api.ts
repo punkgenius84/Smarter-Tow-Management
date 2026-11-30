@@ -1,0 +1,126 @@
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  retryAfterSeconds: number;
+
+  constructor(message: string, status: number, code?: string, retryAfterSeconds = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+async function request<T>(path: string, options: {
+  method?: string;
+  body?: unknown;
+  csrf?: string;
+} = {}): Promise<T> {
+  const headers = new Headers();
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  if (options.csrf) headers.set("X-CSRF-Token", options.csrf);
+  const response = await fetch(`/api/v1${path}`, {
+    method: options.method ?? "GET",
+    credentials: "include",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body)
+  });
+  if (response.status === 204) return undefined as T;
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) {
+    const detail = payload.detail ?? (Array.isArray(payload.problems) ? payload.problems.join("; ") : `Request failed (${response.status})`);
+    const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+    throw new ApiError(String(detail), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
+  }
+  return payload as T;
+}
+
+export type User = { user_id: string; email: string; csrf_token: string };
+export type Company = { company_id: string; membership_id: string; name: string; timezone: string };
+export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
+export type Job = {
+  id: string; number: number; version: number; source: string; service_type: string;
+  status: string; urgency: string | null; pickup_address: string; pickup_notes: string | null;
+  destination_address: string | null; destination_notes: string | null; created_at: string;
+};
+export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
+export type Truck = { id: string; unit_number: string; truck_class: string; body_type: string; status: string };
+export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
+
+export const api = {
+  preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
+  loginWithPreAuth: async (email: string, password: string, token: string) => {
+    const response = await fetch("/api/v1/auth/login", {
+      method: "POST", credentials: "include",
+      headers: { "Content-Type": "application/json", "X-Pre-Auth-CSRF": token },
+      body: JSON.stringify({ email, password })
+    });
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    if (!response.ok) {
+      const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+      throw new ApiError(String(payload.detail ?? "Sign in failed."), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
+    }
+    return payload as { csrf_token: string; user_id: string; email: string; mfa_required: boolean };
+  },
+  me: () => request<User>("/auth/me"),
+  companies: () => request<Company[]>("/auth/companies"),
+  mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
+  verifyMfa: (csrf: string, body: { code?: string; recovery_code?: string }) =>
+    request<{ csrf_token: string; user_id: string; email: string }>("/auth/mfa/verify", { method: "POST", body, csrf }),
+  beginMfa: (csrf: string, current_password: string) =>
+    request<{ secret: string; otpauth_uri: string }>("/auth/mfa/totp/setup", { method: "POST", body: { current_password }, csrf }),
+  confirmMfa: (csrf: string, code: string) =>
+    request<{ recovery_codes: string[] }>("/auth/mfa/totp/confirm", { method: "POST", body: { code }, csrf }),
+  regenerateRecoveryCodes: (csrf: string, code: string) =>
+    request<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes", { method: "POST", body: { code }, csrf }),
+  disableMfa: (csrf: string, current_password: string, code: string) =>
+    request<void>("/auth/mfa/totp/disable", { method: "POST", body: { current_password, code }, csrf }),
+  logout: (csrf: string) => request<void>("/auth/logout", { method: "POST", csrf }),
+  jobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/jobs?limit=200`),
+  job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
+  myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
+  drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
+  trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
+  driverQueue: (companyId: string, driverId: string) => request<{ id: string; job_id: string; state: string }[]>(`/companies/${companyId}/drivers/${driverId}/queue`),
+  createJob: (companyId: string, csrf: string, body: {
+    source: string; service_type: string; pickup_address: string;
+    destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>;
+  }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
+  estimate: (companyId: string, csrf: string, jobId: string, body: {
+    loaded_miles?: string;
+    loaded_miles_source?: string;
+    measurements: Record<string, { value: string; source: string }>;
+  }) => request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/estimates`, { method: "POST", body, csrf }),
+  acceptQuote: (companyId: string, csrf: string, jobId: string, estimateId: string, version: number) =>
+    request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/quote`, {
+      method: "POST", body: { estimate_id: estimateId, expected_version: version }, csrf
+    }),
+  assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
+    request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
+      method: "POST", body: {
+        driver_id: driverId, truck_id: truckId,
+        ...(overrideReason?.trim() ? { override_reason: overrideReason.trim() } : {}),
+        idempotency_key: idempotencyKey
+      }, csrf
+    }),
+  changeStatus: (companyId: string, csrf: string, job: Job, to_status: string, idempotencyKey: string) =>
+    request<Job>(`/companies/${companyId}/jobs/${job.id}/status`, {
+      method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: idempotencyKey }
+    })
+};
+
+export function nextDriverStatus(job: Job): string | null {
+  const common: Record<string, string> = {
+    dispatched: "accepted",
+    accepted: "en_route",
+    en_route: "on_scene"
+  };
+  if (common[job.status]) return common[job.status];
+  const towing = ["tow", "transport", "accident_recovery"].includes(job.service_type);
+  if (job.status === "on_scene") return towing ? "loaded" : "completed";
+  if (job.status === "loaded") return "en_route_to_dest";
+  if (job.status === "en_route_to_dest") return "at_dest";
+  if (job.status === "at_dest") return "completed";
+  return null;
+}
