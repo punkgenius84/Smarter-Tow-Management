@@ -196,7 +196,7 @@ export default function App() {
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
         ...(Object.keys(vehicle).length ? { vehicle } : {})
       });
-      setNewCallOpen(false); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { setError(explain(err)); }
