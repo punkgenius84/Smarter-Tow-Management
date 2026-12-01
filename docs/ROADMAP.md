@@ -28,20 +28,21 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
 | Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build yet | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
-| Dispatch continuity, redundancy, disaster recovery | **Plan only** (targets proposed, nothing deployed or tested) | #50 (`docs/RELIABILITY.md`, ADR-0009) |
+| Dispatch continuity, redundancy, disaster recovery | **Plan approved** (RPO/RTO targets and vendor-neutral hosting criteria approved 2026-12-01; nothing deployed or tested) | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
 
 **Launch gates (still open):**
 
-- **Hosting and deployment are undecided.** No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
-- **Dispatch continuity / disaster recovery:** plan only (`docs/RELIABILITY.md`, ADR-0009 proposed). The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
+- **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral hosting requirements on 2026-12-01, but has not selected a provider. No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
+- **Dispatch continuity / disaster recovery:** the plan, RPO/RTO targets, and vendor-neutral hosting criteria are owner-approved (`docs/RELIABILITY.md`, ADR-0009); implementation and deployment remain outstanding. The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
+- **Duplicate prevention is a mandatory pre-launch gate:** implement and test idempotency for `send_estimate`, `create_customer`, and `add_job_note` (issue #52).
 - **Account email is plan-only:** password reset, PIN recovery and security notices.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
 - **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
 
-**Next:** awaiting owner/ChatGPT direction. The email plan's Step A is **not yet authorized**.
+**Next:** implement issue #52 (the owner has authorized this pre-launch data-integrity work). Hosting-provider selection, production deployment, and email plan Step A remain **not yet authorized**.
 
 ## Milestone 0 — Repository and engineering foundation
 
