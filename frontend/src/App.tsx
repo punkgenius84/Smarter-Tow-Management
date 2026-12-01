@@ -3,6 +3,8 @@ import QRCode from "qrcode";
 import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
+import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
+import { PaperCallFields } from "./PaperCallFields";
 import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
@@ -31,6 +33,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [retryAfter, setRetryAfter] = useState(0);
   const [actionKeys, setActionKeys] = useState<Record<string, string>>({});
+  const [paperCall, setPaperCall] = useState<PaperCallDraft>(emptyPaperCall);
   const [busy, setBusy] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
   const [code, setCode] = useState("");
@@ -316,6 +319,8 @@ export default function App() {
 
   async function createCall(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!companyId || retryAfter > 0) return;
+    const paper = paperCallFields(paperCall);
+    if ("error" in paper) { setError(paper.error); return; }
     setBusy(true); setError("");
     try {
       let customerId = customerSelection && customerSelection !== NEW_CUSTOMER ? customerSelection : "";
@@ -365,11 +370,14 @@ export default function App() {
         ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
-        ...(Object.keys(vehicle).length ? { vehicle } : {})
+        ...(Object.keys(vehicle).length ? { vehicle } : {}),
+        ...paper.fields
       }, idempotencyKey);
       setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
+      setPaperCall(emptyPaperCall);
       clearActionKey(`create-job:${companyId}`);
+      if (created.paper_ref) setJobActionMessage(`Paper call ${created.paper_ref} entered as job #${created.number}. Write #${created.number} next to it on the run sheet.`);
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
       setJobs(await api.jobs(companyId));
     } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
@@ -663,6 +671,7 @@ export default function App() {
             <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
               <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
+              <PaperCallFields draft={paperCall} onChange={patch => setPaperCall(current => ({ ...current, ...patch }))} />
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
               {serviceType === "tow" && <>
@@ -727,7 +736,7 @@ export default function App() {
             <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
               {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
                 <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
-                <time>{new Date(job.created_at).toLocaleString()}</time>
+                <div className="job-times"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString()}</time>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</div>
               </article>)}</div>}
             </section>
             <section className="panel map-panel"><p className="eyebrow">FLEET VIEW</p><h2>Map unavailable</h2><p className="muted">No map or live GPS provider is connected yet. Dispatch data remains available in the job queue.</p><div className="map-placeholder">Location integrations not configured</div></section>
