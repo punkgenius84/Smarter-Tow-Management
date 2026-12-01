@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-11-30, `main` @ `6d6eaa5`)
+## Status snapshot (2026-11-30, `main` @ `8aea660`)
 
-Verified against merged PRs and the code on `main`. Rows updated for #43, #46 and #47 (all merged with exact-head CI green); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
+Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #47 and #49 (all merged with exact-head CI green; CI on `main` @ `8aea660`: [run 46495588917](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46495588917), frontend build ✅ and backend checks ✅); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -95,8 +95,8 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46 an
 **Current state (2026-11-30):**
 
 - **Backend/API:** the full dispatch-to-invoice path works end to end over HTTP, with immutable pricing snapshots (#13-#27).
-- **Web app:** covers intake → estimate → customer acceptance → quote → assign → dispatch → status steps (#31).
-- **No screens yet:** issuing invoices, managing rate schedules, and customer/job history. The exit criterion is therefore met **at the API level only**.
+- **Web app:** covers the whole path: call intake with customer pick/create, customer directory and job history/notes (#43); estimate → customer acceptance → quote → assign → dispatch → status steps (#31); pricing history and invoice issuing (#46); rate-schedule viewing, one-rule revision and PIN-approved publishing (#49). The exit criterion is met **end to end in the web app**, though not in production (no deployment yet; see *Launch gates*).
+- **Remaining limitations:** creating a rate schedule from scratch is API/CLI only; there is no approver picker (publishing uses the signed-in approver because no API lists approvers); discounts with PIN approval, odometer corrections and dispatcher on-behalf measurements are API only; `send_estimate`, `create_customer` and `add_job_note` lack idempotency keys (a launch requirement in `RELIABILITY.md` §9).
 
 ## Milestone 3 — Driver experience
 
