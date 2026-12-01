@@ -377,6 +377,49 @@ def test_idempotent_job_intake_over_http(http, db, shop) -> None:
     assert reused.status_code == 409  # same key, different request
 
 
+def test_paper_back_entry_over_http(http, db, shop) -> None:
+    """Issue #55: a paper call keeps its received time; it can be entered only once."""
+    from datetime import UTC, datetime, timedelta
+
+    disp = sign_in(db, shop.disp)
+    received = (datetime.now(UTC) - timedelta(hours=3)).replace(microsecond=0)
+    body = {
+        "source": "phone",
+        "service_type": "lockout",
+        "pickup_address": "5 Outage Ave",
+        "received_at": received.isoformat(),
+        "paper_ref": "2026-12-01 A-07",
+        "idempotency_key": "paper-http-0001",
+    }
+    first = disp.post("/jobs", body)
+    assert first.status_code == 201, first.json()
+    job = first.json()
+    assert datetime.fromisoformat(job["received_at"]) == received
+    assert datetime.fromisoformat(job["created_at"]) > received
+    assert job["paper_ref"] == "2026-12-01 A-07"
+    assert disp.post("/jobs", body).json()["id"] == job["id"]  # retry replays
+
+    dup = disp.post("/jobs", {**body, "idempotency_key": "paper-http-0002"})
+    assert dup.status_code == 409
+    assert f"already entered as job #{job['number']}" in dup.json()["detail"]
+
+    naive = disp.post("/jobs", {**body, "received_at": "2026-12-01T09:00:00", "paper_ref": "B-1"})
+    assert naive.status_code == 422
+    alone = disp.post("/jobs", {**body, "paper_ref": None, "idempotency_key": "paper-http-0003"})
+    assert alone.status_code == 422
+
+    edit = disp.patch(
+        f"/jobs/{job['id']}",
+        {"expected_version": job["version"], "changes": {"received_at": received.isoformat()}},
+    )
+    assert edit.status_code == 422
+    live = disp.post(
+        "/jobs", {"source": "phone", "service_type": "lockout", "pickup_address": "6 Live St"}
+    ).json()
+    assert live["received_at"] == live["created_at"] and live["paper_ref"] is None
+    assert [j["id"] for j in disp.get("/jobs").json()][:2] == [live["id"], job["id"]]
+
+
 def test_idempotent_customer_note_and_estimate_over_http(http, db, shop) -> None:
     """Issue #52: a retried POST returns the original record; a changed payload is 409."""
     publish_owner_tow_schedule(db, shop.owner)

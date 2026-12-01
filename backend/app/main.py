@@ -12,6 +12,10 @@ from app.auth import router as auth_router
 from app.db import engine
 from app.db_roles import assert_safe_runtime_role
 from app.mfa_routes import router as mfa_router
+from app.observability import configure_logging, install_request_context
+from app.readiness import router as operations_router
+
+configure_logging()
 
 
 @asynccontextmanager
@@ -30,16 +34,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
-@app.get("/api/v1/health", tags=["operations"])
-def health_check() -> dict[str, str]:
-    """Return process health; this endpoint does not imply database readiness."""
-    return {"status": "ok", "service": "smarter-tow-management-api"}
-
-
+app.include_router(operations_router)
 app.include_router(auth_router)
 app.include_router(mfa_router)
 app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(pricing_router)
 install_error_handlers(app)
+install_request_context(app)

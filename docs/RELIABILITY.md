@@ -29,12 +29,13 @@ These properties are in code today. They matter because they make retries and fa
 | Optimistic versions (`jobs.version` → `409`) | status, quote acceptance, invoice | A retry after a lost response can't apply a stale change twice. |
 | Append-only, trigger-enforced `job_events` and `audit_events` | ADR-0008, migrations | History can't be silently rewritten during recovery or by an operator mistake. |
 | Immutable pricing snapshots; one invoice per job | ADR-0005, `issue_invoice` | Financial history survives restores and retries unchanged. |
-| Back-dated reporting (`reported_at`) | API: job create, status change, odometer, driver reports | Calls and events captured on paper during an outage can be entered later with their real times. **The web screens don't expose this field yet** (planned, Phase 0). |
+| Back-dated reporting (`reported_at`); call received time and run-sheet reference | API: job create, status change, odometer, driver reports. **Web:** paper back-entry of calls with `received_at` + unique `paper_ref` (issue #55, ADR-0010) | Calls captured on paper during an outage are entered later with their real received time, exactly once (a reused run-sheet reference is refused). Per-step paper times for later status changes are API-only; the screens record them at entry time. |
 | Stateless API process; sessions, CSRF and rate limits in PostgreSQL | ADR-0006, `rate_limits.py` | More than one app instance can serve the same users without sticky sessions. |
 | Migrations: single head; CI runs upgrade → parity check → downgrade → re-upgrade; separate migrator/runtime roles | CI, ADR-0007 phase 1 | Lowers the chance a deploy breaks the schema; runtime can't run DDL. |
-| Liveness endpoint `GET /api/v1/health` | `main.py` | Process health only. It does **not** check the database. |
+| Liveness `GET /api/v1/health` and readiness `GET /api/v1/ready` (database reachable + migration head matches, fails closed with `503`) | `app/readiness.py`, `docs/OPERATIONS.md` (issue #55) | An orchestrator can restart hung processes and keep instances without a usable database out of rotation. |
+| Request IDs (`X-Request-ID`, validated or generated, on every response incl. 500s) and redacted JSON logs | `app/observability.py`, `docs/OPERATIONS.md` (issue #55) | Any failure a user reports can be traced to its log lines without logging bodies, query strings or secrets. |
 
-**Known gaps (planned):** no readiness check (database reachable, migrations at head); no request IDs or structured logs; no metrics or alerting; no backups of any environment. (Resolved by issue #52: `send_estimate`, `create_customer` and `add_job_note` now take idempotency keys. Without them, a blind retry could split a customer's history across duplicate records, leave two sent estimates to choose between at acceptance, or add a permanent duplicate note. Requests sent *without* a key still behave as before, so the protection depends on clients sending keys; the web app does.) No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
+**Known gaps (planned):** no metrics or alerting, and no log shipping or retention (both chosen with the host); no backups of any environment. (Resolved by issue #52: `send_estimate`, `create_customer` and `add_job_note` now take idempotency keys. Without them, a blind retry could split a customer's history across duplicate records, leave two sent estimates to choose between at acceptance, or add a permanent duplicate note. Requests sent *without* a key still behave as before, so the protection depends on clients sending keys; the web app does.) No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
 
 ## 2. Failure-mode matrix
 
@@ -75,9 +76,9 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 
 **Manual mode (when the platform is unavailable):**
 
-- The company keeps a printed run sheet (template to be added with Phase 0): time received, caller, phone, pickup, destination, vehicle, service, quoted price, driver, truck, status times, odometer readings, winch/skates, notes.
+- The company keeps a printed run sheet ([`/run-sheet.html`](../frontend/public/run-sheet.html), runbook in [`operations/PAPER_DISPATCH_RUNBOOK.md`](operations/PAPER_DISPATCH_RUNBOOK.md)): time received, caller, phone, pickup, destination, vehicle, service, quoted price, driver, truck, status times, odometer readings, winch/skates, notes.
 - Dispatch runs on phones and radios. Drivers record readings on paper.
-- When the platform returns, each paper call is entered with `reported_at` set to the real time (the API supports this for job create and status changes; a "time received" field in the call-intake and status screens is planned for Phase 0) and the paper sheet is kept with the job. A paper call is never entered twice: the sheet is marked "entered as job #N".
+- When the platform returns, each paper call is entered in the call form as a **paper call** with its time received and run-sheet reference (issue #55, ADR-0010). The reference is unique per company, so the app refuses a second entry of the same call and names the existing job; the sheet is marked "entered as job #N". Times for later steps stay on the sheet (API-only for now).
 - Prices quoted on paper must come from the printed current rate sheet. The system re-prices on entry; any difference is resolved before invoicing, never by editing a snapshot.
 
 **What users see (planned):** a status banner when the API is unreachable or degraded; an independent status page (outside our hosting) for outages longer than a few minutes; a short message template for company owners to forward to dispatchers.
@@ -175,7 +176,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 | Phase | When | Includes | Rough cost class |
 | --- | --- | --- | --- |
-| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls (code, planned); infrastructure as code; staging environment; runbooks §7; printed run sheet; ~~idempotency for the three gap endpoints~~ (implemented in issue #52) | Engineering time; minimal hosting |
+| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); ~~readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls~~ (implemented in issue #55, not deployed); infrastructure as code; staging environment; runbooks §7; ~~printed run sheet and paper-dispatch runbook~~ (issue #55); ~~idempotency for the three gap endpoints~~ (implemented in issue #52) | Engineering time; minimal hosting |
 | **1. Minimum safe launch baseline** | First paying company | ≥2 app instances in ≥2 zones; managed PostgreSQL with synchronous standby + PITR (≥14 days); independent encrypted nightly backup in another region/account; CDN + managed DNS; external uptime monitoring and alerting to a phone; weekly automated restore test; drills T1–T3, T6, T8, T9 passed | Low-to-moderate monthly (database standby is the largest line) |
 | **2. Before onboarding multiple companies** | Several companies | Outbox + durable workers with dead-letter; status page; secondary DNS; object storage with versioning; cross-region WAL/backup shipping (lower regional RPO); on-call rotation; quarterly drills; RLS (ADR-0007 phases 2+) | Moderate |
 | **3. Scale / regional resilience** | Evidence-driven (customer count, contracts, measured incidents) | Warm standby region with promotable replica; cross-region object replication; regular region-failover drills | Higher; justify with a written cost/benefit |
@@ -185,12 +186,12 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 - [ ] Owner has approved ADR-0009's vendor-neutral hosting criteria and the §5 targets (approved 2026-11-30).
 - [ ] Owner has selected a specific host that meets those criteria (still pending; no provider is approved).
 - [ ] Production, staging and development are separate, with separate credentials.
-- [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head.
+- [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head. *(Readiness endpoint implemented and tested in issue #55; the multi-zone deployment is not.)*
 - [ ] Managed PostgreSQL with a synchronous standby and automatic failover to another zone, deletion protection, PITR ≥14 days.
 - [ ] Independent encrypted backup in another region/account; weekly automated restore passing.
 - [ ] Secrets in a secret manager; none in the repo; rotation runbook written.
 - [ ] External uptime monitoring and alerting reach a named person by phone.
-- [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company.
+- [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company. *(Run sheet and paper-dispatch runbook with a tabletop drill exist (issue #55); §7.1–7.6 runbooks and delivery/rehearsal remain.)*
 - [ ] Drills T1, T2, T3, T6, T8 and T9 passed with recorded results.
 - [x] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner; PR #53 merged as `492be1c`).
 

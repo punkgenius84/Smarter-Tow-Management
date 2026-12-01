@@ -42,7 +42,7 @@ Verified against merged work and GitHub Actions on the current `main`. PRs #46 (
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** Florida auto-renewal statute review for billing (`BILLING.md`).
 
-**Next:** no implementation task is currently open or authorized. Recommended next pre-launch engineering slice is Phase 0 operational safety: readiness checks, request IDs and structured logs, safe `reported_at` back-entry in the web workflow, and a printable manual dispatch run sheet/runbooks. Scope it as a focused issue and review before implementation. Hosting-provider selection, provisioning/deployment, and email plan Step A remain **not authorized**.
+**Phase 0 operational safety (issue #55, in review):** readiness probe, request IDs and redacted JSON logs (`OPERATIONS.md`), paper back-entry with received time and unique run-sheet reference (ADR-0010), and a printable run sheet with a paper-dispatch runbook and tabletop drill. Implemented and tested, **not deployed**. Still open for Phase 0: infrastructure as code, staging, RELIABILITY §7.1–7.6 runbooks, and the hosting decision (provider comparison authorized; selection and contracting need the owner's final checkpoint). Email plan Step A is not started.
 ## Milestone 0 — Repository and engineering foundation
 
 **Goal:** Make the project safe and repeatable to develop.

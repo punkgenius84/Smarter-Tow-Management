@@ -14,7 +14,13 @@ DATABASE_URL = os.getenv(
     "postgresql+psycopg://smarter_tow:local_dev_only_change_me@localhost:5432/smarter_tow",
 )
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# A bounded connect timeout keeps a request (or a readiness probe) from hanging on an
+# unreachable database host.
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    connect_args={"connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "5"))},
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

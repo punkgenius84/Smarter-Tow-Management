@@ -109,7 +109,9 @@ Guiding requirement: **Keep Trucking. Systems may fail. Operations must keep mov
 | Stateless API (sessions, CSRF, rate limits in PostgreSQL), so it can run as several instances | Implemented |
 | Controlled migrations (single head; CI upgrade/parity/downgrade/re-upgrade; separate migrator and runtime roles) | Implemented |
 | Liveness endpoint `/api/v1/health` (process only) | Implemented |
-| Readiness check (database + migration head), request IDs, structured logs, metrics, alerting | Planned |
+| Readiness check (database + migration head), request IDs, redacted structured JSON logs (`docs/OPERATIONS.md`) | Implemented (issue #55); not deployed |
+| Metrics, alerting, log shipping/retention | Planned |
+| Paper back-entry: call `received_at` + unique run-sheet `paper_ref` (ADR-0010); printable run sheet and runbook | Implemented (issue #55) |
 | Separate dev/staging/production; ≥2 app instances in ≥2 zones; managed PostgreSQL synchronous standby + PITR; independent off-account backups | Planned, not deployed |
 | Outbox/queue with idempotent workers and dead-letter; graceful degradation for maps/email/payments/storage | Planned (none of those integrations exist yet) |
 | Backup verification and restore/failover drills | Planned; **nothing tested yet** |

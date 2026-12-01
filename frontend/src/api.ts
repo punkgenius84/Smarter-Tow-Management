@@ -2,13 +2,15 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   retryAfterSeconds: number;
+  requestId?: string;
 
-  constructor(message: string, status: number, code?: string, retryAfterSeconds = 0) {
+  constructor(message: string, status: number, code?: string, retryAfterSeconds = 0, requestId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.requestId = requestId;
   }
 }
 
@@ -31,7 +33,10 @@ async function request<T>(path: string, options: {
   if (!response.ok) {
     const detail = payload.detail ?? (Array.isArray(payload.problems) ? payload.problems.join("; ") : `Request failed (${response.status})`);
     const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
-    throw new ApiError(String(detail), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
+    const requestId = response.headers.get("X-Request-ID") ?? undefined;
+    // On a server error, show the reference so support can find the matching log lines.
+    const message = response.status >= 500 && requestId ? `${String(detail)} Reference: ${requestId}.` : String(detail);
+    throw new ApiError(message, response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0, requestId);
   }
   return payload as T;
 }
@@ -43,6 +48,8 @@ export type Job = {
   id: string; number: number; version: number; source: string; service_type: string;
   status: string; urgency: string | null; customer_id?: string | null; billing_customer_id?: string | null; pickup_address: string; pickup_notes: string | null;
   destination_address: string | null; destination_notes: string | null; created_at: string;
+  /** When the call was received; earlier than created_at for a back-entered paper call. */
+  received_at?: string; paper_ref?: string | null;
 };
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
@@ -126,6 +133,7 @@ export const api = {
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>; customer_id?: string;
+    received_at?: string; paper_ref?: string;
   }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;

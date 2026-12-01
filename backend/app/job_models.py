@@ -309,7 +309,17 @@ class Job(Base):
         CheckConstraint("btrim(pickup_address) <> ''", name="ck_job_pickup_present"),
         *_coordinate_checks("pickup"),
         *_coordinate_checks("destination"),
+        # Paper back-entry (issue #55): a run-sheet call is entered at most once per company,
+        # and a received time can only be in the past relative to entry (small clock skew).
+        UniqueConstraint("company_id", "paper_ref", name="uq_job_paper_ref"),
+        CheckConstraint(
+            "paper_ref IS NULL OR btrim(paper_ref) <> ''", name="ck_job_paper_ref_present"
+        ),
+        CheckConstraint(
+            "received_at <= created_at + interval '5 minutes'", name="ck_job_received_not_future"
+        ),
         Index("ix_jobs_company_status", "company_id", "status"),
+        Index("ix_jobs_company_received", "company_id", "received_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -342,6 +352,12 @@ class Job(Base):
     )
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _created_at()
+    # When the company received the call. Equal to ``created_at`` for live intake; earlier
+    # for a call taken on the paper run sheet during an outage and entered afterwards.
+    # ``created_at`` always stays the server's entry time. Neither is ever edited.
+    received_at: Mapped[datetime] = _created_at()
+    # The run-sheet reference of a back-entered paper call (e.g. "2026-12-01 A-07").
+    paper_ref: Mapped[str | None] = mapped_column(String(40))
 
 
 class JobVehicle(Base):

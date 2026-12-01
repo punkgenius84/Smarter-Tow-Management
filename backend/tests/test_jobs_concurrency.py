@@ -11,7 +11,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.authz import provision_company_roles, sync_permission_catalog
@@ -239,3 +239,76 @@ def test_concurrent_status_retries_with_one_key_apply_once(engine, desk) -> None
             )
         ).all()
         assert len(changes) == 1
+
+
+# ------------------------------------------------------------------ paper back-entry (#55)
+
+
+def _two_hours_ago():
+    from datetime import UTC, datetime, timedelta
+
+    return datetime.now(UTC) - timedelta(hours=2)
+
+
+def _paper(engine, company_id, user_id, ref, received, key=None, address="1 Paper Rd"):
+    from sqlalchemy import text
+
+    with Session(engine) as s:
+        s.execute(text("SET lock_timeout = '10s'"))
+        actor = load_active_membership(s, user_id=user_id, company_id=company_id)
+        try:
+            job = create_job(
+                s,
+                actor,
+                source="phone",
+                service_type="lockout",
+                pickup_address=address,
+                received_at=received,
+                paper_ref=ref,
+                idempotency_key=key,
+            )
+            s.commit()
+            return job.id
+        except JobConflict as exc:
+            s.rollback()
+            return f"conflict: {exc}"
+
+
+def test_two_dispatchers_entering_one_paper_call_get_one_job(engine, desk) -> None:
+    company_id, (u1, u2) = desk
+    barrier = threading.Barrier(2)
+    received = _two_hours_ago()
+
+    def attempt(args):
+        user, address = args
+        barrier.wait()
+        return _paper(engine, company_id, user, "Sheet 1 #4", received, address=address)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, [(u1, "1 Paper Rd"), (u2, "1 Paper Road")]))
+    conflicts = [o for o in outcomes if isinstance(o, str)]
+    assert len(conflicts) == 1, outcomes
+    assert "already entered as job #" in conflicts[0]
+    with Session(engine) as s:
+        assert (
+            s.scalar(
+                select(func.count())
+                .select_from(Job)
+                .where(Job.company_id == company_id, Job.paper_ref == "Sheet 1 #4")
+            )
+            == 1
+        )
+
+
+def test_concurrent_retries_of_one_paper_entry_replay(engine, desk) -> None:
+    company_id, (u1, _u2) = desk
+    barrier = threading.Barrier(6)
+    received = _two_hours_ago()  # a retry resends exactly the same request
+
+    def retry(_):
+        barrier.wait()
+        return _paper(engine, company_id, u1, "Sheet 1 #5", received, key="paper-flaky-retry-1")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(retry, range(6)))
+    assert len(set(outcomes)) == 1 and not isinstance(outcomes[0], str), outcomes

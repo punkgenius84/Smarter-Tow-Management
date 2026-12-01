@@ -14,6 +14,15 @@ This is the concise shared record of implementation progress. The product bluepr
 - **Owner restrictions:** no provider selection, cloud provisioning, staging/production deployment, or email recovery Step A without a separate explicit authorization.
 - **Next recommendation:** create a focused Phase 0 issue for readiness checks, request IDs/structured logs, `reported_at` back-entry, and a printable manual dispatch run sheet/runbooks. This is a recommendation only; no implementation is authorized by this documentation update.
 
+## 2026-12-01 — Phase 0 operational safety (issue #55, PR pending review)
+
+- **Readiness and liveness:** `GET /api/v1/health` (process only) and `GET /api/v1/ready` (database reachable + Alembic head equals `EXPECTED_MIGRATION_HEAD`, else `503` without details). Tests cover healthy, unreachable database (no host or credential leakage) and migration mismatch. DB connect timeout added (`DB_CONNECT_TIMEOUT`, default 5 s).
+- **Request IDs and logs:** `X-Request-ID` validated (`^[A-Za-z0-9._-]{8,64}$`) or generated, returned on every response including generic 500s, attached to every `stm` JSON log line. Redaction of sensitive field names, credentials, tokens, card-like numbers, e-mails and phones; no bodies, query strings, headers or traceback locals. The web app shows the reference on 5xx errors.
+- **Paper back-entry (ADR-0010):** migration `0015_job_received_at` adds `jobs.received_at` (backfilled from `created_at`) and `jobs.paper_ref` (unique per company). Bounds: ≤ 2 min ahead, ≤ 7 days old. Not editable. The job board is ordered by received time. Tests: semantics, bounds, exactly-once (sequential and two-connection), idempotent replay across UTC offsets, tenant isolation, no change to existing events or snapshots, a DB check constraint, migration backfill and rollback on a scratch database, HTTP, and UI.
+- **Found and fixed during testing:** a retry of a back-entry could be wrongly told "already entered" if it raced its own original request. Fixed by re-checking for a replay before reporting a duplicate (12/12 repeated runs pass).
+- **Run sheet and runbook:** `frontend/public/run-sheet.html` (one Letter page, two calls, black and white, reconciliation row) and `docs/operations/PAPER_DISPATCH_RUNBOOK.md` with a tabletop drill (RELIABILITY T9). Drill not yet run.
+- **Not done (out of scope or not authorized):** deployment, metrics, alerting, log shipping, per-step paper times in the UI, provider selection.
+
 ## 2026-11-23 — Project coordination established
 
 - Agreed to use Claude and ChatGPT as complementary collaborators working from the same repository.
