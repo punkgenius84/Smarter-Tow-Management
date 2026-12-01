@@ -1347,3 +1347,17 @@ PR #23 remains open and is documentation-only; its earlier priority text is now 
 - Final-pass fixes in this commit: ROADMAP snapshot now at `main` @ `8aea660`, Milestone 2 current state reconciled with #43/#46/#49 (limitations kept), and this handoff.
 - **Owner decisions still pending, not recorded as approved:** RPO/RTO targets (§5), ADR-0009 as selection criteria, and whether the three idempotency gaps must be fixed before launch. Hosting is undecided. No application code or infrastructure in this PR.
 
+### 2026-11-30 — Owner decisions recorded; Claude next task (#52)
+
+The owner has explicitly decided:
+
+1. **Recovery targets: APPROVED.** Approves the RPO/RTO targets in `docs/RELIABILITY.md` §5, including RPO 0 for acknowledged database writes using a synchronous standby, and the Phase 1 regional recovery target of up to 24 hours RPO/RTO. These remain targets until deployed and proven by drills.
+2. **Hosting requirements: APPROVED directionally.** Approves ADR-0009 option 2 and its vendor-neutral selection criteria. This is not a provider selection or deployment authorization. The provider remains undecided; compare providers and costs and return for explicit owner selection before contracting or deploying.
+3. **Duplicate prevention: REQUIRED before first live company.** The owner requires idempotency protection for `send_estimate`, `create_customer`, and `add_job_note`.
+
+Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
+
+**Claude — next authorized implementation task:** take issue [#52](https://github.com/punkgenius84/Smarter-Tow-Management/issues/52), implement the three idempotency gaps using the established ADR-0008 contract and existing patterns, add sequential/concurrent retry, changed-payload conflict, and tenant-isolation tests, and update API documentation. Include frontend retry-key handling where those operations are exposed. Use one focused branch and submit a PR for review. Do not merge without review.
+
+**Not authorized:** choosing or contracting with a hosting provider; provisioning cloud resources; production/staging deployment or infrastructure work; email Step A; or expanding the scope beyond #52. The hosting requirements and recovery targets are approved as design decisions only. No reliability claim may be made until the system is deployed and tested.
+
