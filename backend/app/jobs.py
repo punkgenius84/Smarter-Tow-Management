@@ -825,6 +825,10 @@ def create_job(
         hashed: dict[str, Any] = {"job": values, "vehicle": vehicle_values or {}}
         if back_entry is not None:
             hashed["back_entry"] = {"received_at": back_entry[0], "paper_ref": back_entry[1]}
+        elif reported_at is not None:
+            # A retry carrying a different reported time is a different request (409), not
+            # a silent replay. Hashed in UTC so the same instant in another offset matches.
+            hashed["reported_at"] = reported_at.astimezone(UTC)
         request_hash = _request_hash("create_job", hashed)
         existing = _replay(
             db,

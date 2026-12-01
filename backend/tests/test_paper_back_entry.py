@@ -174,6 +174,25 @@ def test_retrying_a_back_entry_with_its_key_replays_it(db: Session, shop) -> Non
         )
 
 
+def test_create_job_key_covers_reported_at(db: Session, shop) -> None:
+    """A keyed retry with a different reported time is a conflict, not a silent replay."""
+    reported = db_now(db) - timedelta(minutes=20)
+    first = call(db, shop.disp, reported_at=reported, idempotency_key="reported-key-01")
+    same_instant = reported.astimezone(timezone(timedelta(hours=-5)))
+    assert call(db, shop.disp, reported_at=same_instant, idempotency_key="reported-key-01").id == (
+        first.id
+    )
+    with pytest.raises(IdempotencyConflict):
+        call(
+            db,
+            shop.disp,
+            reported_at=reported - timedelta(minutes=5),
+            idempotency_key="reported-key-01",
+        )
+    with pytest.raises(IdempotencyConflict):
+        call(db, shop.disp, idempotency_key="reported-key-01")
+
+
 # ------------------------------------------------------------------ ordering and immutability
 
 
