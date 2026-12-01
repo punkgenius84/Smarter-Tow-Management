@@ -79,6 +79,22 @@ def test_malformed_inbound_ids_are_replaced(bad) -> None:
     assert rid != bad and accept_request_id(rid) == rid
 
 
+@pytest.mark.parametrize(
+    "bad", ["abcdefgh\n", "abcdefgh\r\n", "abcdefgh\r", "\nabcdefgh", "abcd\nefgh"]
+)
+def test_ids_with_line_breaks_are_replaced(bad) -> None:
+    # Checked at the function: an HTTP client refuses to send these headers at all, but
+    # an ASGI server or proxy might pass them through.
+    replaced = accept_request_id(bad)
+    assert replaced != bad and "\n" not in replaced and "\r" not in replaced
+    assert len(replaced) == 32 and replaced.isalnum()
+
+
+def test_safe_ids_still_pass_unchanged() -> None:
+    for good in ("abcdefgh", "lb-7f3a2c91.trace_01", "A" * 64, "0123-4567_89ab.cdef"):
+        assert accept_request_id(good) == good
+
+
 def test_error_responses_carry_the_request_id(logs) -> None:
     not_found = client.get("/api/v1/nope", headers={REQUEST_ID_HEADER: "req-404-check"})
     assert not_found.status_code == 404

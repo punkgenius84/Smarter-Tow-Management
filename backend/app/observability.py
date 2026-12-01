@@ -31,7 +31,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 REQUEST_ID_HEADER = "X-Request-ID"
-_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{8,64}")
 _current_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "request_id", default=None
 )
@@ -44,7 +44,8 @@ access_logger = logging.getLogger("stm.access")
 
 def accept_request_id(inbound: str | None) -> str:
     """Return ``inbound`` if it's a safe ID, else a new random one."""
-    if inbound is not None and _REQUEST_ID.match(inbound):
+    # fullmatch, not match: "$" would also match before a trailing newline.
+    if inbound is not None and _REQUEST_ID.fullmatch(inbound):
         return inbound
     return uuid.uuid4().hex
 
