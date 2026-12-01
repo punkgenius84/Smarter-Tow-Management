@@ -192,7 +192,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 - [ ] External uptime monitoring and alerting reach a named person by phone.
 - [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company.
 - [ ] Drills T1, T2, T3, T6, T8 and T9 passed with recorded results.
-- [ ] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner). *Implemented and tested in issue #52 (pending review); tick this box when that PR is merged.*
+- [x] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner; PR #53 merged as `492be1c`).
 
 ## 10. Rules for public statements
 
