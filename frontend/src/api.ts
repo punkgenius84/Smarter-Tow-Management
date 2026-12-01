@@ -113,11 +113,11 @@ export const api = {
   createCustomer: (companyId: string, csrf: string, body: {
     customer_type: string; display_name: string;
     contacts: { kind: "phone" | "email"; value: string; label?: string; sms_consent?: boolean }[];
-  }) => request<Customer>(`/companies/${companyId}/customers`, { method: "POST", body, csrf }),
+  }, idempotencyKey: string) => request<Customer>(`/companies/${companyId}/customers`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   contacts: (companyId: string, customerId: string) => request<Contact[]>(`/companies/${companyId}/customers/${customerId}/contacts`),
   history: (companyId: string, jobId: string) => request<JobEvent[]>(`/companies/${companyId}/jobs/${jobId}/history`),
-  addNote: (companyId: string, csrf: string, jobId: string, note: string) =>
-    request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note }, csrf }),
+  addNote: (companyId: string, csrf: string, jobId: string, note: string, idempotencyKey: string) =>
+    request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note, idempotency_key: idempotencyKey }, csrf }),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
@@ -131,7 +131,7 @@ export const api = {
     loaded_miles?: string;
     loaded_miles_source?: string;
     measurements: Record<string, { value: string; source: string }>;
-  }) => request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/estimates`, { method: "POST", body, csrf }),
+  }, idempotencyKey: string) => request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/estimates`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   acceptQuote: (companyId: string, csrf: string, jobId: string, estimateId: string, version: number) =>
     request<Snapshot>(`/companies/${companyId}/jobs/${jobId}/quote`, {
       method: "POST", body: { estimate_id: estimateId, expected_version: version }, csrf

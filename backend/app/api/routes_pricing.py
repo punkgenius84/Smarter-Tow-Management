@@ -20,6 +20,7 @@ from app.api.schemas import (
     ApprovalIn,
     DeadheadIn,
     DriverReportIn,
+    EstimateIn,
     InvoiceIn,
     LineOut,
     MeasurementOut,
@@ -125,7 +126,7 @@ def price_preview(job_id: UUID, body: PreviewIn, actor: Writer, db: DB):
 
 
 @router.post("/jobs/{job_id}/estimates", response_model=SnapshotOut, status_code=CREATED)
-def send_estimate(job_id: UUID, body: PriceIn, actor: Writer, db: DB):
+def send_estimate(job_id: UUID, body: EstimateIn, actor: Writer, db: DB):
     estimate = pricing.send_estimate(
         db,
         actor,
@@ -133,6 +134,7 @@ def send_estimate(job_id: UUID, body: PriceIn, actor: Writer, db: DB):
         loaded_miles=body.loaded_miles,
         loaded_miles_source=body.loaded_miles_source,
         measurements=_measurements(body),
+        idempotency_key=body.idempotency_key,
     )
     db.commit()
     return estimate

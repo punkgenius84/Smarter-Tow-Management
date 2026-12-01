@@ -185,8 +185,18 @@ class Customer(Base):
     __tablename__ = "customers"
     __table_args__ = (
         UniqueConstraint("id", "company_id", name="uq_customer_id_company"),
+        # Idempotent creates (ADR-0008 contract): one key per company, bound to a request hash.
+        UniqueConstraint("company_id", "idempotency_key", name="uq_customer_idempotency"),
         CheckConstraint(_in("customer_type", CustomerType), name="ck_customer_type"),
         CheckConstraint("btrim(display_name) <> ''", name="ck_customer_name_present"),
+        CheckConstraint(
+            "(idempotency_key IS NULL) = (request_hash IS NULL)",
+            name="ck_customer_key_has_hash",
+        ),
+        CheckConstraint(
+            "request_hash IS NULL OR request_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_customer_request_hash",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -194,6 +204,8 @@ class Customer(Base):
     customer_type: Mapped[str] = mapped_column(String(20), nullable=False)
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     created_at: Mapped[datetime] = _created_at()
+    idempotency_key: Mapped[str | None] = mapped_column(String(80))
+    request_hash: Mapped[str | None] = mapped_column(String(64))
 
 
 class CustomerContact(Base):

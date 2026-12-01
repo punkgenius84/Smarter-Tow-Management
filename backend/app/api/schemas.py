@@ -38,6 +38,7 @@ class CustomerIn(In):
     customer_type: str
     display_name: str
     contacts: list[ContactIn] = Field(default_factory=list)
+    idempotency_key: str | None = None
 
 
 class ContactOut(Out):
@@ -95,6 +96,7 @@ class VehicleIn(In):
 
 class NoteIn(In):
     note: str
+    idempotency_key: str | None = None
 
 
 class StatusIn(In):
@@ -276,6 +278,12 @@ class PriceIn(In):
 
 class PreviewIn(PriceIn):
     priced_at: datetime | None = None
+
+
+class EstimateIn(PriceIn):
+    """Send an estimate. A preview takes no key: it stores nothing."""
+
+    idempotency_key: str | None = None
 
 
 class AcceptIn(In):

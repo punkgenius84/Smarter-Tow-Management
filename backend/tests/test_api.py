@@ -21,7 +21,7 @@ from app.db import get_db
 from app.main import app
 from app.models import User
 from app.rate_sheets import apply_rate_sheet
-from tests.pricing_fixtures import EPOCH, TEST_PIN, approve
+from tests.pricing_fixtures import EPOCH, TEST_PIN, approve, publish_owner_tow_schedule
 from tests.test_assignments import KNOWN_CAR, Shop, catalog  # noqa: F401 - fixture
 
 PASSWORD = "correct horse battery staple"
@@ -83,8 +83,13 @@ def enroll_mfa(db: Session, user_id) -> bytes:
     secret = totp.new_secret()
     row = db.get(UserTotp, user_id)
     if row is None:
-        db.add(UserTotp(user_id=user_id, secret_ciphertext=_encrypt(user_id, secret),
-                        confirmed_at=func.now()))
+        db.add(
+            UserTotp(
+                user_id=user_id,
+                secret_ciphertext=_encrypt(user_id, secret),
+                confirmed_at=func.now(),
+            )
+        )
     else:
         row.secret_ciphertext, row.confirmed_at = _encrypt(user_id, secret), func.now()
     db.flush()
@@ -157,8 +162,10 @@ def test_driver_list_includes_names_within_the_selected_company(http, db, shop) 
     response = owner.get("/drivers")
     assert response.status_code == 200, response.text
     rows = response.json()
-    expected = {str(driver.id): db.get(User, actor.user_id).display_name
-                for driver, actor in zip(shop.drivers, shop.driver_ctx, strict=True)}
+    expected = {
+        str(driver.id): db.get(User, actor.user_id).display_name
+        for driver, actor in zip(shop.drivers, shop.driver_ctx, strict=True)
+    }
     assert {row["id"]: row["display_name"] for row in rows} == expected
     assert not ({str(driver.id) for driver in other.drivers} & {row["id"] for row in rows})
 
@@ -368,6 +375,61 @@ def test_idempotent_job_intake_over_http(http, db, shop) -> None:
     assert "request_hash" not in history[0] and "idempotency_key" not in history[0]
     reused = disp.post("/jobs", {**body, "pickup_address": "2 Elm"})
     assert reused.status_code == 409  # same key, different request
+
+
+def test_idempotent_customer_note_and_estimate_over_http(http, db, shop) -> None:
+    """Issue #52: a retried POST returns the original record; a changed payload is 409."""
+    publish_owner_tow_schedule(db, shop.owner)
+    disp = sign_in(db, shop.disp)
+    customer = {
+        "customer_type": "individual",
+        "display_name": "Pat Jones",
+        "contacts": [{"kind": "phone", "value": "+13525550123"}],
+        "idempotency_key": "customer-retry-001",
+    }
+    first, again = disp.post("/customers", customer), disp.post("/customers", customer)
+    assert first.status_code == again.status_code == 201
+    assert jid(first) == jid(again)
+    assert "idempotency_key" not in first.json() and "request_hash" not in first.json()
+    assert len(disp.get("/customers").json()) == 1
+    assert disp.post("/customers", {**customer, "display_name": "Pat J"}).status_code == 409
+
+    job = jid(
+        disp.post(
+            "/jobs",
+            {
+                "source": "phone",
+                "service_type": "tow",
+                "tow_authority": "consent",
+                "pickup_address": "1 Main",
+            },
+        )
+    )
+    note = {"note": "Gate code 1234", "idempotency_key": "note-retry-001"}
+    first, again = disp.post(f"/jobs/{job}/notes", note), disp.post(f"/jobs/{job}/notes", note)
+    assert first.status_code == again.status_code == 201
+    assert jid(first) == jid(again)
+    notes = [e for e in disp.get(f"/jobs/{job}/history").json() if e["event_type"] == "note_added"]
+    assert len(notes) == 1
+    assert disp.post(f"/jobs/{job}/notes", {**note, "note": "Other"}).status_code == 409
+
+    estimate = {
+        "loaded_miles": "7.30",
+        "loaded_miles_source": "dispatcher_entered",
+        "idempotency_key": "estimate-retry-001",
+    }
+    first = disp.post(f"/jobs/{job}/estimates", estimate)
+    again = disp.post(f"/jobs/{job}/estimates", estimate)
+    assert first.status_code == again.status_code == 201
+    assert jid(first) == jid(again)
+    sent = [
+        d for d in disp.get(f"/jobs/{job}/pricing").json() if d["document_type"] == "estimate_sent"
+    ]
+    assert len(sent) == 1
+    changed = disp.post(f"/jobs/{job}/estimates", {**estimate, "loaded_miles": "9.00"})
+    assert changed.status_code == 409
+    preview_with_key = disp.post(f"/jobs/{job}/price-preview", {**estimate})
+    assert preview_with_key.status_code == 422  # previews store nothing and take no key
 
 
 # ------------------------------------------------------------------ the full workflow

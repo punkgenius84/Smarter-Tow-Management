@@ -40,8 +40,12 @@ from app.jobs import (
     JobError,
     JobNotFound,
     _audit,
+    _checked_key,
     _company_job,
     _event,
+    _is_key_race,
+    _replay_event,
+    _request_hash,
     _text,
     _uuid,
     change_job_status,
@@ -549,6 +553,23 @@ def _snapshot_payload(context, schedule, result, basis) -> tuple[dict[str, Any],
     return payload, payload_sha256(payload)
 
 
+def _replay_estimate(
+    db: Session, actor: TenantContext, *, key: str, request_hash: str
+) -> PricingSnapshot | None:
+    """The estimate sent under ``key`` for a matching retry, None for a new key, else 409."""
+    event = _replay_event(
+        db, actor, key=key, request_hash=request_hash, event_type=JobEventType.ESTIMATE_SENT
+    )
+    if event is None:
+        return None
+    return db.scalar(
+        select(PricingSnapshot).where(
+            PricingSnapshot.company_id == actor.company_id,
+            PricingSnapshot.id == UUID(str(event.payload["snapshot_id"])),
+        )
+    )
+
+
 def send_estimate(
     db: Session,
     actor: TenantContext,
@@ -558,12 +579,17 @@ def send_estimate(
     loaded_miles_source: str | None = None,
     priced_at: datetime | None = None,
     measurements: Mapping[str, Any] | None = None,
+    idempotency_key: str | None = None,
 ) -> PricingSnapshot:
     """Store exactly what the customer was sent (append-only) and record it on the job.
 
     The estimate is priced at the job's effective service time (``requested_for``, or the
     moment it's sent for an ASAP job). ``priced_at`` is for previews only: a stored
     estimate's recorded basis must always be the time it was actually priced at.
+
+    With an ``idempotency_key`` a retry of the same request returns the original estimate
+    (not a re-priced one), so a lost response can't leave two sent estimates on the job;
+    reusing the key for a different request raises ``IdempotencyConflict``.
     """
     require_permission(db, actor, QUOTE_CREATE)
     if priced_at is not None:
@@ -571,7 +597,27 @@ def send_estimate(
             "priced_at is for previews only. To quote a different time, set the job's "
             "requested time and send a new estimate."
         )
+    request_hash = None
+    if idempotency_key is not None:
+        key = _checked_key(idempotency_key)
+        request_hash = _request_hash(
+            "send_estimate",
+            {
+                "job_id": _uuid(job_id, "job_id"),
+                "loaded_miles": None if loaded_miles is None else str(loaded_miles),
+                "loaded_miles_source": loaded_miles_source,
+                "measurements": {k: str(v) for k, v in (measurements or {}).items()},
+            },
+        )
+        existing = _replay_estimate(db, actor, key=key, request_hash=request_hash)
+        if existing is not None:
+            return existing
     job = _company_job(db, actor, job_id, lock=True)
+    if idempotency_key is not None:
+        # A concurrent retry may have committed while we waited for the job lock.
+        existing = _replay_estimate(db, actor, key=idempotency_key, request_hash=request_hash)
+        if existing is not None:
+            return existing
     context, row = _pricing_inputs(
         db,
         job,
@@ -582,41 +628,53 @@ def send_estimate(
     )
     result, schedule = _run(context, row)
     payload, digest = _snapshot_payload(context, schedule, result, pricing_basis(db, job))
-    snapshot = PricingSnapshot(
-        company_id=actor.company_id,
-        job_id=job.id,
-        schedule_version_id=row.id,
-        document_type=DocumentType.ESTIMATE_SENT.value,
-        schema_version=SCHEMA_VERSION,
-        engine_version=ENGINE_VERSION,
-        payload=payload,
-        payload_sha256=digest,
-        total_minor=result.total_minor,
-        currency=CURRENCY,
-        created_by_user_id=actor.user_id,
-    )
-    db.add(snapshot)
-    db.flush()
-    db.add(
-        JobPriceLink(
-            company_id=actor.company_id,
-            job_id=job.id,
-            snapshot_id=snapshot.id,
-            role=PriceLinkRole.ESTIMATE.value,
-        )
-    )
-    _event(
-        db,
-        actor,
-        job,
-        JobEventType.ESTIMATE_SENT,
-        {
-            "snapshot_id": snapshot.id,
-            "total_minor": result.total_minor,
-            "schedule": f"{row.schedule_key} v{row.version}",
-        },
-    )
-    db.flush()
+    try:
+        with db.begin_nested():
+            snapshot = PricingSnapshot(
+                company_id=actor.company_id,
+                job_id=job.id,
+                schedule_version_id=row.id,
+                document_type=DocumentType.ESTIMATE_SENT.value,
+                schema_version=SCHEMA_VERSION,
+                engine_version=ENGINE_VERSION,
+                payload=payload,
+                payload_sha256=digest,
+                total_minor=result.total_minor,
+                currency=CURRENCY,
+                created_by_user_id=actor.user_id,
+            )
+            db.add(snapshot)
+            db.flush()
+            db.add(
+                JobPriceLink(
+                    company_id=actor.company_id,
+                    job_id=job.id,
+                    snapshot_id=snapshot.id,
+                    role=PriceLinkRole.ESTIMATE.value,
+                )
+            )
+            _event(
+                db,
+                actor,
+                job,
+                JobEventType.ESTIMATE_SENT,
+                {
+                    "snapshot_id": snapshot.id,
+                    "total_minor": result.total_minor,
+                    "schedule": f"{row.schedule_key} v{row.version}",
+                },
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+            )
+            db.flush()
+    except IntegrityError as exc:
+        # The same key was just used on another job by a concurrent request: replay or 409.
+        if idempotency_key is None or not _is_key_race(exc, "uq_job_event_idempotency"):
+            raise
+        existing = _replay_estimate(db, actor, key=idempotency_key, request_hash=request_hash)
+        if existing is None:  # pragma: no cover - the conflicting row must exist
+            raise
+        return existing
     return snapshot
 
 

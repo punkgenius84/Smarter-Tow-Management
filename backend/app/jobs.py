@@ -228,6 +228,45 @@ def _request_hash(operation: str, params: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _checked_key(idempotency_key: Any) -> str:
+    if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.match(idempotency_key):
+        raise JobError("idempotency_key must be 8–80 letters, digits or . _ : -")
+    return idempotency_key
+
+
+def _replay_event(
+    db: Session,
+    actor: TenantContext,
+    *,
+    key: str,
+    request_hash: str,
+    event_type: JobEventType,
+) -> JobEvent | None:
+    """The original keyed event for a matching retry, None for a new key, else 409.
+
+    Keys are per company (``uq_job_event_idempotency``), so one company's key can never
+    match or reveal another company's event.
+    """
+    event = db.scalar(
+        select(JobEvent).where(
+            JobEvent.company_id == actor.company_id, JobEvent.idempotency_key == key
+        )
+    )
+    if event is None:
+        return None
+    if (
+        event.event_type != event_type.value
+        or event.actor_user_id != actor.user_id
+        or event.request_hash != request_hash
+    ):
+        raise IdempotencyConflict("This idempotency key was already used for a different request.")
+    return event
+
+
+def _is_key_race(exc: IntegrityError, constraint: str) -> bool:
+    return constraint in str(exc.orig)
+
+
 def _event(
     db: Session,
     actor: TenantContext,
@@ -269,6 +308,22 @@ def _company_customer(db: Session, actor: TenantContext, customer_id: Any) -> Cu
     return customer
 
 
+def _replay_customer(
+    db: Session, actor: TenantContext, *, key: str, request_hash: str
+) -> Customer | None:
+    """The customer created under ``key`` for a matching retry, None for a new key, else 409."""
+    customer = db.scalar(
+        select(Customer).where(
+            Customer.company_id == actor.company_id, Customer.idempotency_key == key
+        )
+    )
+    if customer is None:
+        return None
+    if customer.request_hash != request_hash:
+        raise IdempotencyConflict("This idempotency key was already used for a different request.")
+    return customer
+
+
 def create_customer(
     db: Session,
     actor: TenantContext,
@@ -276,30 +331,68 @@ def create_customer(
     customer_type: str,
     display_name: str,
     contacts: Iterable[Mapping[str, Any]] = (),
+    idempotency_key: str | None = None,
 ) -> Customer:
+    """Create a customer with its contacts.
+
+    With an ``idempotency_key`` a retry of the same request (same user, same payload)
+    returns the original customer instead of creating a duplicate, and reusing the key
+    for a different request raises ``IdempotencyConflict``. Customer matching by name and
+    phone stays a separate, client-side step; the key only makes one request safe to retry.
+    """
     require_permission(db, actor, CUSTOMERS_MANAGE)
-    customer = Customer(
-        company_id=actor.company_id,
-        customer_type=_enum(customer_type, CustomerType, "customer type"),
-        display_name=_text(display_name, "display_name", max_len=200, required=True),
-    )
-    db.add(customer)
-    db.flush()
-    count = 0
-    for contact in contacts:
-        _add_contact(db, actor, customer, **contact)
-        count += 1
-    # Audit keeps IDs and counts, not personal contact details.
-    _audit(
-        db,
-        actor,
-        "customer.created",
-        "customer",
-        customer.id,
-        customer_type=customer.customer_type,
-        contact_count=count,
-    )
-    db.flush()
+    type_value = _enum(customer_type, CustomerType, "customer type")
+    name_value = _text(display_name, "display_name", max_len=200, required=True)
+    contact_rows = [dict(contact) for contact in contacts]
+    request_hash = None
+    if idempotency_key is not None:
+        key = _checked_key(idempotency_key)
+        # The actor is part of the hash: another user reusing the key gets a 409.
+        request_hash = _request_hash(
+            "create_customer",
+            {
+                "actor_user_id": actor.user_id,
+                "customer_type": type_value,
+                "display_name": name_value,
+                "contacts": contact_rows,
+            },
+        )
+        existing = _replay_customer(db, actor, key=key, request_hash=request_hash)
+        if existing is not None:
+            return existing
+
+    try:
+        with db.begin_nested():
+            customer = Customer(
+                company_id=actor.company_id,
+                customer_type=type_value,
+                display_name=name_value,
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+            )
+            db.add(customer)
+            db.flush()
+            for contact in contact_rows:
+                _add_contact(db, actor, customer, **contact)
+            # Audit keeps IDs and counts, not personal contact details.
+            _audit(
+                db,
+                actor,
+                "customer.created",
+                "customer",
+                customer.id,
+                customer_type=customer.customer_type,
+                contact_count=len(contact_rows),
+            )
+            db.flush()
+    except IntegrityError as exc:
+        # A concurrent request with the same key committed first: replay it or 409.
+        if idempotency_key is None or not _is_key_race(exc, "uq_customer_idempotency"):
+            raise
+        existing = _replay_customer(db, actor, key=idempotency_key, request_hash=request_hash)
+        if existing is None:  # pragma: no cover - the conflicting row must exist
+            raise
+        return existing
     return customer
 
 
@@ -837,13 +930,59 @@ def set_job_vehicle(
     return existing
 
 
-def add_job_note(db: Session, actor: TenantContext, *, job_id: UUID, note: str) -> JobEvent:
-    """Append a note to the job's history (doesn't change the job or its version)."""
+def add_job_note(
+    db: Session,
+    actor: TenantContext,
+    *,
+    job_id: UUID,
+    note: str,
+    idempotency_key: str | None = None,
+) -> JobEvent:
+    """Append a note to the job's history (doesn't change the job or its version).
+
+    With an ``idempotency_key`` a retry of the same note returns the original
+    ``note_added`` event instead of appending the note twice; reusing the key for a
+    different note or job raises ``IdempotencyConflict``. History stays append-only.
+    """
     require_permission(db, actor, JOBS_EDIT)
     text_value = _text(note, "note", max_len=2000, required=True)
+    request_hash = None
+    if idempotency_key is not None:
+        key = _checked_key(idempotency_key)
+        request_hash = _request_hash(
+            "add_job_note", {"job_id": _uuid(job_id, "job_id"), "note": text_value}
+        )
+        existing = _replay_event(
+            db, actor, key=key, request_hash=request_hash, event_type=JobEventType.NOTE_ADDED
+        )
+        if existing is not None:
+            return existing
     job = _company_job(db, actor, job_id)
-    event = _event(db, actor, job, JobEventType.NOTE_ADDED, {"note": text_value})
-    db.flush()
+    try:
+        with db.begin_nested():
+            event = _event(
+                db,
+                actor,
+                job,
+                JobEventType.NOTE_ADDED,
+                {"note": text_value},
+                idempotency_key=idempotency_key,
+                request_hash=request_hash,
+            )
+            db.flush()
+    except IntegrityError as exc:
+        if idempotency_key is None or not _is_key_race(exc, "uq_job_event_idempotency"):
+            raise
+        existing = _replay_event(
+            db,
+            actor,
+            key=idempotency_key,
+            request_hash=request_hash,
+            event_type=JobEventType.NOTE_ADDED,
+        )
+        if existing is None:  # pragma: no cover - the conflicting row must exist
+            raise
+        return existing
     return event
 
 

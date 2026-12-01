@@ -24,7 +24,7 @@
 
 | Record | Purpose | Key fields / notes |
 |---|---|---|
-| `customers` | Person or business that requested/pays | name, type (individual/commercial/agency/motor_club), billing account link (D2 pricing) |
+| `customers` | Person or business that requested/pays | name, type (individual/commercial/agency/motor_club), billing account link (D2 pricing), optional `idempotency_key` + `request_hash` (unique per company; #52) |
 | `customer_contacts` | Phone/email per customer | normalized phone (E.164), consent flags for SMS (Milestone 6) |
 | `trucks` | Company fleet | unit number (unique per company), class (light/medium/heavy), type (rollback/wheel-lift/integrated/heavy wrecker), capabilities (`winch`, `dollies`, `go_jacks`, `low_clearance_ok`), max tow weight, status (in_service/out_of_service) |
 | `drivers` | Driver profile **for a company membership** | `(membership_id, company_id)` composite FK; license class, endorsements, availability (`on_duty`/`off_duty`), can-operate truck classes |

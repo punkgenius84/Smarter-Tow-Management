@@ -35,7 +35,7 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #
 
 - **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral hosting requirements on 2026-11-30, but has not selected a provider. No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
 - **Dispatch continuity / disaster recovery:** the plan, RPO/RTO targets, and vendor-neutral hosting criteria are owner-approved (`docs/RELIABILITY.md`, ADR-0009); implementation and deployment remain outstanding. The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
-- **Duplicate prevention is a mandatory pre-launch gate:** implement and test idempotency for `send_estimate`, `create_customer`, and `add_job_note` (issue #52).
+- **Duplicate prevention is a mandatory pre-launch gate:** idempotency for `send_estimate`, `create_customer` and `add_job_note`. Implemented with sequential, concurrent, changed-payload and tenant-isolation tests in issue #52 (in review); the gate is met when that PR merges.
 - **Account email is plan-only:** password reset, PIN recovery and security notices.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
 - **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
@@ -97,7 +97,7 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #
 
 - **Backend/API:** the full dispatch-to-invoice path works end to end over HTTP, with immutable pricing snapshots (#13-#27).
 - **Web app:** covers the whole path: call intake with customer pick/create, customer directory and job history/notes (#43); estimate → customer acceptance → quote → assign → dispatch → status steps (#31); pricing history and invoice issuing (#46); rate-schedule viewing, one-rule revision and PIN-approved publishing (#49). The exit criterion is met **end to end in the web app**, though not in production (no deployment yet; see *Launch gates*).
-- **Remaining limitations:** creating a rate schedule from scratch is API/CLI only; there is no approver picker (publishing uses the signed-in approver because no API lists approvers); discounts with PIN approval, odometer corrections and dispatcher on-behalf measurements are API only; `send_estimate`, `create_customer` and `add_job_note` lack idempotency keys (a launch requirement in `RELIABILITY.md` §9).
+- **Remaining limitations:** creating a rate schedule from scratch is API/CLI only; there is no approver picker (publishing uses the signed-in approver because no API lists approvers); discounts with PIN approval, odometer corrections and dispatcher on-behalf measurements are API only. Idempotency for `send_estimate`, `create_customer` and `add_job_note` is implemented in issue #52 (in review).
 
 ## Milestone 3 — Driver experience
 
