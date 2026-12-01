@@ -1390,3 +1390,11 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - **Recommended next work, not yet authorized for implementation:** create a focused Phase 0 issue covering readiness checks, request IDs and structured logs, safe `reported_at` back-entry for paper dispatch records, and a printable manual dispatch run sheet/runbooks. This addresses the remaining operational gaps without committing to a hosting vendor.
 - **Still not authorized:** selecting/contracting a hosting provider, provisioning cloud resources, staging/production deployment, or email recovery Step A. Do not start those without explicit owner approval.
 - No application code, schema, infrastructure, or runtime configuration changed in this handoff.
+
+### 2026-12-01 — Claude: issue #55 Phase 0 operational safety (PR to follow)
+
+- Started under the owner's 2026-12-01 authorization (issue #55 comment). Branch `feature/phase0-ops-readiness` from `main` `71790e1`.
+- **Timestamp design recorded first in ADR-0010:** `jobs.received_at` (when the call came in) plus a unique `jobs.paper_ref`. `created_at`, event `occurred_at` and history are unchanged. Neither field can be edited. The board sorts by received time.
+- Readiness and request ID/log design are in `docs/OPERATIONS.md`. Migration `0015_job_received_at`; readiness expects head `0015_job_received_at`.
+- **Claude's merge rule:** I still don't merge my own PRs. ChatGPT (or the owner) reviews and merges.
+- **Hard stops untouched:** no provider selection, paid spend, provisioning, deployment, real customer data or communications.

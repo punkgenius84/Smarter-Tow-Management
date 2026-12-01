@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paper Dispatch Run Sheet — Smarter Tow Management</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* Print-first: US Letter portrait, black ink only, no meaning carried by colour. */
+  @page { size: letter portrait; margin: 0.4in; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: economy; print-color-adjust: economy; }
+  body { margin: 0; font: 10pt/1.25 Arial, Helvetica, sans-serif; color: #000; background: #fff; }
+  .screen-note { max-width: 7.7in; margin: 12px auto; padding: 10px 12px; border: 2px solid #000; font-size: 11pt; }
+  .screen-note button { font: inherit; font-weight: 700; padding: 6px 14px; border: 2px solid #000; background: #fff; cursor: pointer; }
+  @media print { .screen-note { display: none; } }
+  .page { width: 7.7in; margin: 0 auto; page-break-after: always; break-after: page; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  header.sheet { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; border-bottom: 3px solid #000; padding-bottom: 6px; margin-bottom: 6px; }
+  header.sheet h1 { margin: 0; font-size: 15pt; letter-spacing: .02em; }
+  header.sheet .rule { grid-column: 1 / -1; font-size: 9pt; margin: 2px 0 0; }
+  header.sheet .row { grid-column: 1 / -1; padding-top: 6px; }
+  header.sheet .right { align-self: end; }
+  .fill { display: inline-block; border-bottom: 1px solid #000; min-width: 1.3in; height: 1.15em; vertical-align: bottom; }
+  .fill.short { min-width: .55in; }
+  .fill.wide { min-width: 2.4in; }
+  .call { border: 2px solid #000; margin: 0 0 8px; break-inside: avoid; page-break-inside: avoid; }
+  .call-head { display: grid; grid-template-columns: 1.6in 1.25in 1fr 1.6in; border-bottom: 2px solid #000; min-height: .55in; }
+  .call-head > div { padding: 3px 5px; border-right: 1px solid #000; }
+  .call-head > div:last-child { border-right: 0; }
+  .lbl { display: block; font-size: 7pt; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .big { font-size: 13pt; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .grid > div { padding: 2px 5px 0; border-right: 1px solid #000; border-bottom: 1px solid #000; min-height: .47in; }
+  .call { overflow: hidden; }
+  .grid, .times { margin-right: -1px; } /* the box edge replaces the last cell border */
+  .span2 { grid-column: span 2; }
+  .times { display: grid; grid-template-columns: repeat(6, 1fr); }
+  .times > div { padding: 2px 5px 0; border-right: 1px solid #000; border-bottom: 1px solid #000; min-height: .42in; }
+  .box { display: inline-block; width: .13in; height: .13in; border: 1.5px solid #000; vertical-align: -1px; margin: 0 3px 0 8px; }
+  .reconcile { display: grid; grid-template-columns: 1.4in 1.2in 1fr 1.3in; background: #fff; border-top: 2px solid #000; }
+  .reconcile > div { padding: 2px 5px 0; border-right: 1px solid #000; min-height: .38in; }
+  .reconcile > div:last-child { border-right: 0; }
+  .reconcile .lbl::before { content: "▶ "; }
+  footer.sheet { font-size: 8pt; border-top: 1px solid #000; padding-top: 4px; }
+  .steps { margin: 0; padding-left: 16px; }
+  .steps li { margin: 0 0 2px; }
+</style>
+</head>
+<body>
+<div class="screen-note">
+  <strong>Paper dispatch run sheet.</strong> Print several copies <em>before</em> you need them and keep them with the
+  printed rate sheet and the driver phone list. During an outage, follow <em>docs/operations/PAPER_DISPATCH_RUNBOOK.md</em>.
+  Black-and-white printing is fine. <button onclick="window.print()">Print</button>
+</div>
+
+<!-- One page = header + 2 calls + footer. Repeat the page for more calls; copies can be photocopied. -->
+<section class="page">
+  <header class="sheet">
+    <h1>PAPER DISPATCH RUN SHEET</h1>
+    <div class="right">Sheet letter <span class="fill short"></span> &nbsp; Page <span class="fill short"></span> of <span class="fill short"></span></div>
+    <div class="row">Company <span class="fill wide"></span> &nbsp; Date <span class="fill"></span> &nbsp; Dispatcher <span class="fill"></span></div>
+    <div class="row">Outage began (time) <span class="fill"></span> &nbsp; App back (time) <span class="fill"></span></div>
+    <p class="rule"><strong>Number every call:</strong> date + sheet letter + line, e.g. <strong>2026-12-01 A-07</strong>. Never reuse a number.
+      One call per box. Write clearly in pen. Cross out mistakes with one line and initial them. Do not erase.</p>
+  </header>
+
+  <!-- CALL BLOCK (repeated 2×) -->
+  <article class="call">
+    <div class="call-head">
+      <div><span class="lbl">Call ref (date letter-line)</span></div>
+      <div><span class="lbl">Time received</span><span class="big">__:__</span> AM / PM</div>
+      <div><span class="lbl">Caller name &amp; callback phone</span></div>
+      <div><span class="lbl">Source</span><span class="box"></span>Phone<span class="box"></span>Police<br><span class="box"></span>Motor club<span class="box"></span>Other</div>
+    </div>
+    <div class="grid">
+      <div class="span2"><span class="lbl">Pickup address / landmark</span></div>
+      <div class="span2"><span class="lbl">Destination</span></div>
+      <div class="span2"><span class="lbl">Vehicle: year, make, model, colour, plate / last 6 of VIN</span></div>
+      <div><span class="lbl">Service</span><span class="box"></span>Tow<span class="box"></span>Jump<br><span class="box"></span>Lockout<span class="box"></span>Tire<span class="box"></span>Other</div>
+      <div><span class="lbl">Keys / special notes</span></div>
+      <div class="span2"><span class="lbl">Price quoted (from printed rate sheet) &amp; how paying</span></div>
+      <div class="span2"><span class="lbl">Authorization: who approved, PO / motor-club / police case #</span></div>
+      <div><span class="lbl">Truck</span></div>
+      <div><span class="lbl">Driver</span></div>
+      <div class="span2"><span class="lbl">Customer agreed to price?</span><span class="box"></span>Yes<span class="box"></span>No<span class="box"></span>N/A (police/club)</div>
+    </div>
+    <div class="times">
+      <div><span class="lbl">Dispatched</span></div>
+      <div><span class="lbl">On scene</span></div>
+      <div><span class="lbl">Loaded / done</span></div>
+      <div><span class="lbl">At destination</span></div>
+      <div><span class="lbl">Clear</span></div>
+      <div><span class="lbl">Cancelled at</span></div>
+      <div><span class="lbl">Odometer loaded</span></div>
+      <div><span class="lbl">Odometer at dest.</span></div>
+      <div><span class="lbl">Winch ft</span></div>
+      <div><span class="lbl">Skates/dollies</span><span class="box"></span>Y<span class="box"></span>N</div>
+      <div class="span2"><span class="lbl">Other notes</span></div>
+    </div>
+    <div class="reconcile">
+      <div><span class="lbl">Entered in app as job #</span></div>
+      <div><span class="lbl">Entered by (initials)</span></div>
+      <div><span class="lbl">Entered on (date, time)</span></div>
+      <div><span class="lbl">Checked by</span><span class="box"></span>Done</div>
+    </div>
+  </article>
+
+  <article class="call">
+    <div class="call-head">
+      <div><span class="lbl">Call ref (date letter-line)</span></div>
+      <div><span class="lbl">Time received</span><span class="big">__:__</span> AM / PM</div>
+      <div><span class="lbl">Caller name &amp; callback phone</span></div>
+      <div><span class="lbl">Source</span><span class="box"></span>Phone<span class="box"></span>Police<br><span class="box"></span>Motor club<span class="box"></span>Other</div>
+    </div>
+    <div class="grid">
+      <div class="span2"><span class="lbl">Pickup address / landmark</span></div>
+      <div class="span2"><span class="lbl">Destination</span></div>
+      <div class="span2"><span class="lbl">Vehicle: year, make, model, colour, plate / last 6 of VIN</span></div>
+      <div><span class="lbl">Service</span><span class="box"></span>Tow<span class="box"></span>Jump<br><span class="box"></span>Lockout<span class="box"></span>Tire<span class="box"></span>Other</div>
+      <div><span class="lbl">Keys / special notes</span></div>
+      <div class="span2"><span class="lbl">Price quoted (from printed rate sheet) &amp; how paying</span></div>
+      <div class="span2"><span class="lbl">Authorization: who approved, PO / motor-club / police case #</span></div>
+      <div><span class="lbl">Truck</span></div>
+      <div><span class="lbl">Driver</span></div>
+      <div class="span2"><span class="lbl">Customer agreed to price?</span><span class="box"></span>Yes<span class="box"></span>No<span class="box"></span>N/A (police/club)</div>
+    </div>
+    <div class="times">
+      <div><span class="lbl">Dispatched</span></div>
+      <div><span class="lbl">On scene</span></div>
+      <div><span class="lbl">Loaded / done</span></div>
+      <div><span class="lbl">At destination</span></div>
+      <div><span class="lbl">Clear</span></div>
+      <div><span class="lbl">Cancelled at</span></div>
+      <div><span class="lbl">Odometer loaded</span></div>
+      <div><span class="lbl">Odometer at dest.</span></div>
+      <div><span class="lbl">Winch ft</span></div>
+      <div><span class="lbl">Skates/dollies</span><span class="box"></span>Y<span class="box"></span>N</div>
+      <div class="span2"><span class="lbl">Other notes</span></div>
+    </div>
+    <div class="reconcile">
+      <div><span class="lbl">Entered in app as job #</span></div>
+      <div><span class="lbl">Entered by (initials)</span></div>
+      <div><span class="lbl">Entered on (date, time)</span></div>
+      <div><span class="lbl">Checked by</span><span class="box"></span>Done</div>
+    </div>
+  </article>
+
+
+  <footer class="sheet">
+    <strong>When the app is back:</strong>
+    <ol class="steps">
+      <li>Before entering a call, check the job board for a job marked <strong>Paper [its call ref]</strong>. If there is one, it's already entered: copy that job # into the box and don't enter it again.</li>
+      <li>New call → tick <em>"taken on the paper run sheet"</em> → enter the <strong>time received</strong> and the <strong>call ref</strong> exactly as written. The app refuses a ref that's already been used.</li>
+      <li>Write the job # the app gives you in <strong>Entered in app as job #</strong>, with your initials and the time. A second person ticks <strong>Done</strong> after checking it.</li>
+      <li>Keep the sheets in the outage folder for at least as long as invoices are kept. Don't throw them away after entry.</li>
+    </ol>
+  </footer>
+</section>
+</body>
+</html>
