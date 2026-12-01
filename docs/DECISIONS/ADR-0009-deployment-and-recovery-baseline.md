@@ -1,6 +1,6 @@
 # ADR-0009: Deployment and Recovery Baseline (vendor-neutral)
 
-- **Status:** Proposed. Awaiting owner approval. **Hosting is not chosen; nothing here is deployed.**
+- **Status:** Approved directionally by the owner on 2026-12-01 as vendor-neutral selection criteria. **Hosting provider is not chosen; nothing here is deployed.**
 - **Date:** 2026-11-30
 - **Author:** Claude (issue #50)
 - **Related:** `docs/RELIABILITY.md`, ADR-0003 (modular monolith), ADR-0006 (sessions), ADR-0007 (RLS), ADR-0008 (dispatch idempotency)
@@ -16,9 +16,9 @@ Towing dispatch can't stop because one server, database or provider fails. The o
 3. **Multi-region from day one** (warm standby region, cross-region replica). Better regional RTO/RPO, roughly double the infrastructure and operational load, and no evidence yet that it's needed. **Deferred** to Phase 3 of `RELIABILITY.md`.
 4. **Self-managed Kubernetes / microservices.** More moving parts than the team can operate safely now. **Rejected** for now (ADR-0003).
 
-## Decision (proposed)
+## Decision (approved directionally 2026-12-01)
 
-Recommend option 2 as the minimum production baseline. If the owner approves, these are **provider-selection criteria only**; the hosting provider itself stays undecided until the owner chooses one that meets them:
+The owner approved option 2 as the minimum production baseline and approved the following **provider-selection criteria only**. This is not approval to select, contract with, or deploy any provider. The hosting provider remains undecided until the owner reviews the provider comparison and explicitly chooses one:
 
 - Managed PostgreSQL 16 with a **synchronous** standby and automatic failover to another zone (no acknowledged-write loss on failover), PITR with ≥14 days' retention, deletion protection, and encrypted storage.
 - Running ≥2 stateless app instances across ≥2 zones behind a health-checked load balancer, with rolling deploys and one-step rollback to the previous image.
@@ -33,7 +33,7 @@ Selection also weighs monthly cost at Phase 1 scale, operational simplicity for 
 
 ## Consequences
 
-- Instance, zone and database-primary failures are handled automatically once deployed (targets in `RELIABILITY.md` §5).
+- Instance, zone and database-primary failures are intended to be handled automatically once deployed (approved targets in `RELIABILITY.md` §5); no such infrastructure is deployed today.
 - A full region/provider outage still means hours of rebuild; dispatch continues on the manual run sheet. Accepted for launch as a cost trade-off; revisit before onboarding multiple companies.
 - Ongoing cost is dominated by the database standby; the rest is low.
 - Engineering work before launch: readiness endpoint, request IDs, structured logs, infrastructure as code, runbooks, drills (`RELIABILITY.md` §9 Phase 0–1).
