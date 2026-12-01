@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
-import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
@@ -445,8 +444,13 @@ def test_unexpected_error_during_verify_releases_reservation(db: Session, monkey
         raise RuntimeError("hash backend failure")
 
     monkeypatch.setattr(auth, "_verify_login_password", boom)
-    with pytest.raises(RuntimeError):
-        login(client, user.email)
+    # The request-context middleware turns the crash into a generic 500 with a request ID
+    # (issue #55); the reservation must still be released.
+    response = login(client, user.email)
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Internal server error."
+    assert "hash backend failure" not in response.text
+    assert response.headers["X-Request-ID"] == response.json()["request_id"]
     keys = auth._login_rate_limit_keys(user.email, "192.0.2.99")
     leftover = db.scalars(
         select(auth.AuthRateLimit.pending_attempts).where(
