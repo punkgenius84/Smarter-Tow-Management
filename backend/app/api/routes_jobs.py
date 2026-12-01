@@ -46,6 +46,7 @@ def create_customer(body: CustomerIn, actor: Writer, db: DB):
         customer_type=body.customer_type,
         display_name=body.display_name,
         contacts=[c.model_dump() for c in body.contacts],
+        idempotency_key=body.idempotency_key,
     )
     db.commit()
     return customer
@@ -134,7 +135,9 @@ def set_vehicle(job_id: UUID, body: VehicleIn, actor: Writer, db: DB):
 
 @router.post("/jobs/{job_id}/notes", response_model=EventOut, status_code=CREATED)
 def add_note(job_id: UUID, body: NoteIn, actor: Writer, db: DB):
-    event = svc.add_job_note(db, actor, job_id=job_id, note=body.note)
+    event = svc.add_job_note(
+        db, actor, job_id=job_id, note=body.note, idempotency_key=body.idempotency_key
+    )
     db.commit()
     return event
 

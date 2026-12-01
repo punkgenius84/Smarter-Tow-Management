@@ -70,7 +70,14 @@ All routes below sit under `/api/v1/companies/{company_id}`.
 - **Invoice:** `POST /jobs/{id}/invoice` (a discount carries a PIN approval)
 - **Approval PINs:** `PUT /me/approval-pin` (requires the current password), `POST /members/{membership_id}/approval-pin/revoke`
 
-Writes that clients may retry (job intake, status changes) accept an `idempotency_key`.
+Writes that clients may retry accept an optional `idempotency_key` (8–80 of `A-Z a-z 0-9 . _ : -`): job intake (`POST /jobs`), status changes, assignments, invoice issue, and, since issue #52, **customer create (`POST /customers`), job notes (`POST /jobs/{id}/notes`) and sent estimates (`POST /jobs/{id}/estimates`)**. Keys are unique per company and bound to the requesting user and a canonical hash of the request:
+
+- Same key, same user, same request → the original record (same `201` body), with no second customer, note, estimate or audit entry.
+- Same key with a different payload, job or user → `409`.
+- Concurrent retries with one key create at most one record.
+- Different companies never share keys.
+
+A replayed estimate is the one originally sent, not a re-priced one. Price previews store nothing and take no key. The web app sends a key for every one of these writes and keeps it until the request succeeds or is rejected, so a retry after a lost response reuses it.
 
 ## 5. Not solved here (launch blockers)
 

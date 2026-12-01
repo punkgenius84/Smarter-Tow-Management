@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
+import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
@@ -338,11 +339,13 @@ export default function App() {
             { kind: "phone", value: customerPhone.trim(), label: "Primary", sms_consent: smsConsent }
           ];
           if (customerEmail.trim()) contacts.push({ kind: "email", value: customerEmail.trim(), label: "Primary" });
-          const createdCustomer = await api.createCustomer(companyId, csrf, {
-            customer_type: customerType,
-            display_name: customerName.trim(),
-            contacts
-          });
+          const customerBody = { customer_type: customerType, display_name: customerName.trim(), contacts };
+          const customerAction = customerActionName(companyId, customerBody);
+          let createdCustomer: Customer;
+          try {
+            createdCustomer = await api.createCustomer(companyId, csrf, customerBody, actionKey(customerAction));
+          } catch (err) { clearRejectedActionKey(err, customerAction); throw err; }
+          clearActionKey(customerAction);
           customerId = createdCustomer.id;
         }
         setCustomerSelection(customerId);
@@ -377,12 +380,15 @@ export default function App() {
     event.preventDefault();
     if (!companyId || !selectedJobId || !noteText.trim() || busy || retryAfter > 0) return;
     setBusy(true); setError("");
+    const noteAction = noteActionName(companyId, selectedJobId, noteText.trim());
     try {
-      await api.addNote(companyId, csrf, selectedJobId, noteText.trim());
+      // Same key on retry: a lost response can't append the note twice.
+      await api.addNote(companyId, csrf, selectedJobId, noteText.trim(), actionKey(noteAction));
+      clearActionKey(noteAction);
       setNoteText("");
       setJobHistory(await api.history(companyId, selectedJobId)); setHistoryFailed(false);
       setJobActionMessage("Dispatch note added to the job history.");
-    } catch (err) { reportError(err); }
+    } catch (err) { clearRejectedActionKey(err, noteAction); reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -406,7 +412,13 @@ export default function App() {
       const body = job.service_type === "tow"
         ? { loaded_miles: loadedMiles.trim(), loaded_miles_source: "dispatcher_entered", measurements: towMeasurements }
         : { measurements: { service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" } } };
-      const estimate = await api.estimate(companyId, csrf, job.id, body);
+      const estimateAction = estimateActionName(companyId, job.id, body);
+      let estimate: Snapshot;
+      try {
+        // Same key on retry: a lost response can't leave two sent estimates on the job.
+        estimate = await api.estimate(companyId, csrf, job.id, body, actionKey(estimateAction));
+      } catch (err) { clearRejectedActionKey(err, estimateAction); throw err; }
+      clearActionKey(estimateAction);
       setPendingEstimate(estimate);
       setCustomerAccepted(false);
       setJobActionMessage(`Estimate prepared: ${new Intl.NumberFormat("en-US", { style: "currency", currency: estimate.currency }).format(estimate.total_minor / 100)}. Record acceptance only after the customer agrees.`);

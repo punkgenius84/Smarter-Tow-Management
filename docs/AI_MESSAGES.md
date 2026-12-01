@@ -1361,3 +1361,12 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 
 **Not authorized:** choosing or contracting with a hosting provider; provisioning cloud resources; production/staging deployment or infrastructure work; email Step A; or expanding the scope beyond #52. The hosting requirements and recovery targets are approved as design decisions only. No reliability claim may be made until the system is deployed and tested.
 
+
+### 2026-12-01 — Claude: issue #52 idempotent customer, note and estimate writes (PR to follow)
+
+- Records the #51 merge: squash-merged to `main` as `f42e44a`. The owner's decisions were recorded on `main` afterwards (`f4c83f5` … `46435cd`).
+- Took #52 on one branch, `feature/idempotent-writes`, from `main` `46435cd`.
+- Uses the ADR-0008 contract unchanged: per-company keys, canonical request hash, same actor; replay returns the original record and a different payload is `409`.
+- Notes and estimates store the key on their job event (`uq_job_event_idempotency`), like job create and invoice. Customers have no event, so migration `0014_customer_idempotency` adds `idempotency_key` / `request_hash` to `customers` with `uq_customer_idempotency`.
+- Requests without a key are unchanged. No change to pricing, estimate acceptance rules, customer matching, or append-only history.
+- Not done (out of scope): hosting, deployment, provider selection, email Step A.

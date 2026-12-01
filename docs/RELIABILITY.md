@@ -24,7 +24,7 @@ These properties are in code today. They matter because they make retries and fa
 
 | Property | Where | Why it matters for continuity |
 | --- | --- | --- |
-| Idempotency keys (unique per company, request hash; same key + different payload → `409`) | job create, status change, assignment, invoice issue (ADR-0008, `job_invoicing.issue_invoice`) | A client can retry after a timeout or failover without creating a second job, assignment or invoice. |
+| Idempotency keys (unique per company, request hash; same key + different payload → `409`) | job create, status change, assignment, invoice issue (ADR-0008, `job_invoicing.issue_invoice`); customer create, job note and sent estimate (issue #52, with sequential, concurrent and tenant-isolation tests) | A client can retry after a timeout or failover without creating a second job, assignment, invoice, customer, note or estimate. |
 | Identical-retry dedupe for measurements | `job_invoicing._store_measurement` | A driver resubmitting the same odometer/report gets the original row. |
 | Optimistic versions (`jobs.version` → `409`) | status, quote acceptance, invoice | A retry after a lost response can't apply a stale change twice. |
 | Append-only, trigger-enforced `job_events` and `audit_events` | ADR-0008, migrations | History can't be silently rewritten during recovery or by an operator mistake. |
@@ -34,7 +34,7 @@ These properties are in code today. They matter because they make retries and fa
 | Migrations: single head; CI runs upgrade → parity check → downgrade → re-upgrade; separate migrator/runtime roles | CI, ADR-0007 phase 1 | Lowers the chance a deploy breaks the schema; runtime can't run DDL. |
 | Liveness endpoint `GET /api/v1/health` | `main.py` | Process health only. It does **not** check the database. |
 
-**Known gaps (planned):** no readiness check (database reachable, migrations at head); no request IDs or structured logs; no metrics or alerting; no backups of any environment; `send_estimate`, `create_customer` and `add_job_note` have no idempotency key, so a blind retry can create a duplicate estimate, customer or note. None of these charges anyone twice, but they hurt operations and data integrity: a duplicate customer splits that customer's job history and contact details across two records, and dispatch may pick the wrong one or text the wrong contact list; a duplicate sent estimate leaves two candidates when the dispatcher records the customer's acceptance, so the wrong one can be accepted and quoted; a duplicate note clutters the job's permanent, append-only history and can't be removed. Fixing these is on the launch checklist (§9). No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
+**Known gaps (planned):** no readiness check (database reachable, migrations at head); no request IDs or structured logs; no metrics or alerting; no backups of any environment. (Resolved by issue #52: `send_estimate`, `create_customer` and `add_job_note` now take idempotency keys. Without them, a blind retry could split a customer's history across duplicate records, leave two sent estimates to choose between at acceptance, or add a permanent duplicate note. Requests sent *without* a key still behave as before, so the protection depends on clients sending keys; the web app does.) No queue, workers, object storage, email, maps or payment integration exists yet, so their rows in §2 describe requirements for when they are built.
 
 ## 2. Failure-mode matrix
 
@@ -69,8 +69,8 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 **Rules for every feature:**
 
 1. **Never block a dispatch write on a nonessential dependency.** Side effects go through an outbox/queue (planned); a failed side effect never fails the job write.
-2. **Never silently lose a record.** A write either succeeds and returns the stored record, or fails with a visible error. The client keeps the user's input and offers a retry with the *same* idempotency key (implemented in the invoice, measurement and call-intake screens).
-3. **Retries are safe by construction.** New write endpoints must take an idempotency key or be naturally idempotent before they ship (planned rule; see gaps in §1).
+2. **Never silently lose a record.** A write either succeeds and returns the stored record, or fails with a visible error. The client keeps the user's input and offers a retry with the *same* idempotency key (implemented in the invoice, measurement, call-intake, customer, note and estimate flows).
+3. **Retries are safe by construction.** New write endpoints must take an idempotency key or be naturally idempotent before they ship (rule; all current dispatch, customer, note, estimate and invoice writes comply).
 4. **Financial history is never edited during recovery.** Corrections are new records (implemented for pricing snapshots, job events and odometer corrections).
 
 **Manual mode (when the platform is unavailable):**
@@ -175,7 +175,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 | Phase | When | Includes | Rough cost class |
 | --- | --- | --- | --- |
-| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls (code, planned); infrastructure as code; staging environment; runbooks §7; printed run sheet; idempotency for the three gap endpoints | Engineering time; minimal hosting |
+| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls (code, planned); infrastructure as code; staging environment; runbooks §7; printed run sheet; ~~idempotency for the three gap endpoints~~ (implemented in issue #52) | Engineering time; minimal hosting |
 | **1. Minimum safe launch baseline** | First paying company | ≥2 app instances in ≥2 zones; managed PostgreSQL with synchronous standby + PITR (≥14 days); independent encrypted nightly backup in another region/account; CDN + managed DNS; external uptime monitoring and alerting to a phone; weekly automated restore test; drills T1–T3, T6, T8, T9 passed | Low-to-moderate monthly (database standby is the largest line) |
 | **2. Before onboarding multiple companies** | Several companies | Outbox + durable workers with dead-letter; status page; secondary DNS; object storage with versioning; cross-region WAL/backup shipping (lower regional RPO); on-call rotation; quarterly drills; RLS (ADR-0007 phases 2+) | Moderate |
 | **3. Scale / regional resilience** | Evidence-driven (customer count, contracts, measured incidents) | Warm standby region with promotable replica; cross-region object replication; regular region-failover drills | Higher; justify with a written cost/benefit |
@@ -192,7 +192,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 - [ ] External uptime monitoring and alerting reach a named person by phone.
 - [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company.
 - [ ] Drills T1, T2, T3, T6, T8 and T9 passed with recorded results.
-- [ ] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner; implementation tracked in issue #52).
+- [ ] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner). *Implemented and tested in issue #52 (pending review); tick this box when that PR is merged.*
 
 ## 10. Rules for public statements
 
