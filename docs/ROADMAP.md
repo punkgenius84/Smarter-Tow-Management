@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-11-30, `main` @ `8aea660`)
+## Status snapshot (2026-12-01, `main` @ `9d0e749`)
 
-Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #47 and #49 (all merged with exact-head CI green; CI on `main` @ `8aea660`: [run 46495588917](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46495588917), frontend build ✅ and backend checks ✅); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
+Verified against merged work and GitHub Actions on the current `main`. PRs #46 (dispatcher invoices), #47 (driver measurements), #49 (rate-schedule UI), #51 (dispatch continuity plan), and #53 (idempotency for customer, note and estimate writes) are merged. The exact PR-head checks for #53 passed, and the merge plus all three follow-up documentation pushes on `main` have completed CI successfully: [merge run 46562408904](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562408904), [latest run 46562461484](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562461484). There are currently no open PRs or open issues. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no deployment exists.
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -20,30 +20,29 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #
 | Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
 | Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
 | Rate schedules, estimates, accepted quotes | **API + E2E**: estimate → customer acceptance → quote; rate-schedule screen (view versions and rule conditions, one-rule revision, PIN publish). Creating a schedule from scratch is API/CLI only. | #20, #24, #31, #49 |
-| Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing (dispatcher) and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
+| Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
 | Price-change approval PINs | **API + E2E** for setting your own PIN and publishing schedules; discount approvals and PIN revoke are **API only** | #25, #49 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
 | Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
-| Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build yet | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
+| Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
-| Dispatch continuity, redundancy, disaster recovery | **Plan approved** (RPO/RTO targets and vendor-neutral hosting criteria approved 2026-11-30; nothing deployed or tested) | #50 (`docs/RELIABILITY.md`, ADR-0009) |
+| Dispatch continuity, redundancy, disaster recovery | **Plan approved**; targets and vendor-neutral criteria approved, but nothing deployed or drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
 
 **Launch gates (still open):**
 
-- **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral hosting requirements on 2026-11-30, but has not selected a provider. No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
-- **Dispatch continuity / disaster recovery:** the plan, RPO/RTO targets, and vendor-neutral hosting criteria are owner-approved (`docs/RELIABILITY.md`, ADR-0009); implementation and deployment remain outstanding. The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
-- **Duplicate prevention is a mandatory pre-launch gate:** idempotency for `send_estimate`, `create_customer` and `add_job_note`. Implemented and merged in PR #53 (`492be1c`), with sequential, concurrent, changed-payload and tenant-isolation tests.
-- **Account email is plan-only:** password reset, PIN recovery and security notices.
+- **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral criteria, but has not selected a provider. No production environment, deploy workflow or runtime secret injection exists.
+- **Dispatch continuity / disaster recovery:** owner-approved targets and design only. The `RELIABILITY.md` §9 checklist remains required before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before deployment and testing.
+- **Duplicate prevention:** the mandatory pre-launch idempotency work for `send_estimate`, `create_customer` and `add_job_note` is **complete**, merged in PR #53 (`492be1c`), with sequential, concurrent, changed-payload and tenant-isolation coverage.
+- **Account email remains plan-only**; Step A has not been authorized.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
 - **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
-- **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
+- **Legal check before charging:** Florida auto-renewal statute review for billing (`BILLING.md`).
 
-**Next:** implement issue #52 (the owner has authorized this pre-launch data-integrity work). Hosting-provider selection, production deployment, and email plan Step A remain **not yet authorized**.
-
+**Next:** no implementation task is currently open or authorized. Recommended next pre-launch engineering slice is Phase 0 operational safety: readiness checks, request IDs and structured logs, safe `reported_at` back-entry in the web workflow, and a printable manual dispatch run sheet/runbooks. Scope it as a focused issue and review before implementation. Hosting-provider selection, provisioning/deployment, and email plan Step A remain **not authorized**.
 ## Milestone 0 — Repository and engineering foundation
 
 **Goal:** Make the project safe and repeatable to develop.
