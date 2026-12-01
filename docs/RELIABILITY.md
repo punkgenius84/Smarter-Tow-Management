@@ -2,7 +2,7 @@
 
 > **Keep Trucking. Systems may fail. Operations must keep moving.**
 
-- **Status:** Plan only (issue #50). Nothing in this document is deployed. Hosting is undecided (owner decision pending).
+- **Status:** Owner-approved plan (2026-12-01; issue #50). Nothing in this document is deployed or tested. Hosting provider remains undecided.
 - **Date:** 2026-11-30
 - **Author:** Claude. Owner approves the targets and every hosting decision.
 - **Related:** `ARCHITECTURE.md` §7, `DECISIONS/ADR-0009-deployment-and-recovery-baseline.md`, `SECURITY.md`, `ROADMAP.md` (launch gates).
@@ -101,7 +101,7 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 
 ## 5. Recovery objectives (targets, not guarantees)
 
-RPO = how much recent data could be lost. RTO = how long until dispatch works again. These are **proposed targets for owner approval**. They stay targets until a drill (§8) shows we meet them, and they assume the Phase 1 baseline in §9.
+RPO = how much recent data could be lost. RTO = how long until dispatch works again. These targets were **approved by the owner on 2026-12-01**. They remain targets, not guarantees, until a drill (§8) shows we meet them, and they assume the Phase 1 baseline in §9.
 
 | Failure class | RPO target | RTO target | Assumptions |
 | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ RPO = how much recent data could be lost. RTO = how long until dispatch works ag
 | Region or provider loss (F7), Phase 3 | ≤ 5 min | ≤ 1 h | Warm standby region with a promotable replica. Higher cost; only with evidence of need. |
 | Nonessential integrations (F8–F12) | 0 (outbox) | Provider-dependent | Dispatch continues in degraded mode. |
 
-**Trade-offs to decide:** the database-primary target assumes a synchronous standby. That costs slightly slower writes and is sometimes a higher-priced tier, and it rules out providers that only offer asynchronous standbys. The alternative, an asynchronous standby, is cheaper but can lose up to about a minute of acknowledged writes on failover, which conflicts with the rule that an accepted dispatch write is never silently lost (§3). If the owner chooses it, this row and T2 must be changed to state that loss explicitly. A 24-hour regional RTO in Phase 1 is a deliberate cost choice, made acceptable by manual mode; it should be revisited before onboarding many companies (§9).
+**Owner decision (2026-12-01): approved.** The owner accepted the synchronous-standby requirement and the targets in this table, including the Phase 1 regional RPO/RTO of up to 24 hours. Do not silently substitute an asynchronous standby: it could lose acknowledged writes and does not meet the approved database-primary target. The 24-hour regional recovery target is a deliberate cost choice supported by manual mode; revisit it before onboarding many companies (§9).
 
 ## 6. Data safety during retries and failover
 
@@ -182,7 +182,8 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 **Launch-readiness checklist (all must be true before the first real company goes live):**
 
-- [ ] Owner has chosen the host and approved ADR-0009 and the §5 targets.
+- [ ] Owner has approved ADR-0009's vendor-neutral hosting criteria and the §5 targets (approved 2026-12-01).
+- [ ] Owner has selected a specific host that meets those criteria (still pending; no provider is approved).
 - [ ] Production, staging and development are separate, with separate credentials.
 - [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head.
 - [ ] Managed PostgreSQL with a synchronous standby and automatic failover to another zone, deletion protection, PITR ≥14 days.
@@ -191,7 +192,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 - [ ] External uptime monitoring and alerting reach a named person by phone.
 - [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company.
 - [ ] Drills T1, T2, T3, T6, T8 and T9 passed with recorded results.
-- [ ] Idempotency added to `send_estimate`, `create_customer` and `add_job_note`, or their duplicate risk explicitly accepted by the owner.
+- [ ] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner; implementation tracked in issue #52).
 
 ## 10. Rules for public statements
 
