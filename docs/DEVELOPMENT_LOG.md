@@ -2,14 +2,17 @@
 
 This is the concise shared record of implementation progress. The product blueprint remains in `PROJECT_CONTEXT.md`; this log records what has actually happened.
 
-## Current repository snapshot (2026-11-30, later)
+## Current repository snapshot (2026-12-01, `main` @ `9d0e749`)
 
-- **Default branch:** `main` @ `6d6eaa5` (PR #47). CI on `main` is green for `3c651da` (#41), `d2460bd` (#43), `1ec57bc` (#46) and `6d6eaa5` (#47): frontend build ✅, backend checks ✅.
-- **Merged since the reconciliation entry below:** #41 (docs and Towbook references), **#43** (customer intake, customer directory, job history; issue #42), **#46** (dispatcher pricing history and invoice issuing; issue #44), **#47** (driver odometer and on-scene reports; issue #45). All frontend-only.
-- **In progress:** issue #48 (rate-schedule management UI) on `feature/rate-schedule-ui`, PR pending review.
-- **Database migrations:** head `0013_user_mfa` (single head); none were added by #43, #46 or #47.
-- **No production deployment or production database exists.** Hosting is undecided.
-- **Branches:** the owner relaxed the earlier three-branch cap on 2026-11-30. Merged branches are kept until a cleanup after the project is completed; none are deleted now.
+- **Default branch:** `main` @ `9d0e749049e9ae4203efa5ac0b2c2e239a8781a7`.
+- **Latest completed work:** PR #53 merged as `492be1caf419c344c1df92b33f6eec5a396beb7f`. It adds idempotency protection to customer creation, job notes and sent estimates. The three mandatory pre-launch duplicate-prevention gaps are closed.
+- **CI:** exact PR-head run [46558809843](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46558809843), merge run [46562408904](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562408904), and all three subsequent `main` documentation runs [46562451203](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562451203), [46562455309](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562455309), [46562461484](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562461484) completed successfully.
+- **Open work:** no open pull requests and no open issues at this snapshot. No implementation branch is active in the handoff.
+- **Recent merged product work:** #43 customer intake/history; #46 dispatcher pricing history and invoice issuing; #47 driver odometer/on-scene reports; #49 rate-schedule UI; #51 reliability and recovery plan; #53 idempotent writes.
+- **Database:** PR #53 added migration `0014_customer_idempotency`; the current migration head should be verified from a fresh database before any deployment.
+- **Operations:** no production deployment or production database exists. Hosting is undecided. Owner-approved RPO/RTO targets and vendor-neutral criteria are documented, not deployed or tested.
+- **Owner restrictions:** no provider selection, cloud provisioning, staging/production deployment, or email recovery Step A without a separate explicit authorization.
+- **Next recommendation:** create a focused Phase 0 issue for readiness checks, request IDs/structured logs, `reported_at` back-entry, and a printable manual dispatch run sheet/runbooks. This is a recommendation only; no implementation is authorized by this documentation update.
 
 ## 2026-11-23 — Project coordination established
 
