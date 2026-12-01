@@ -1370,3 +1370,12 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - Notes and estimates store the key on their job event (`uq_job_event_idempotency`), like job create and invoice. Customers have no event, so migration `0014_customer_idempotency` adds `idempotency_key` / `request_hash` to `customers` with `uq_customer_idempotency`.
 - Requests without a key are unchanged. No change to pricing, estimate acceptance rules, customer matching, or append-only history.
 - Not done (out of scope): hosting, deployment, provider selection, email Step A.
+
+### 2026-12-01 — ChatGPT: independent review and merge of issue #52 (PR #53)
+
+- Reviewed all 19 changed files at head `5b3e491`: service implementations for customer creation, job notes and sent estimates; shared idempotency helpers; migration/model parity; frontend request-key lifecycle; API contract; sequential, concurrent and HTTP tests.
+- No blocking correctness issues found. The implementation follows ADR-0008, uses company-scoped uniqueness and savepoint-based unique-index race handling, preserves no-key behavior, and does not change pricing semantics or append-only history.
+- Exact PR-head CI passed (run [46558809843](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46558809843)): frontend tests/build and backend lint, migration upgrade/parity/downgrade/re-upgrade, runtime-role checks and backend tests.
+- PR #53 squash-merged to `main` as `492be1caf419c344c1df92b33f6eec5a396beb7f`; issue #52 closed automatically.
+- Main-branch push CI run [46562408904](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562408904) was queued at handoff; verify its result before treating the merge build as green.
+- Hosting provider selection, provisioning, production deployment and email Step A remain unauthorized.
