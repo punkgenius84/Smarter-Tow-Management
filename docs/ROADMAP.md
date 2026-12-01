@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-11-30, `main` @ `6d6eaa5`)
+## Status snapshot (2026-11-30, `main` @ `8aea660`)
 
-Verified against merged PRs and the code on `main`. Rows updated for #43, #46 and #47 (all merged with exact-head CI green); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
+Verified against merged PRs and the code on `main`. Rows updated for #43, #46, #47 and #49 (all merged with exact-head CI green; CI on `main` @ `8aea660`: [run 46495588917](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46495588917), frontend build ✅ and backend checks ✅); the earlier snapshot was taken at `73e1ea6`. Legend: **API** means it works through the backend HTTP API with tests. **E2E** means a user can also do it in the web app. Neither means production-ready: there's no deployment yet (see *Launch gates*).
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -19,23 +19,25 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46 an
 | Customers, jobs, vehicles, job event history | **API + E2E**: call intake with customer pick/create, customer directory, job history and notes | #16, #27, #31, #43 |
 | Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
 | Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
-| Rate schedules, estimates, accepted quotes | **API**; estimate → customer acceptance → quote **E2E**. Rate-schedule screen (view, one-rule revision, PIN publish) is in review for #48. | #20, #24, #31 |
+| Rate schedules, estimates, accepted quotes | **API + E2E**: estimate → customer acceptance → quote; rate-schedule screen (view versions and rule conditions, one-rule revision, PIN publish). Creating a schedule from scratch is API/CLI only. | #20, #24, #31, #49 |
 | Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing (dispatcher) and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
-| Price-change approval PINs | **API only**; a set-PIN form ships with the #48 rate-schedule screen (in review) | #25 |
+| Price-change approval PINs | **API + E2E** for setting your own PIN and publishing schedules; discount approvals and PIN revoke are **API only** | #25, #49 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
 | Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
 | Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build yet | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
+| Dispatch continuity, redundancy, disaster recovery | **Plan only** (targets proposed, nothing deployed or tested) | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
 
 **Launch gates (still open):**
 
 - **Hosting and deployment are undecided.** No production environment, deploy workflow or runtime secret injection exists. GitHub repository secrets (e.g. `RESEND_API_KEY`) don't reach a runtime by themselves.
+- **Dispatch continuity / disaster recovery:** plan only (`docs/RELIABILITY.md`, ADR-0009 proposed). The launch-readiness checklist in `RELIABILITY.md` §9 must be complete before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before then.
 - **Account email is plan-only:** password reset, PIN recovery and security notices.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
-- **Screens missing for existing API features:** rate schedules and approval PINs (in review for #48); odometer corrections; dispatcher on-behalf measurements. No API lists a company's approvers yet, so publishing uses the signed-in approver.
+- **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** the Florida auto-renewal statute review for billing (BILLING.md).
 
@@ -93,8 +95,8 @@ Verified against merged PRs and the code on `main`. Rows updated for #43, #46 an
 **Current state (2026-11-30):**
 
 - **Backend/API:** the full dispatch-to-invoice path works end to end over HTTP, with immutable pricing snapshots (#13-#27).
-- **Web app:** covers intake → estimate → customer acceptance → quote → assign → dispatch → status steps (#31).
-- **No screens yet:** issuing invoices, managing rate schedules, and customer/job history. The exit criterion is therefore met **at the API level only**.
+- **Web app:** covers the whole path: call intake with customer pick/create, customer directory and job history/notes (#43); estimate → customer acceptance → quote → assign → dispatch → status steps (#31); pricing history and invoice issuing (#46); rate-schedule viewing, one-rule revision and PIN-approved publishing (#49). The exit criterion is met **end to end in the web app**, though not in production (no deployment yet; see *Launch gates*).
+- **Remaining limitations:** creating a rate schedule from scratch is API/CLI only; there is no approver picker (publishing uses the signed-in approver because no API lists approvers); discounts with PIN approval, odometer corrections and dispatcher on-behalf measurements are API only; `send_estimate`, `create_customer` and `add_job_note` lack idempotency keys (a launch requirement in `RELIABILITY.md` §9).
 
 ## Milestone 3 — Driver experience
 
