@@ -89,6 +89,8 @@ def create_job(body: JobIn, actor: Writer, db: DB):
         vehicle=fields.pop("vehicle", None),
         idempotency_key=fields.pop("idempotency_key", None),
         reported_at=fields.pop("reported_at", None),
+        received_at=fields.pop("received_at", None),
+        paper_ref=fields.pop("paper_ref", None),
         **fields,
     )
     db.commit()

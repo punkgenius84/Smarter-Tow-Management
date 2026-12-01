@@ -80,6 +80,9 @@ class JobIn(In):
     vehicle: dict[str, Any] | None = None
     idempotency_key: str | None = None
     reported_at: datetime | None = None
+    # Paper back-entry (issue #55): both or neither.
+    received_at: datetime | None = None
+    paper_ref: str | None = None
 
 
 class JobDetailsIn(In):
@@ -126,6 +129,8 @@ class JobOut(Out):
     requested_for: datetime | None
     created_at: datetime
     updated_at: datetime
+    received_at: datetime
+    paper_ref: str | None
 
 
 class VehicleOut(Out):

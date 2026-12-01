@@ -23,7 +23,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
@@ -666,7 +666,10 @@ def list_jobs(
     if statuses is not None:
         wanted = [_enum(s, JobStatus, "status") for s in statuses]
         statement = statement.where(Job.status.in_(wanted))
-    statement = statement.order_by(Job.number.desc()).limit(max(1, min(limit, 500)))
+    # Newest call first by when it was received, so back-entered paper calls sit in order.
+    statement = statement.order_by(Job.received_at.desc(), Job.number.desc()).limit(
+        max(1, min(limit, 500))
+    )
     return list(db.scalars(scope_to_company(statement, Job, actor)))
 
 
@@ -725,6 +728,51 @@ def _next_job_number(db: Session, company_id: UUID) -> int:
     return allocated - 1
 
 
+# Paper back-entry bounds (issue #55; RELIABILITY.md §3). A paper call can be entered up
+# to a week after it was received (covers a multi-day outage); a received time may be at
+# most a couple of minutes ahead of the server clock (device clock skew).
+BACK_ENTRY_MAX_AGE = timedelta(days=7)
+BACK_ENTRY_MAX_SKEW = timedelta(minutes=2)
+_PAPER_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 #._/:-]{0,39}$")
+
+
+def _back_entry(
+    db: Session, received_at: datetime | None, paper_ref: str | None
+) -> tuple[datetime, str] | None:
+    """Validate a paper call's received time and run-sheet reference (both or neither)."""
+    if received_at is None and paper_ref is None:
+        return None
+    if received_at is None or paper_ref is None:
+        raise JobError(
+            "A paper call needs both received_at (when the call came in) and paper_ref "
+            "(its run-sheet reference)."
+        )
+    if not isinstance(received_at, datetime) or received_at.tzinfo is None:
+        raise JobError("received_at must be a timezone-aware date and time.")
+    ref = " ".join(str(paper_ref).split())
+    if not _PAPER_REF.match(ref):
+        raise JobError(
+            "paper_ref must be 1–40 letters, digits, spaces or # . _ / : - "
+            "(e.g. '2026-12-01 A-07')."
+        )
+    now = db.scalar(select(func.now()))
+    if received_at > now + BACK_ENTRY_MAX_SKEW:
+        raise JobError("received_at can't be in the future.")
+    if received_at < now - BACK_ENTRY_MAX_AGE:
+        raise JobError("received_at is more than 7 days ago; paper calls must be entered sooner.")
+    # Stored and hashed in UTC, so a retry that spells the same instant with another
+    # offset is still the same request.
+    return received_at.astimezone(UTC), ref
+
+
+def _paper_conflict(db: Session, actor: TenantContext, ref: str) -> JobConflict:
+    number = db.scalar(
+        select(Job.number).where(Job.company_id == actor.company_id, Job.paper_ref == ref)
+    )
+    where = f" as job #{number}" if number is not None else ""
+    return JobConflict(f"Paper call {ref} was already entered{where}. It can't be entered twice.")
+
+
 def create_job(
     db: Session,
     actor: TenantContext,
@@ -735,12 +783,20 @@ def create_job(
     vehicle: Mapping[str, Any] | None = None,
     idempotency_key: str | None = None,
     reported_at: datetime | None = None,
+    received_at: datetime | None = None,
+    paper_ref: str | None = None,
     **details: Any,
 ) -> Job:
     """Create a ``new`` job (and optionally its vehicle) with a ``job_created`` event.
 
     ``details`` takes the other ``JOB_DETAIL_FIELDS`` (tow_authority, urgency, customer IDs,
     coordinates, notes, destination, requested_for).
+
+    **Paper back-entry:** a call taken on the paper run sheet during an outage is entered
+    with ``received_at`` (when the call came in) and ``paper_ref`` (its run-sheet
+    reference, unique per company). ``created_at`` and the event's ``occurred_at`` stay the
+    server's entry time; the ``job_created`` event's ``reported_at`` records the received
+    time. Neither field can be edited afterwards.
     """
     require_permission(db, actor, JOBS_CREATE)
     values = _job_values(
@@ -756,12 +812,20 @@ def create_job(
     vehicle_values = _vehicle_values(vehicle) if vehicle else None
     if reported_at is not None and reported_at.tzinfo is None:
         raise JobError("reported_at must be timezone-aware.")
+    back_entry = _back_entry(db, received_at, paper_ref)
+    if back_entry is not None:
+        if reported_at is not None and reported_at != back_entry[0]:
+            raise JobError("For a paper call, give received_at only (it is the reported time).")
+        reported_at = back_entry[0]
 
     request_hash = None
     if idempotency_key is not None:
         if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.match(idempotency_key):
             raise JobError("idempotency_key must be 8–80 letters, digits or . _ : -")
-        request_hash = _request_hash("create_job", {"job": values, "vehicle": vehicle_values or {}})
+        hashed: dict[str, Any] = {"job": values, "vehicle": vehicle_values or {}}
+        if back_entry is not None:
+            hashed["back_entry"] = {"received_at": back_entry[0], "paper_ref": back_entry[1]}
+        request_hash = _request_hash("create_job", hashed)
         existing = _replay(
             db,
             actor,
@@ -772,7 +836,24 @@ def create_job(
         if existing is not None:
             return existing
     _validate_customers(db, actor, values)
+    if back_entry is not None and db.scalar(
+        select(Job.id).where(Job.company_id == actor.company_id, Job.paper_ref == back_entry[1])
+    ):
+        # The entry may be this very request, committed by a concurrent retry after our
+        # first replay check: replay it rather than reporting a duplicate.
+        if idempotency_key is not None:
+            existing = _replay(
+                db,
+                actor,
+                key=idempotency_key,
+                request_hash=request_hash,
+                event_type=JobEventType.JOB_CREATED,
+            )
+            if existing is not None:
+                return existing
+        raise _paper_conflict(db, actor, back_entry[1])
 
+    created_payload: dict[str, Any] = {"number": None, "job": values}
     try:
         with db.begin_nested():
             job = Job(
@@ -782,14 +863,21 @@ def create_job(
                 created_by_user_id=actor.user_id,
                 **values,
             )
+            if back_entry is not None:
+                job.received_at, job.paper_ref = back_entry
+                created_payload["back_entry"] = {
+                    "received_at": back_entry[0],
+                    "paper_ref": back_entry[1],
+                }
             db.add(job)
             db.flush()
+            created_payload["number"] = job.number
             _event(
                 db,
                 actor,
                 job,
                 JobEventType.JOB_CREATED,
-                {"number": job.number, "job": values},
+                created_payload,
                 to_status=JobStatus.NEW.value,
                 idempotency_key=idempotency_key,
                 request_hash=request_hash,
@@ -800,6 +888,20 @@ def create_job(
                 _event(db, actor, job, JobEventType.VEHICLE_ADDED, {"vehicle": vehicle_values})
             db.flush()
     except IntegrityError as exc:
+        if back_entry is not None and "uq_job_paper_ref" in str(exc.orig):
+            # A concurrent request entered the same paper call. A retry of *this* request
+            # (same key) replays; anything else is told which job already has it.
+            if idempotency_key is not None:
+                existing = _replay(
+                    db,
+                    actor,
+                    key=idempotency_key,
+                    request_hash=request_hash,
+                    event_type=JobEventType.JOB_CREATED,
+                )
+                if existing is not None:
+                    return existing
+            raise _paper_conflict(db, actor, back_entry[1]) from exc
         # A concurrent request with the same key committed first: replay or 409.
         if idempotency_key is None or "uq_job_event_idempotency" not in str(exc.orig):
             raise
