@@ -2,7 +2,7 @@
 
 > **Keep Trucking. Systems may fail. Operations must keep moving.**
 
-- **Status:** Owner-approved plan (2026-12-01; issue #50). Nothing in this document is deployed or tested. Hosting provider remains undecided.
+- **Status:** Owner-approved plan (2026-11-30; issue #50). Nothing in this document is deployed or tested. Hosting provider remains undecided.
 - **Date:** 2026-11-30
 - **Author:** Claude. Owner approves the targets and every hosting decision.
 - **Related:** `ARCHITECTURE.md` §7, `DECISIONS/ADR-0009-deployment-and-recovery-baseline.md`, `SECURITY.md`, `ROADMAP.md` (launch gates).
@@ -101,7 +101,7 @@ Severity: **S1** dispatch stops or data at risk; **S2** a workflow is degraded b
 
 ## 5. Recovery objectives (targets, not guarantees)
 
-RPO = how much recent data could be lost. RTO = how long until dispatch works again. These targets were **approved by the owner on 2026-12-01**. They remain targets, not guarantees, until a drill (§8) shows we meet them, and they assume the Phase 1 baseline in §9.
+RPO = how much recent data could be lost. RTO = how long until dispatch works again. These targets were **approved by the owner on 2026-11-30**. They remain targets, not guarantees, until a drill (§8) shows we meet them, and they assume the Phase 1 baseline in §9.
 
 | Failure class | RPO target | RTO target | Assumptions |
 | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ RPO = how much recent data could be lost. RTO = how long until dispatch works ag
 | Region or provider loss (F7), Phase 3 | ≤ 5 min | ≤ 1 h | Warm standby region with a promotable replica. Higher cost; only with evidence of need. |
 | Nonessential integrations (F8–F12) | 0 (outbox) | Provider-dependent | Dispatch continues in degraded mode. |
 
-**Owner decision (2026-12-01): approved.** The owner accepted the synchronous-standby requirement and the targets in this table, including the Phase 1 regional RPO/RTO of up to 24 hours. Do not silently substitute an asynchronous standby: it could lose acknowledged writes and does not meet the approved database-primary target. The 24-hour regional recovery target is a deliberate cost choice supported by manual mode; revisit it before onboarding many companies (§9).
+**Owner decision (2026-11-30): approved.** The owner accepted the synchronous-standby requirement and the targets in this table, including the Phase 1 regional RPO/RTO of up to 24 hours. Do not silently substitute an asynchronous standby: it could lose acknowledged writes and does not meet the approved database-primary target. The 24-hour regional recovery target is a deliberate cost choice supported by manual mode; revisit it before onboarding many companies (§9).
 
 ## 6. Data safety during retries and failover
 
@@ -182,7 +182,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 **Launch-readiness checklist (all must be true before the first real company goes live):**
 
-- [ ] Owner has approved ADR-0009's vendor-neutral hosting criteria and the §5 targets (approved 2026-12-01).
+- [ ] Owner has approved ADR-0009's vendor-neutral hosting criteria and the §5 targets (approved 2026-11-30).
 - [ ] Owner has selected a specific host that meets those criteria (still pending; no provider is approved).
 - [ ] Production, staging and development are separate, with separate credentials.
 - [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head.
