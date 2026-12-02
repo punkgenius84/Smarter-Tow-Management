@@ -22,6 +22,7 @@ from sqlalchemy import case, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.config_check import STRICT_ENVIRONMENTS, app_env
 from app.db import get_db
 from app.models import (
     AuditEvent,
@@ -43,7 +44,7 @@ ABSOLUTE_HOURS = int(os.getenv("SESSION_ABSOLUTE_HOURS", "12"))
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true").lower() == "true"
 COOKIE_NAME = "__Host-stm_session" if COOKIE_SECURE else "stm_session"
 COOKIE_MAX_AGE = ABSOLUTE_HOURS * 60 * 60
-APP_ENV = os.getenv("APP_ENV", "development").lower()
+APP_ENV = app_env()  # strict: an unrecognized value fails at import
 RATE_LIMIT_KEY = os.getenv("AUTH_RATE_LIMIT_KEY", "local-development-rate-limit-key")
 CSRF_KEY = os.getenv("AUTH_CSRF_KEY", "local-development-csrf-signing-key")
 # Encrypts authenticator-app secrets and keys recovery-code hashes (app.mfa).
@@ -59,7 +60,7 @@ TRUSTED_ORIGINS = {
     for origin in os.getenv("TRUSTED_ORIGINS", "").split(",")
     if origin.strip()
 }
-if APP_ENV == "production" and (
+if APP_ENV in STRICT_ENVIRONMENTS and (
     not COOKIE_SECURE
     or not TRUSTED_ORIGINS
     or len(os.getenv("AUTH_RATE_LIMIT_KEY", "")) < 32
@@ -70,7 +71,7 @@ if APP_ENV == "production" and (
     or hmac.compare_digest(MFA_KEY, CSRF_KEY)
 ):
     raise RuntimeError(
-        "Production requires Secure cookies, explicit TRUSTED_ORIGINS, and separate "
+        "Staging and production require Secure cookies, explicit TRUSTED_ORIGINS, and separate "
         "32+ character AUTH_RATE_LIMIT_KEY, AUTH_CSRF_KEY and AUTH_MFA_KEY values."
     )
 
@@ -118,9 +119,7 @@ def _check_origin(request: Request) -> None:
 def _check_csrf(request: Request, session: UserSession, csrf_token: str | None) -> None:
     _check_origin(request)
     if not csrf_token or not hmac.compare_digest(_digest(csrf_token), session.csrf_hash):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed."
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed.")
 
 
 def _rate_limit_key(value: str) -> str:
@@ -129,9 +128,7 @@ def _rate_limit_key(value: str) -> str:
 
 def _csrf_token_for_session(session_id: UUID) -> str:
     """Derive a recoverable, session-bound CSRF token with its own signing key."""
-    return hmac.new(
-        CSRF_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256
-    ).hexdigest()
+    return hmac.new(CSRF_KEY.encode(), f"csrf:{session_id}".encode(), hashlib.sha256).hexdigest()
 
 
 def _throttle_error(retry_after: int) -> HTTPException:
@@ -163,17 +160,24 @@ def _reserve_login_attempt(
     A rejected request rolls back its own increments and consumes no budget.
     """
     keys = _login_rate_limit_keys(email, client_ip)
-    db.execute(delete(AuthRateLimit).where(
-        AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
-    ))
+    db.execute(
+        delete(AuthRateLimit).where(
+            AuthRateLimit.window_started_at < func.now() - text("interval '1 day'")
+        )
+    )
     rows = {}
     # Fixed key order (dict insertion order) keeps lock acquisition order consistent.
     for label, key_hash in keys.items():
         expired = AuthRateLimit.window_started_at < func.now() - text("interval '15 minutes'")
         statement = (
             pg_insert(AuthRateLimit)
-            .values(key_hash=key_hash, window_started_at=func.now(), last_attempt_at=func.now(),
-                    attempts=0, pending_attempts=1)
+            .values(
+                key_hash=key_hash,
+                window_started_at=func.now(),
+                last_attempt_at=func.now(),
+                attempts=0,
+                pending_attempts=1,
+            )
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key_hash],
                 set_={
@@ -186,8 +190,12 @@ def _reserve_login_attempt(
                     ),
                 },
             )
-            .returning(AuthRateLimit.attempts, AuthRateLimit.pending_attempts,
-                       AuthRateLimit.window_started_at, AuthRateLimit.last_attempt_at)
+            .returning(
+                AuthRateLimit.attempts,
+                AuthRateLimit.pending_attempts,
+                AuthRateLimit.window_started_at,
+                AuthRateLimit.last_attempt_at,
+            )
         )
         rows[label] = db.execute(statement).one()
     now = db.scalar(select(func.clock_timestamp()))
@@ -215,35 +223,53 @@ def _reserve_login_attempt(
 
 
 def _release_login_reservation(db: Session, keys: dict[str, str]) -> None:
-    db.execute(update(AuthRateLimit).where(
-        AuthRateLimit.key_hash.in_(keys.values())
-    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0)))
-    db.execute(delete(AuthRateLimit).where(
-        AuthRateLimit.key_hash.in_(keys.values()), AuthRateLimit.attempts == 0,
-        AuthRateLimit.pending_attempts == 0,
-    ))
+    db.execute(
+        update(AuthRateLimit)
+        .where(AuthRateLimit.key_hash.in_(keys.values()))
+        .values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0))
+    )
+    db.execute(
+        delete(AuthRateLimit).where(
+            AuthRateLimit.key_hash.in_(keys.values()),
+            AuthRateLimit.attempts == 0,
+            AuthRateLimit.pending_attempts == 0,
+        )
+    )
     db.commit()
 
 
 def _finalize_failed_login(db: Session, keys: dict[str, str]) -> None:
-    db.execute(update(AuthRateLimit).where(
-        AuthRateLimit.key_hash.in_(keys.values())
-    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
-             attempts=AuthRateLimit.attempts + 1, last_attempt_at=func.now()))
+    db.execute(
+        update(AuthRateLimit)
+        .where(AuthRateLimit.key_hash.in_(keys.values()))
+        .values(
+            pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
+            attempts=AuthRateLimit.attempts + 1,
+            last_attempt_at=func.now(),
+        )
+    )
     db.commit()
 
 
 def _finalize_successful_login(db: Session, keys: dict[str, str]) -> None:
     account_keys = (keys["account_ip"], keys["account"])
-    db.execute(update(AuthRateLimit).where(
-        AuthRateLimit.key_hash.in_(keys.values())
-    ).values(pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
-             attempts=case((AuthRateLimit.key_hash.in_(account_keys), 0),
-                           else_=AuthRateLimit.attempts)))
-    db.execute(delete(AuthRateLimit).where(
-        AuthRateLimit.key_hash.in_(keys.values()), AuthRateLimit.attempts == 0,
-        AuthRateLimit.pending_attempts == 0,
-    ))
+    db.execute(
+        update(AuthRateLimit)
+        .where(AuthRateLimit.key_hash.in_(keys.values()))
+        .values(
+            pending_attempts=func.greatest(AuthRateLimit.pending_attempts - 1, 0),
+            attempts=case(
+                (AuthRateLimit.key_hash.in_(account_keys), 0), else_=AuthRateLimit.attempts
+            ),
+        )
+    )
+    db.execute(
+        delete(AuthRateLimit).where(
+            AuthRateLimit.key_hash.in_(keys.values()),
+            AuthRateLimit.attempts == 0,
+            AuthRateLimit.pending_attempts == 0,
+        )
+    )
     db.commit()
 
 
@@ -253,8 +279,9 @@ def _credential_binding(user: User) -> str:
 
 
 def _trusted_device_signature(payload: str, binding: str) -> str:
-    return hmac.new(CSRF_KEY.encode(), f"trusted-device:{payload}:{binding}".encode(),
-                    hashlib.sha256).hexdigest()
+    return hmac.new(
+        CSRF_KEY.encode(), f"trusted-device:{payload}:{binding}".encode(), hashlib.sha256
+    ).hexdigest()
 
 
 def _trusted_device_token(user: User, *, issued_at: int | None = None) -> str:
@@ -410,14 +437,16 @@ def issue_session(
     )
     db.add(session)
     db.flush()
-    db.add(AuditEvent(
-        company_id=None,
-        actor_user_id=user.id,
-        action="auth.login_pending_mfa" if pending else "auth.login",
-        target_type="user",
-        target_id=str(user.id),
-        details={"session_id": str(session.id), "mfa_verified": mfa_verified},
-    ))
+    db.add(
+        AuditEvent(
+            company_id=None,
+            actor_user_id=user.id,
+            action="auth.login_pending_mfa" if pending else "auth.login",
+            target_type="user",
+            target_id=str(user.id),
+            details={"session_id": str(session.id), "mfa_verified": mfa_verified},
+        )
+    )
     db.commit()
     response.set_cookie(
         key=COOKIE_NAME,
@@ -484,9 +513,11 @@ def login(
     normalized_email = str(payload.email).strip().lower()
     client_ip = request.client.host if request.client else "unknown"
     user = db.scalar(select(User).where(User.email == normalized_email))
-    trusted_device = bool(user is not None and user.is_active and _has_trusted_device(
-        request.cookies.get(TRUSTED_DEVICE_COOKIE_NAME), user
-    ))
+    trusted_device = bool(
+        user is not None
+        and user.is_active
+        and _has_trusted_device(request.cookies.get(TRUSTED_DEVICE_COOKIE_NAME), user)
+    )
     reservation_keys = _reserve_login_attempt(
         db, email=normalized_email, client_ip=client_ip, trusted_device=trusted_device
     )
@@ -516,9 +547,13 @@ def login(
     session = issue_session(db, response, user, pending=two_factor, mfa_verified=False)
     csrf_token = _csrf_token_for_session(session.id)
     response.set_cookie(
-        key=TRUSTED_DEVICE_COOKIE_NAME, value=_trusted_device_token(user),
-        max_age=TRUSTED_DEVICE_MAX_AGE, httponly=True, secure=COOKIE_SECURE,
-        samesite="strict", path="/",
+        key=TRUSTED_DEVICE_COOKIE_NAME,
+        value=_trusted_device_token(user),
+        max_age=TRUSTED_DEVICE_MAX_AGE,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="strict",
+        path="/",
     )
     return {
         "csrf_token": csrf_token,
@@ -591,14 +626,16 @@ def select_tenant(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Company access denied."
         ) from exc
-    db.add(AuditEvent(
-        company_id=context.company_id,
-        actor_user_id=auth.user.id,
-        action="auth.tenant_selected",
-        target_type="company",
-        target_id=str(context.company_id),
-        details={"membership_id": str(context.membership_id)},
-    ))
+    db.add(
+        AuditEvent(
+            company_id=context.company_id,
+            actor_user_id=auth.user.id,
+            action="auth.tenant_selected",
+            target_type="company",
+            target_id=str(context.company_id),
+            details={"membership_id": str(context.membership_id)},
+        )
+    )
     db.commit()
     return {"company_id": str(context.company_id), "membership_id": str(context.membership_id)}
 
@@ -612,21 +649,26 @@ def logout(
 ) -> Response:
     auth.session.revoked_at = _now()
     auth.session.revoke_reason = "logout"
-    db.add(AuditEvent(
-        company_id=None,
-        actor_user_id=auth.user.id,
-        action="auth.logout",
-        target_type="user",
-        target_id=str(auth.user.id),
-        details={"session_id": str(auth.session.id)},
-    ))
+    db.add(
+        AuditEvent(
+            company_id=None,
+            actor_user_id=auth.user.id,
+            action="auth.logout",
+            target_type="user",
+            target_id=str(auth.user.id),
+            details={"session_id": str(auth.session.id)},
+        )
+    )
     db.commit()
     response.delete_cookie(
         key=COOKIE_NAME, path="/", secure=COOKIE_SECURE, httponly=True, samesite="lax"
     )
     response.delete_cookie(
-        key=TRUSTED_DEVICE_COOKIE_NAME, path="/", secure=COOKIE_SECURE,
-        httponly=True, samesite="strict",
+        key=TRUSTED_DEVICE_COOKIE_NAME,
+        path="/",
+        secure=COOKIE_SECURE,
+        httponly=True,
+        samesite="strict",
     )
     response.status_code = status.HTTP_204_NO_CONTENT
     return response

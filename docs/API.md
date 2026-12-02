@@ -50,7 +50,7 @@ Drivers (`jobs.view`, without `jobs.view_all`) reach only jobs assigned to them,
 | 422 | Status change refused by the state machine | adds `"code"` (for example `quote_required`, `invalid_transition`) |
 | 422 | Assignment refused | adds `"problems"`: every reason, not just the first |
 
-Service messages are written for end users and contain no secrets. Unexpected exceptions fall through to a generic 500.
+Service messages are written for end users and contain no secrets. Unexpected exceptions fall through to a generic 500. If the database can't be reached, the API returns `503` with `Retry-After` instead; the write's outcome is then unknown, so retry only with the same `idempotency_key` (see below and `docs/OPERATIONS.md`).
 
 Money and measurements travel as **decimal strings** (`"12.5"`). JSON numbers are refused for those fields, so no float ever reaches the pricing engine. Totals come back as integer minor units (`total_minor`).
 

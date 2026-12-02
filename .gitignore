@@ -44,3 +44,6 @@ local-data/
 # Test artifacts
 playwright-report/
 test-results/
+
+# TypeScript incremental build info
+*.tsbuildinfo

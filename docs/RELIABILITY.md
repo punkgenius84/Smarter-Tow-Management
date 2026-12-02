@@ -5,7 +5,7 @@
 - **Status:** Owner-approved plan (2026-11-30; issue #50). Nothing in this document is deployed or tested. Hosting provider remains undecided.
 - **Date:** 2026-11-30
 - **Author:** Claude. Owner approves the targets and every hosting decision.
-- **Related:** `ARCHITECTURE.md` §7, `DECISIONS/ADR-0009-deployment-and-recovery-baseline.md`, `SECURITY.md`, `ROADMAP.md` (launch gates).
+- **Related:** `ARCHITECTURE.md` §7, `DECISIONS/ADR-0009-deployment-and-recovery-baseline.md`, `SECURITY.md`, `ROADMAP.md` (launch gates), `DEPLOYMENT.md` (release contract), `operations/RUNBOOKS.md` (§7 runbooks), `HOSTING_COMPARISON.md` (provider research, no selection).
 
 This is an internal engineering requirement. It is **not** a reliability claim and must not be used as one. Any future public statement needs deployed architecture and measured evidence behind it (§10).
 
@@ -123,7 +123,9 @@ RPO = how much recent data could be lost. RTO = how long until dispatch works ag
 - **Auditability:** recovery actions (restore, failover, manual re-entry, support actions) are themselves recorded: in `audit_events` where the app performs them, otherwise in the incident record (§7.6).
 - **Immutable financial history:** never "fix" a snapshot, invoice or job event in place after a restore. Use the existing correction paths.
 
-## 7. Recovery procedures (to be written as runbooks in Phase 0)
+## 7. Recovery procedures
+
+The step-by-step runbooks for §7.1–7.6 are in [`operations/RUNBOOKS.md`](operations/RUNBOOKS.md) (issue #57: written, **not rehearsed**). The summaries below are the requirements those runbooks implement.
 
 ### 7.1 Backup verification
 
@@ -148,7 +150,7 @@ Expand → migrate → contract: a migration may add columns/tables but must not
 
 ### 7.5 Queue replay
 
-Handlers are idempotent; replaying the dead-letter queue or an outbox range is safe. Replays are logged with who started them and why.
+**Not applicable yet:** no queue or outbox exists. When built: handlers are idempotent; replaying the dead-letter queue or an outbox range is safe. Replays are logged with who started them and why.
 
 ### 7.6 Incident ownership and communication
 
@@ -176,7 +178,7 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 | Phase | When | Includes | Rough cost class |
 | --- | --- | --- | --- |
-| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); ~~readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls~~ (implemented in issue #55, not deployed); infrastructure as code; staging environment; runbooks §7; ~~printed run sheet and paper-dispatch runbook~~ (issue #55); ~~idempotency for the three gap endpoints~~ (implemented in issue #52) | Engineering time; minimal hosting |
+| **0. Before any real customer data** | Now → hosting decision | Owner chooses host (ADR-0009 criteria); ~~readiness endpoint, request IDs, structured logs, and a "time received" field for back-entering paper calls~~ (implemented in issue #55, not deployed); infrastructure as code (approach in `DEPLOYMENT.md` §5; no IaC written until a host is chosen); staging environment; runbooks §7 (written in issue #57, not rehearsed); container image, hash-locked dependencies, config preflight and release contract (issue #57, verified in CI, not deployed); ~~printed run sheet and paper-dispatch runbook~~ (issue #55); ~~idempotency for the three gap endpoints~~ (implemented in issue #52) | Engineering time; minimal hosting |
 | **1. Minimum safe launch baseline** | First paying company | ≥2 app instances in ≥2 zones; managed PostgreSQL with synchronous standby + PITR (≥14 days); independent encrypted nightly backup in another region/account; CDN + managed DNS; external uptime monitoring and alerting to a phone; weekly automated restore test; drills T1–T3, T6, T8, T9 passed | Low-to-moderate monthly (database standby is the largest line) |
 | **2. Before onboarding multiple companies** | Several companies | Outbox + durable workers with dead-letter; status page; secondary DNS; object storage with versioning; cross-region WAL/backup shipping (lower regional RPO); on-call rotation; quarterly drills; RLS (ADR-0007 phases 2+) | Moderate |
 | **3. Scale / regional resilience** | Evidence-driven (customer count, contracts, measured incidents) | Warm standby region with promotable replica; cross-region object replication; regular region-failover drills | Higher; justify with a written cost/benefit |
@@ -185,13 +187,13 @@ Costs are relative classes for planning, not quotes. Exact prices depend on the 
 
 - [ ] Owner has approved ADR-0009's vendor-neutral hosting criteria and the §5 targets (approved 2026-11-30).
 - [ ] Owner has selected a specific host that meets those criteria (still pending; no provider is approved).
-- [ ] Production, staging and development are separate, with separate credentials.
+- [ ] Production, staging and development are separate, with separate credentials. *(Staging/production refuse development defaults and require separate migrator and runtime credentials (`app.config_check`, issue #57); the environments themselves don't exist.)*
 - [ ] ≥2 app instances in ≥2 zones; readiness endpoint checks the database and migration head. *(Readiness endpoint implemented and tested in issue #55; the multi-zone deployment is not.)*
 - [ ] Managed PostgreSQL with a synchronous standby and automatic failover to another zone, deletion protection, PITR ≥14 days.
 - [ ] Independent encrypted backup in another region/account; weekly automated restore passing.
 - [ ] Secrets in a secret manager; none in the repo; rotation runbook written.
 - [ ] External uptime monitoring and alerting reach a named person by phone.
-- [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company. *(Run sheet and paper-dispatch runbook with a tabletop drill exist (issue #55); §7.1–7.6 runbooks and delivery/rehearsal remain.)*
+- [ ] Runbooks §7.1–7.6 written and rehearsed; printed run sheet delivered to the company. *(Run sheet and paper-dispatch runbook with a tabletop drill exist (issue #55). §7.1–7.6 runbooks are written in `operations/RUNBOOKS.md` (issue #57); host-specific steps, rehearsal and delivery remain.)*
 - [ ] Drills T1, T2, T3, T6, T8 and T9 passed with recorded results.
 - [x] Idempotency added and tested for `send_estimate`, `create_customer` and `add_job_note` (required by owner; PR #53 merged as `492be1c`).
 
