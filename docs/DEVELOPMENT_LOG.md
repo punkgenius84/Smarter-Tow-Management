@@ -179,3 +179,6 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Written, not rehearsed:** `docs/operations/RUNBOOKS.md` (RELIABILITY §7.1–7.6; queue replay not applicable yet), `docs/DEPLOYMENT.md`, `docs/HOSTING_COMPARISON.md`.
 - **Not done (owner-gated or later):** host selection, Azure PoC, IaC, staging, deploy workflow, metrics and alerting, drills T1–T9. No recovery target is achieved or tested.
 - **Branches:** `feature/phase0-deploy-prep` (merged) is kept; nothing was deleted.
+
+
+- **Follow-up docs correction (PR #61):** merged as `02bf353`. The §7.1 weekly restore PASS wording is now explicitly a future acceptance criterion. No scheduled backup verification or restore drill has run because no staging/production environment exists.
