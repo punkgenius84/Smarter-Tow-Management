@@ -85,8 +85,8 @@ SELECT version_num FROM alembic_version;
 ```
 These queries were run against the current schema (migration head `0015_job_received_at`); re-check them when the schema changes.
 
-**Verification:** all daily checks green; weekly restore PASS with smoke test 10/10 and counts consistent.
-**Evidence:** a weekly line in the drill log: date, backup timestamp, restore duration, smoke result, counts hash.
+**Acceptance criteria for a future deployed drill (not yet performed):** daily backup checks are green; a weekly restore completes successfully; the smoke test passes all 10 checks; and restored per-tenant counts are consistent with the backup-time record. These are pass conditions, not a statement of current operational status. No staging or production environment exists yet, so no scheduled backup verification or restore drill has been run.
+**Evidence to retain when the drill is performed:** a weekly line in the drill log: date, backup timestamp, restore duration, smoke result, counts hash.
 **Escalate:** two consecutive failed checks of any kind → incident (S2). A missing backup older than 48 hours → S1: we are running without a safety net.
 **Stop conditions:** don't "fix" a failing backup job by widening its permissions or moving backups back into the production account. Escalate instead.
 
