@@ -24,6 +24,7 @@
 
 - Every response carries `X-Request-ID`. An inbound `X-Request-ID` is kept only if it matches `^[A-Za-z0-9._-]{8,64}$` (a load balancer's trace ID, for example). Anything else is replaced with a random 32-hex ID, so an untrusted header can't inject content into logs.
 - Unhandled errors return `500 {"detail":"Internal server error.","request_id":"..."}` with the same header. No exception text or stack trace reaches the client.
+- When the database is unreachable (connection lost, connect refused or timed out, server shutting down or starting up, connection pool exhausted), the response is `503` with `Retry-After: 5` and the same generic shape, telling the client to retry with the same idempotency key (`app/db_errors.py`). The outcome of a write is unknown in that case, so a retry without the same key is never safe. Integrity, programming, serialization and statement-timeout errors stay `500`. The log line names only the error type.
 - The web app shows `Reference: <id>` on server errors so a user can quote it. Support then searches the logs for that ID.
 
 ## Structured logs

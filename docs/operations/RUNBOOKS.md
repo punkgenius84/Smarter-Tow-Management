@@ -125,7 +125,9 @@ These queries were run against the current schema (migration head `0015_job_rece
 
 **Database failover (automatic once Phase 1 is deployed):**
 1. The provider detects the failed primary and promotes the **synchronous** standby in the other zone. **[host]** No human action should be needed. If the host's failover needs a manual trigger, that's a dual-control step.
-2. The app reconnects through the same endpoint. During the switch, writes fail with `503` and clients retry with the same idempotency keys. No duplicate records result (ADR-0008).
+2. The app reconnects through the same endpoint. During the switch, requests that can't reach the database get `503` with `Retry-After: 5` and a request ID (`app/db_errors.py`: connection loss, refused or timed-out connects, server shutdown/startup, pool exhaustion). Other database errors stay a generic `500`.
+   - **A `503` doesn't say whether a write committed.** The connection can drop after the commit and before the response. Clients and operators must treat the outcome as unknown and retry **only with the same idempotency key**, which returns the original record if it was saved and creates it once if not (ADR-0008). A retry without the key can create a duplicate.
+   - The same rule applies to a timeout or a dropped connection where no response arrives at all.
 3. **Verify:** readiness is green on every instance; the smoke test passes; recent writes acknowledged before the failure are present (spot-check the newest `job_events` against the request IDs in the logs).
 4. Confirm a **new** standby has been created and is synchronous again. **[host]** Until it is, we are running without database redundancy: treat that as S2 and track it.
 

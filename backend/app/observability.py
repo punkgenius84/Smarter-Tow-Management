@@ -30,6 +30,8 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app.db_errors import is_transient_database_error
+
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{8,64}")
 _current_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -154,6 +156,8 @@ def configure_logging(level: str | None = None, stream: Any = None) -> None:
 
 # ------------------------------------------------------------------ middleware
 
+DB_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
+
 
 def install_request_context(app: FastAPI) -> None:
     @app.middleware("http")
@@ -166,15 +170,38 @@ def install_request_context(app: FastAPI) -> None:
             try:
                 response = await call_next(request)
                 status = response.status_code
-            except Exception:
-                # Unhandled: log type, redacted message and frames; return a generic body.
-                logger.exception(
-                    "Unhandled error", extra={"method": request.method, "path": request.url.path}
-                )
-                response = JSONResponse(
-                    status_code=500,
-                    content={"detail": "Internal server error.", "request_id": request_id},
-                )
+            except Exception as exc:
+                if is_transient_database_error(exc):
+                    # Database unreachable (e.g. during failover). The write may or may not
+                    # have committed; clients retry only with the same idempotency key.
+                    status = 503
+                    logger.warning(
+                        "Database unavailable",
+                        extra={
+                            "method": request.method,
+                            "path": request.url.path,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+                    response = JSONResponse(
+                        status_code=503,
+                        content={
+                            "detail": "Service temporarily unavailable. Retry the same request "
+                            "with the same idempotency key.",
+                            "request_id": request_id,
+                        },
+                        headers={"Retry-After": str(DB_UNAVAILABLE_RETRY_AFTER_SECONDS)},
+                    )
+                else:
+                    # Unhandled: log type, redacted message and frames; return a generic body.
+                    logger.exception(
+                        "Unhandled error",
+                        extra={"method": request.method, "path": request.url.path},
+                    )
+                    response = JSONResponse(
+                        status_code=500,
+                        content={"detail": "Internal server error.", "request_id": request_id},
+                    )
             response.headers[REQUEST_ID_HEADER] = request_id
             return response
         finally:
