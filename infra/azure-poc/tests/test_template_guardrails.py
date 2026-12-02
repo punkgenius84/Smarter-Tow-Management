@@ -73,7 +73,7 @@ def test_registry_is_basic_without_admin_user_or_anonymous_pull():
     acr = _resource_block("registry")
     assert "name: 'Basic'" in acr
     assert "adminUserEnabled: false" in acr
-    assert "anonymousPullEnabled: false" in acr
+    assert "anonymousPullEnabled: true" not in acr
 
 
 def test_api_ingress_is_https_only_ip_restricted_and_capped_at_one_replica():

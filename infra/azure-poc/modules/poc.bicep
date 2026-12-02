@@ -173,8 +173,7 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
     name: 'Basic'
   }
   properties: {
-    adminUserEnabled: false
-    anonymousPullEnabled: false
+    adminUserEnabled: false // anonymous pull is off by default (and not offered on Basic)
     publicNetworkAccess: 'Enabled' // Basic has no private networking; pushes need an Entra sign-in
   }
 }

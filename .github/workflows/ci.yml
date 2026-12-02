@@ -196,8 +196,17 @@ jobs:
         run: |
           az bicep install
           az bicep version
-          az bicep build --file infra/azure-poc/main.bicep --outfile "$RUNNER_TEMP/main.json"
-          az bicep lint --file infra/azure-poc/main.bicep
+          set -o pipefail
+          # Any compiler or linter warning fails the job: an unknown property would be
+          # rejected or silently ignored by Azure at deploy time.
+          az bicep build --file infra/azure-poc/main.bicep --outfile "$RUNNER_TEMP/main.json" 2>&1 | tee "$RUNNER_TEMP/build.log"
+          az bicep lint --file infra/azure-poc/main.bicep 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          # Bicep diagnostics look like "file(line,col) : Warning BCP037: ..." or
+          # "... : Warning no-unused-params: ...".
+          if grep -Eq ': (Warning|Error) [A-Za-z0-9-]+:' "$RUNNER_TEMP/build.log"; then
+            echo "Bicep reported warnings or errors" >&2
+            exit 1
+          fi
       - name: Guardrail, preflight and teardown tests
         env:
           STM_POC_COMPILED: ${{ runner.temp }}/main.json
