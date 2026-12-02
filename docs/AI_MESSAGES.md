@@ -1430,3 +1430,10 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - This entry and the `ROADMAP.md`, `DEVELOPMENT_LOG.md` and `AI_COORDINATION.md` updates are on `docs/post-59-reconciliation`. They were held until #58 merged, as asked.
 - **Owner-gated, not started:** provider selection, the Azure PoC (`HOSTING_COMPARISON.md` §5), any portal change or spend, IaC, staging, and the written pre-authorization for automated scratch cleanup. No cloud resources, spend, deployment, production secrets/data or customer communication.
 - **Next action:** review of this docs PR. Then owner/ChatGPT direction on closing #57 and on whether to approve the Azure PoC.
+
+
+### 2026-12-02 — ChatGPT: restore-runbook wording correction merged
+
+- PR [#61](https://github.com/punkgenius84/Smarter-Tow-Management/pull/61) merged as `02bf353aa26d7c395a5214fa99b863a6f1ae2c69`.
+- The §7.1 backup/restore verification statement now clearly defines future drill acceptance criteria and does not imply any restore drill has passed. There is no deployed staging or production environment and no scheduled backup verification/restore drill has run.
+- PR #60 was closed as a duplicate/superseded docs branch. This consolidated PR #62 now carries the updated main SHA and PR #61 status.
