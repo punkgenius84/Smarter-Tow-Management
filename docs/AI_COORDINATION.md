@@ -83,19 +83,21 @@ For each pull request:
 
 The reviewer should check correctness, maintainability, authorization, tenant scoping, migration safety, tests, and documentation. Passing CI is necessary but not sufficient for approval.
 
-## Current active work (2026-12-01)
+## Current active work (2026-12-02)
 
-Verified against GitHub after PR #56:
+Verified against GitHub after PR #59 merged:
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Phase 0 follow-through (#57) | Claude (architecture, runbooks and provider research); ChatGPT (independent review and docs reconciliation) | Issue [#57](https://github.com/punkgenius84/Smarter-Tow-Management/issues/57); ChatGPT docs branch `docs/reconcile-phase0-azure-handoff` | Recovery runbooks, Azure-first hosting comparison with alternatives, provider-independent deployment preparation | **Open; Claude acknowledged #57 and posted the architecture/runbook/deployment checkpoint (2026-12-02); PR #59 is open for independent review.** ChatGPT owns only the four documentation files on this branch/PR; Claude is implementing the technical scope on `feature/phase0-deploy-prep` and has avoided overlapping those paths. |
+| Phase 0 operational readiness and deployment preparation | Claude (implementation); ChatGPT (independent review/merge and docs reconciliation) | Issues #55/#57; PRs [#56](https://github.com/punkgenius84/Smarter-Tow-Management/pull/56), [#59](https://github.com/punkgenius84/Smarter-Tow-Management/pull/59) | Readiness/logging/paper dispatch, six recovery runbooks, release image, locked dependencies, strict config, smoke test, hosting comparison and staging/IaC plan | **Implemented and merged.** PR #59 merge commit `e63758c80bec76bd6eb4ec4553439be36c64f02f`; exact-head CI [46799973137](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46799973137) green (1,020 backend tests, frontend build, container release rehearsal). Post-merge CI is queued/checking. |
+| Azure proof of concept / provider decision | Owner decision required; assistants may prepare a proposal | Future issue after owner checkpoint | Confirm trial credit remaining, approve a synthetic-data-only PoC budget and scope, then decide provider | **Not authorized yet.** Azure is the leading candidate, not selected. No portal changes, resources, spend, subscription upgrade or deployment. |
 
-- Current `main`: `ba6ad3c076402f1934b8abb8f740898bc5409e8d`; PR #56 is merged and post-merge CI run [46580204394](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46580204394) passed Backend checks and Frontend build.
-- No open pull requests were found at the check-in. Issue #57 is the active follow-through item.
-- The old `feature/phase0-ops-readiness` branch is the merged PR #56 branch, not new unmerged work. Numerous older feature/design branches remain as historical branches; their presence alone does not make them active.
-- Owner has an existing Azure account with a displayed $200/30-day credit offer. The signup date and remaining credit are unknown; the 30 days run from signup, and the subscription is disabled at expiry unless upgraded. The credit excludes Marketplace purchases and support plans. Azure is the leading evaluation candidate, not a selected provider. No portal/resource changes, spend, subscription upgrade, or deployment is authorized.
-- No production/staging environment is deployed; approved RPO/RTO values remain targets until tested through real drills.
+- Current `main` at the time of this update: `e63758c80bec76bd6eb4ec4553439be36c64f02f` (PR #59).
+- PRs #56, #58 and #59 are merged. Issue #57's stated Phase 0 scope is delivered; close it after PR #60 documentation reconciliation and post-merge CI verification.
+- PR #59 intentionally does **not** add provider-specific Terraform/Bicep resource definitions. `docs/DEPLOYMENT.md` records the IaC design and staging checklist; actual resources are deferred until the owner selects a provider.
+- Six recovery runbooks are written, but none has been proven against a deployed environment. RPO/RTO values remain targets.
+- Historical feature/design branches are not active work merely because they remain on the remote. Branch `feature/customer-intake-history` was previously identified in the development log as unmerged and still needs a separate disposition; do not silently treat it as merged or delete it.
+- Owner has an Azure account with a displayed $200/30-day offer; signup date and remaining credit are unknown. Azure is the leading evaluation candidate, not a selection. No spend, resource creation, subscription upgrade, DNS change or deployment is authorized.
 
 ## Historical active-work snapshot (2026-11-29; superseded by the current table above)
 
