@@ -1,4 +1,3 @@
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,6 +8,7 @@ from app.api.routes_fleet import router as fleet_router
 from app.api.routes_jobs import router as jobs_router
 from app.api.routes_pricing import router as pricing_router
 from app.auth import router as auth_router
+from app.config_check import is_strict, require_valid
 from app.db import engine
 from app.db_roles import assert_safe_runtime_role
 from app.mfa_routes import router as mfa_router
@@ -20,9 +20,11 @@ configure_logging()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    # In production, refuse to start if the runtime DB role is a superuser, owner, or can
-    # bypass RLS / tamper with the audit trail (ADR-0007 Phase 1).
-    if os.getenv("APP_ENV", "development").lower() == "production":
+    # In staging and production, refuse to start on any configuration problem, or if the
+    # runtime DB role is a superuser, owner, or can bypass RLS / tamper with the audit
+    # trail (ADR-0007 Phase 1).
+    if is_strict():
+        require_valid()
         assert_safe_runtime_role(engine)
     yield
 

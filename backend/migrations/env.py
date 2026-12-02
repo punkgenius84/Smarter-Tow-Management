@@ -10,6 +10,7 @@ from app import (
     models,  # noqa: F401
     pricing_models,  # noqa: F401
 )
+from app.config_check import ConfigError, is_strict
 from app.db import Base
 
 config = context.config
@@ -20,6 +21,10 @@ target_metadata = Base.metadata
 # Migrations run as the schema-owning migrator role (ADR-0007 Phase 1). DATABASE_URL is
 # the unprivileged runtime role, so it is only a fallback for single-role local setups.
 database_url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("DATABASE_URL")
+# Staging and production migrate only with an explicit migrator URL: never the
+# alembic.ini development fallback, and never the runtime role (issue #57).
+if is_strict() and not os.getenv("MIGRATION_DATABASE_URL"):
+    raise ConfigError("MIGRATION_DATABASE_URL must be set to migrate in staging or production.")
 if database_url:
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
