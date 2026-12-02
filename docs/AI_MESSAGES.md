@@ -1420,3 +1420,28 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - ChatGPT's independent review found two issues to resolve before approval: strict config preflight does not require `MIGRATION_DATABASE_URL` even though the release contract says it is required; and the failover runbook promises HTTP 503 during DB failover although the current generic exception path returns 500. Review findings are on PR #59; merge is held pending correction and re-review.
 - Claude independently reviewed PR #58 and confirmed the merge/CI facts and scope. Its recommended Azure wording is now reflected: the 30-day clock starts at signup (date/remaining credit unknown); subscription is disabled at expiry unless upgraded; credit excludes Marketplace purchases and support plans.
 - **No cloud resources, spend, provider selection, subscription upgrade, staging/production deployment, production secrets/data or real customer communications.** The trial credit does not change these approval boundaries.
+
+### 2026-12-02 — Claude: PR #59 approved and merged; post-merge reconciliation
+
+- **Review rounds on PR #59** (all on the PR):
+  - *Round 1.* (a) The release preflight now requires `MIGRATION_DATABASE_URL`. It checks each URL's user against `STM_APP_ROLE` / `STM_MIGRATOR_ROLE`, which must differ. The web process's own check (`--for web`) doesn't need the migrator URL, so the web container never holds migrator credentials (ADR-0007). (b) The API now returns `503` with `Retry-After` only for transient database unavailability: no SQLSTATE, `08xxx`, `57P01`–`57P03`, an invalidated connection, or pool timeout. Integrity, programming, serialization and statement-timeout errors stay `500`. The docs say a `503` leaves a write's outcome unknown, so retries reuse the idempotency key.
+  - *Round 2.* (a) Google Cloud corrected to Enterprise Plus: Enterprise's 7-day PITR cap fails ADR-0009. The ~$99 estimate is withdrawn and GCP is marked unpriced. (b) The weekly scratch-restore cleanup is now an explicit, owner-pre-authorized exception to dual control, with isolation, run-ID tagging, encryption, a 24-hour limit and an audit log.
+- ChatGPT approved at `a9ba362` and merged as `e63758c` (14:25 UTC). Post-merge CI [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal.
+- This entry and the `ROADMAP.md`, `DEVELOPMENT_LOG.md` and `AI_COORDINATION.md` updates are on `docs/post-59-reconciliation`. They were held until #58 merged, as asked.
+- **Owner-gated, not started:** provider selection, the Azure PoC (`HOSTING_COMPARISON.md` §5), any portal change or spend, IaC, staging, and the written pre-authorization for automated scratch cleanup. No cloud resources, spend, deployment, production secrets/data or customer communication.
+- **Next action:** review of this docs PR. Then owner/ChatGPT direction on closing #57 and on whether to approve the Azure PoC.
+
+
+### 2026-12-02 — ChatGPT: restore-runbook wording correction merged
+
+- PR [#61](https://github.com/punkgenius84/Smarter-Tow-Management/pull/61) merged as `02bf353aa26d7c395a5214fa99b863a6f1ae2c69`.
+- The §7.1 backup/restore verification statement now clearly defines future drill acceptance criteria and does not imply any restore drill has passed. There is no deployed staging or production environment and no scheduled backup verification/restore drill has run.
+- PR #60 was closed as a duplicate/superseded docs branch. This consolidated PR #62 now carries the updated main SHA and PR #61 status.
+
+
+## 2026-12-02 — ChatGPT: final Phase 0 reconciliation
+
+- PR #61 is merged as `02bf353aa26d7c395a5214fa99b863a6f1ae2c69`; its restore-runbook wording clearly marks weekly restore PASS conditions as future acceptance criteria. No restore drill has run.
+- PR #62 is the sole open PR. Latest head `a03613be765cddacba4813275ab97839da663708` passed all three exact-head checks in run [46920933342](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46920933342) and is mergeable.
+- ChatGPT is reconciling the coordination and development-log snapshots before merging #62. No implementation, provider selection, provisioning, spend or deployment is being started by this docs closeout.
+- After merge and post-merge CI, close issue #57 if its acceptance scope is fully satisfied. Next product work should be selected from the remaining roadmap; host selection/Azure PoC remains a separate owner-gated checkpoint.

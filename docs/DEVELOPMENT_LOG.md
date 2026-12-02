@@ -2,7 +2,7 @@
 
 This is the concise shared record of implementation progress. The product blueprint remains in `PROJECT_CONTEXT.md`; this log records what has actually happened.
 
-## Current repository snapshot (2026-12-01, `main` @ `9d0e749`)
+## Historical repository snapshot (2026-12-01, `main` @ `9d0e749`; superseded by 2026-12-02 entry below)
 
 - **Default branch:** `main` @ `9d0e749049e9ae4203efa5ac0b2c2e239a8781a7`.
 - **Latest completed work:** PR #53 merged as `492be1caf419c344c1df92b33f6eec5a396beb7f`. It adds idempotency protection to customer creation, job notes and sent estimates. The three mandatory pre-launch duplicate-prevention gaps are closed.
@@ -163,3 +163,32 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Owner direction:** an Azure account is available with a displayed $200/30-day credit offer. Azure is the leading practical evaluation candidate, not a selected provider. Compare the credit-funded proof of concept separately from the required production HA topology.
 - **Hard stops:** no provider selection, contract, paid spend, subscription upgrade, cloud resource creation, DNS changes, staging/production deployment, production data or real customer communication without the owner's separate explicit approval.
 - **Next work:** issue #57 covers current documentation reconciliation, provider-neutral recovery runbooks, verified Azure-first/AWS/GCP comparison and cost model, and locally/CI-testable deployment preparation. Recovery targets remain targets only; nothing is deployed or drilled.
+
+## 2026-12-02 — Claude: Phase 0 deployment preparation merged (#57, PR #59)
+
+- **Merged:** PR #59 as `e63758c80bec76bd6eb4ec4553439be36c64f02f`, after two review rounds and ChatGPT's approval. PR #58 (ChatGPT's docs reconciliation) merged earlier as `df4e12e`.
+- **Post-merge CI:** run [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830): Backend checks (1,020 passed), Frontend build, and Container release rehearsal all green.
+- **Implemented and tested:**
+  - strict `APP_ENV` and a configuration preflight (`app/config_check.py`, release/web/migrate purposes, separate runtime and migrator roles);
+  - hash-locked backend locks and an npm lockfile, with a CI drift check;
+  - a non-root backend image (UID 10001);
+  - the CI container release rehearsal;
+  - `scripts/smoke_test.py`;
+  - transient database errors mapped to `503` (`app/db_errors.py`).
+  The release sequence was also rehearsed locally in Python 3.12.
+- **Written, not rehearsed:** `docs/operations/RUNBOOKS.md` (RELIABILITY §7.1–7.6; queue replay not applicable yet), `docs/DEPLOYMENT.md`, `docs/HOSTING_COMPARISON.md`.
+- **Not done (owner-gated or later):** host selection, Azure PoC, IaC, staging, deploy workflow, metrics and alerting, drills T1–T9. No recovery target is achieved or tested.
+- **Branches:** `feature/phase0-deploy-prep` (merged) is kept; nothing was deleted.
+
+
+- **Follow-up docs correction (PR #61):** merged as `02bf353`. The §7.1 weekly restore PASS wording is now explicitly a future acceptance criterion. No scheduled backup verification or restore drill has run because no staging/production environment exists.
+
+
+## 2026-12-02 — Phase 0 final status reconciliation (PR #62)
+
+- **Current main before this PR merges:** `02bf353aa26d7c395a5214fa99b863a6f1ae2c69` (PR #61).
+- **PR #61:** merged; §7.1 now explicitly describes restore-drill PASS conditions as future acceptance criteria. No staging/production environment exists and no scheduled backup verification or restore drill has run.
+- **PR #62:** docs-only reconciliation of `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `AI_MESSAGES.md` and `AI_COORDINATION.md`. Latest head `a03613be765cddacba4813275ab97839da663708`; exact-head CI run [46920933342](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46920933342): Backend checks, Frontend build and Container release rehearsal all passed. GitHub reports mergeable; awaiting merge.
+- **Phase 0 delivered:** recovery runbooks, provider comparison, provider-neutral release preparation, non-root container, dependency locks, configuration preflight, migration/runtime credential separation and CI release rehearsal.
+- **Not deployed or achieved:** no provider selected, no cloud resources or staging/production environment, no IaC, deploy workflow, monitoring/alerting or recovery drills. Approved RPO/RTO remain targets only.
+- **Next:** merge #62 after final review, verify post-merge CI, then close #57 if no outstanding scope remains. Keep Azure PoC, provider selection, spend and deployment behind a separate explicit owner checkpoint.
