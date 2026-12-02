@@ -1,0 +1,175 @@
+# Azure Proof of Concept (free trial, synthetic data only)
+
+- **Status:** Prepared, **not deployed**. Nothing exists in Azure. This document, `infra/azure-poc/` and its tests are the plan. They are reviewed in a PR before anyone runs them.
+- **Approval:** The owner approved using the Azure free trial for a bounded PoC (relayed on issue #57, 2026-12-02). Portal evidence: **US$200.00 credit remaining, expiring 31 December 2026**. Running any create/deploy step still needs the owner's go-ahead on the exact plan below. The plan, cost and stop rules here are what they approve.
+- **Not production.** Single zone, no HA, 7-day PITR, no custom domain, ingress limited to the operator's IP. It proves our release contract and runbooks on real Azure; it doesn't meet ADR-0009 and isn't Phase 1. Don't claim redundancy, backups, RPO/RTO or uptime from it.
+- **Related:** `HOSTING_COMPARISON.md` §5, `DEPLOYMENT.md`, `operations/RUNBOOKS.md`, ADR-0009.
+
+## 1. What the PoC proves
+
+| # | Check | How |
+| --- | --- | --- |
+| P1 | Database role bootstrap works on Azure's non-superuser admin | `stm-db-bootstrap` job. **Known risk:** bootstrap runs `ALTER DATABASE … OWNER TO stm_migrator` and `ALTER SCHEMA public OWNER TO stm_migrator`. A non-superuser admin may not be allowed to do that in PostgreSQL 16. If it fails, stop and report; don't hand-edit roles. The fix belongs in `app/db_roles.py` with tests. |
+| P2 | Release contract end to end | `stm-db-migrate` job (preflight `--for migrate` → `alembic upgrade head` → grants). The API starts with only the runtime credential, and its startup checks pass. |
+| P3 | Readiness gates traffic; probes work | Container Apps readiness probe on `/api/v1/ready` |
+| P4 | Smoke test passes from outside | `python backend/scripts/smoke_test.py https://<api-fqdn>` from the operator's IP. From any other IP, the request is refused (403). |
+| P5 | Logs reach Log Analytics, redacted, with request IDs | Query the workspace for a smoke-test request ID |
+| P6 | PITR restore drill (RUNBOOKS §7.2 steps 4–5) | Restore to a new server, point a copy of the migrate job at it, run the §7.1 integrity queries, delete the restored server |
+| P7 | Teardown leaves nothing behind | `teardown.py --execute`, then `--verify-gone`, then Cost Management shows no new charges |
+| P8 | Client IPs come through the ingress proxy correctly | Login rate limiting should see the operator's IP, not the proxy's. `FORWARDED_ALLOW_IPS` is set to the apps subnet. Confirm from logs, or report that it doesn't hold. |
+
+Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosting (same-origin routing needs a front door or a proxy container, which is follow-up work), email, payments, custom domain, real data.
+
+## 2. Resource plan (region `eastus2`)
+
+| Resource | SKU / size | Worst case over 27 days* | Free-account benefit |
+| --- | --- | --- | --- |
+| Resource group `stm-poc-<suffix>-rg` | — | $0 | — |
+| PostgreSQL Flexible Server, PG 16, private access, no HA, 7-day backups | Burstable **Standard_B1ms**, 32 GiB | $11.02 + $3.31 storage | 750 h/month B1MS + 32 GB storage + 32 GB backup, 12 months |
+| Virtual network (apps /27, database /28), private DNS zone | — | $0.45 | — |
+| Container Apps environment (workload profiles, Consumption only) + API app (0.25 vCPU / 0.5 GiB, **min 0, max 1** replica) + two manual jobs | Consumption | $17.50 if one replica ran 24/7 | 180,000 vCPU-s + 360,000 GiB-s + 2M requests per month |
+| Container Registry | **Basic** | $4.51 | 1 Standard registry, 12 months (Basic used for a predictable cost) |
+| Key Vault (RBAC, soft delete 7 days, purge protection off) | standard | $0.81 | — |
+| Log Analytics workspace, **daily cap 0.1 GB**, 30-day retention | PerGB2018 | $6.21 | Monthly free ingestion allowance (not relied on) |
+| User-assigned managed identity, role assignments, budget | — | $0 | — |
+| Image builds (`az acr build`) | ACR Tasks | $3.24 | — |
+| PITR drill: a second B1ms for up to 6 h/day | Standard_B1ms | $2.75 | Not covered |
+| **Total worst case** | | **≈ $49.80** | Expected actual with free benefits: a few dollars |
+
+\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. Prices researched 2026-12-02. Microsoft's pricing pages render prices client-side, so several unit prices are marked *unverified* in that file (the ACR Basic price is from Microsoft Learn). Re-check them in the Azure pricing calculator before applying. The preflight refuses if the worst case exceeds **50% of the remaining credit** ($100 at $200).
+
+**Why this can't charge the card:** a free account's spending limit is on by default and equals the credit. When the credit is used up, Azure disables the subscription instead of billing. The preflight refuses unless the spending limit reads `On`. **Never remove the spending limit or upgrade to pay-as-you-go for this PoC.** That's the owner's decision alone, and it's out of scope.
+
+## 3. Guardrails
+
+**Enforced in code:**
+- `preflight.py` refuses unless all of these hold:
+  - the subscription is Enabled, on a free-trial offer (`quotaId` starts with `FreeTrial`) and its spending limit is `On`;
+  - all needed resource providers are registered;
+  - the region is `eastus2`;
+  - the teardown date is at least 2 days before the credit expires;
+  - the worst-case cost is at most 50% of the remaining credit;
+  - a person confirms they checked the portal today (`--confirm-portal-checked`);
+  - the what-if preview contains only reviewed resource types, only reviewed SKUs, no deletes, and nothing outside the PoC resource group;
+  - the parameters file has no password and no broad ingress range.
+- The template allows only `eastus2`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
+- The web app gets only the runtime database credential. The migrator and admin credentials exist only in the jobs that need them (ADR-0007).
+- `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags, then purges the soft-deleted Key Vault.
+- `infra/azure-poc/tests/` checks all of the above: 52 tests locally, plus checks on the compiled template in CI.
+
+**Procedural (the operator follows these; code can't enforce them):**
+- Synthetic data only. No real customer, company, phone, address, plate or VIN.
+- No DNS or custom-domain changes; use the generated `*.azurecontainerapps.io` address.
+- No Marketplace items, support plans or paid add-ons.
+- Don't share the API address; it isn't customer-facing.
+- Tear down by **29 Dec 2026** at the latest, or as soon as P1–P8 are recorded.
+
+## 4. Validated where
+
+| Item | Local (done) | CI (on the PR) | Needs the Azure subscription |
+| --- | --- | --- | --- |
+| Preflight and teardown logic, refusal paths | ✅ 52 tests | ✅ | Real `az` output shapes (first real run) |
+| Template source guardrails | ✅ | ✅ | — |
+| Bicep compiles; lint; compiled-template guardrails | ❌ (no Bicep CLI here) | ✅ `az bicep build` | `what-if` against the subscription |
+| Image, release contract, smoke test | ✅ (#59 rehearsal) | ✅ container job | P1–P5 |
+| Cost | Model only | — | Cost Management actuals |
+
+## 5. Run book
+
+The operator is the owner, or someone the owner names, signed in with an account that owns the subscription. Cloud Shell (Bash) has `az` and Python already. Steps 3, 5 and 10 change Azure; each needs the previous step's output read back to the owner first.
+
+**Step 0. Portal check (the owner, the same day).** In the subscription overview, confirm the offer is the free account/trial, the spending limit is on, the credit remaining and the expiry date. Note them in the PoC log. If anything differs from "free trial, spending limit on, ≥ $100 credit, expiry after the teardown date + 2 days", stop.
+
+**Step 1. Parameters.**
+```bash
+cd Smarter-Tow-Management   # a clean checkout of the reviewed commit
+cp infra/azure-poc/poc.parameters.example.json infra/azure-poc/poc.parameters.json
+# Edit: suffix (3-8 lowercase letters/digits), your public IP as /32, your Entra object ID
+#   (az ad signed-in-user show --query id -o tsv), budget email, budgetStartDate 2026-12-01.
+# poc.parameters.json is gitignored. It must not contain the password.
+```
+
+**Step 2. Preflight (read-only).**
+```bash
+read -rs STM_POC_PG_ADMIN_PASSWORD && export STM_POC_PG_ADMIN_PASSWORD   # 16+ chars, generated
+python infra/azure-poc/preflight.py --subscription <id> \
+  --parameters infra/azure-poc/poc.parameters.json \
+  --credit-remaining <from portal> --credit-expires 2026-12-31 \
+  --teardown-by 2026-12-29 --confirm-portal-checked
+```
+Send the printed plan and worst-case draw to the owner. **Stop unless it says `PREFLIGHT PASSED`** and the owner says go.
+
+**Step 3. Phase 1 deploy (core infrastructure, no apps).**
+```bash
+umask 077; secret=$(mktemp)   # keeps the password off the command line and out of history
+printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$STM_POC_PG_ADMIN_PASSWORD" > "$secret"
+az deployment sub create --subscription <id> --location eastus2 --name stm-poc-phase1 \
+  --template-file infra/azure-poc/main.bicep \
+  --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \
+  --parameters deployApps=false
+rm -f "$secret"
+```
+
+**Step 4. Secrets** (in Key Vault only; never in files, the repository or chat). Generate each value with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and store it using a private temp file:
+```bash
+umask 077; f=$(mktemp)
+put() { printf '%s' "$2" > "$f"; az keyvault secret set --vault-name <kv> --name "$1" --file "$f" -o none; }
+APP_PW=...; MIG_PW=...                    # generated, never reused
+PG=<postgresHost output>
+put app-password "$APP_PW"; put migrator-password "$MIG_PW"
+put db-admin-url "postgresql+psycopg://stmadmin:$STM_POC_PG_ADMIN_PASSWORD@$PG:5432/smarter_tow?sslmode=require"
+put migration-database-url "postgresql+psycopg://stm_migrator:$MIG_PW@$PG:5432/smarter_tow?sslmode=require"
+put database-url "postgresql+psycopg://stm_app:$APP_PW@$PG:5432/smarter_tow?sslmode=require"
+put auth-rate-limit-key "$(python -c 'import secrets;print(secrets.token_urlsafe(48))')"
+put auth-csrf-key "$(python -c 'import secrets;print(secrets.token_urlsafe(48))')"
+put auth-mfa-key "$(python -c 'import secrets;print(secrets.token_urlsafe(48))')"
+rm -f "$f"; unset APP_PW MIG_PW
+```
+
+**Step 5. Build the image in Azure** (from the reviewed commit; `<sha>` = `git rev-parse --short HEAD`).
+```bash
+az acr build --registry <acr> --image stm-api:<sha> backend
+```
+
+**Step 6. Phase 2 deploy (apps and jobs).** Same commands as step 3 (including the temp password file), with `--name stm-poc-phase2` and `--parameters deployApps=true imageTag=<sha>`. Run the preflight again first. Its what-if should now show only the app and the two jobs as `Create`.
+
+**Step 7. Database roles and schema.**
+```bash
+az containerapp job start -g stm-poc-<suffix>-rg -n stm-db-bootstrap   # P1, once
+az containerapp job start -g stm-poc-<suffix>-rg -n stm-db-migrate     # P2
+az containerapp job execution list -g stm-poc-<suffix>-rg -n stm-db-migrate -o table
+```
+If bootstrap fails, **stop** (see P1). After both succeed, remove `db-admin-url` from Key Vault (`az keyvault secret delete`); it's only needed once.
+
+**Step 8. Verify.** Run `python backend/scripts/smoke_test.py <apiUrl>` (P4), then repeat from a different network and expect it to be refused. Check P5 and P8 in Log Analytics. Create a test company and owner with synthetic data only.
+
+**Step 9. Optional PITR drill (P6).** Restore to a new server, `stm-poc-<suffix>-pg-restore`, at a time before a recorded synthetic change. Verify as in RUNBOOKS §7.2 step 5, then delete the restored server the same day. Record times and results.
+
+**Step 10. Teardown (P7)** once P1–P8 are recorded, and by 29 Dec at the latest:
+```bash
+python infra/azure-poc/teardown.py --subscription <id> --resource-group stm-poc-<suffix>-rg            # dry run
+python infra/azure-poc/teardown.py --subscription <id> --resource-group stm-poc-<suffix>-rg \
+  --execute --confirm stm-poc-<suffix>-rg
+python infra/azure-poc/teardown.py --subscription <id> --resource-group stm-poc-<suffix>-rg --verify-gone
+```
+This deletes all synthetic data, its backups and the secrets. A day later, check Cost Management for no new charges. Record the results in `DEVELOPMENT_LOG.md`.
+
+## 6. Stop conditions
+
+Stop, leave things as they are, and report to the owner if any of these happens:
+- the preflight refuses;
+- the portal shows anything other than a free trial with the spending limit on;
+- a budget alert fires;
+- the credit drops faster than the plan predicts;
+- Azure asks to upgrade, add a support plan or accept Marketplace terms;
+- any step needs a SKU, region or resource type not in this plan;
+- bootstrap or migration fails;
+- anything would need real data.
+
+## 7. Open questions this PoC answers (or reports as blockers)
+
+1. P1: role ownership changes as a non-superuser admin on Azure PostgreSQL 16.
+2. Whether Container Apps can resolve Key Vault references with the vault's public endpoint left open (RBAC-only). Restricting the vault's network is a follow-up once P2 works.
+3. Whether Cost Management budgets can be created on a free-trial subscription. If step 3 fails only on the budget, the owner decides whether to continue; the spending limit still protects the card.
+4. P8: whether the ingress proxy addresses fall inside the apps subnet.
+5. Free-trial quotas (for example, a regional vCPU limit) for a Consumption environment.
