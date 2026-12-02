@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-12-01, `main` @ `ba6ad3c`)
+## Status snapshot (2026-12-02, `main` @ `e63758c`)
 
-Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53 and #56 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. Its post-merge CI run [46580204394](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46580204394) passed both Backend checks and Frontend build. There are currently no open PRs; issue #57 is open for the remaining Phase 0 follow-through. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
+Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53, #56, #58 and #59 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. PR #59 (issue #57) delivered deployment preparation, recovery runbooks and the hosting comparison; its post-merge CI run [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal. Apart from this docs PR, there are no open PRs. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -33,8 +33,8 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 
 **Launch gates (still open):**
 
-- **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral criteria, but has not selected a provider. No production environment, deploy workflow or runtime secret injection exists.
-- **Dispatch continuity / disaster recovery:** owner-approved targets and design only. The `RELIABILITY.md` §9 checklist remains required before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before deployment and testing.
+- **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral criteria, but has not selected a provider. `HOSTING_COMPARISON.md` (PR #59) scores Azure, AWS, Google Cloud and DigitalOcean against them without selecting one. No production environment, deploy workflow, IaC or runtime secret injection exists.
+- **Dispatch continuity / disaster recovery:** owner-approved targets and design only. The §7.1–7.6 runbooks are written (`operations/RUNBOOKS.md`, PR #59) but host-specific steps and rehearsal remain. The `RELIABILITY.md` §9 checklist remains required before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, rehearsed runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before deployment and testing.
 - **Duplicate prevention:** the mandatory pre-launch idempotency work for `send_estimate`, `create_customer` and `add_job_note` is **complete**, merged in PR #53 (`492be1c`), with sequential, concurrent, changed-payload and tenant-isolation coverage.
 - **Account email remains plan-only**; Step A has not been authorized.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
@@ -42,7 +42,24 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** Florida auto-renewal statute review for billing (`BILLING.md`).
 
-**Phase 0 operational safety (issue #55, merged in PR #56):** readiness probe, request IDs and redacted JSON logs (`OPERATIONS.md`), paper back-entry with received time and unique run-sheet reference (ADR-0010), and a printable run sheet with paper-dispatch runbook. Merged to `main` as `ba6ad3c`; post-merge CI passed. Implemented and tested in CI, **not deployed**. Remaining Phase 0 follow-through is tracked in issue #57: complete provider-neutral RELIABILITY §7.1–7.6 runbooks, prepare provider-independent deployment/release artifacts where justified, reconcile staging/IaC requirements, and compare hosting options. The owner has an existing Azure account and a displayed $200/30-day trial offer; the signup date and remaining credit are unknown. The 30 days run from signup, the subscription is disabled at expiry unless upgraded, and the credit excludes Marketplace purchases and support plans. Azure is the leading evaluation candidate, not a selected provider. No resource creation, spend, subscription change or deployment is authorized. Email plan Step A is not started.
+**Phase 0 operational safety (issue #55, merged in PR #56):** readiness probe, request IDs and redacted JSON logs (`OPERATIONS.md`), paper back-entry with received time and unique run-sheet reference (ADR-0010), and a printable run sheet with paper-dispatch runbook. Merged to `main` as `ba6ad3c`; post-merge CI passed. Implemented and tested in CI, **not deployed**.
+
+**Phase 0 deployment preparation (issue #57, merged in PR #59 as `e63758c`; post-merge CI [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) green).**
+- *Implemented and tested in CI:*
+  - a strict staging/production configuration preflight (`python -m app.config_check`, requiring separate runtime and migrator roles);
+  - hash-locked Python and npm dependencies with a drift check;
+  - a non-root backend image;
+  - a container release rehearsal job (preflight → migrate → grants → start → readiness → smoke test);
+  - a post-deploy smoke test;
+  - `503` with `Retry-After` for transient database unavailability (other database errors stay `500`).
+- *Written, not rehearsed:* RELIABILITY §7.1–7.6 runbooks (`operations/RUNBOOKS.md`; queue replay is not applicable yet), `DEPLOYMENT.md` (release contract, configuration reference, IaC approach, staging checklist) and `HOSTING_COMPARISON.md`.
+- *Planned:* IaC (none is written until a host is chosen), staging, a deploy workflow, metrics and alerting, and drills.
+- *Hosting research findings:*
+  - Azure, AWS RDS Multi-AZ and Cloud SQL HA document a synchronous standby.
+  - DigitalOcean's standard standby replication is documented as eventually consistent.
+  - Azure's Burstable tier can't use zone-redundant HA, and Azure bills HA for both replicas (about $260/month database compute at third-party-reported list prices).
+  - Google Cloud qualifies only on Enterprise Plus, which is unpriced pending the calculator.
+  - All figures need vendor-calculator confirmation. The owner has an existing Azure account and a displayed $200/30-day trial offer; the signup date and remaining credit are unknown. The 30 days run from signup, the subscription is disabled at expiry unless upgraded, and the credit excludes Marketplace purchases and support plans. Azure is the leading evaluation candidate, not a selected provider. No resource creation, spend, subscription change or deployment is authorized. Email plan Step A is not started.
 ## Milestone 0 — Repository and engineering foundation
 
 **Goal:** Make the project safe and repeatable to develop.
