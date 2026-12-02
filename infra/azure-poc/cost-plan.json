@@ -1,125 +1,136 @@
 {
-  "_comment": "Worst-case cost model for the Azure PoC. 'worst_case' ignores every free benefit. Prices in USD, list, on-demand, researched 2026-12-02. 'verified' = taken from a Microsoft page or doc; 'unverified' = Microsoft's page renders prices client-side and the figure comes from a third party or prior knowledge. The preflight refuses to pass if the worst case exceeds the credit safety margin. Re-check in the Azure pricing calculator before applying.",
+  "_comment": "Worst-case cost model for the Azure PoC, ignoring every free benefit. 'planning_price' values (researched 2026-12-02; most from third parties or prior knowledge because Microsoft's pricing pages render client-side) are for planning only. The preflight never uses them: it requires a verified price for EVERY line, taken from the Azure pricing calculator or the Azure Retail Prices API for this region and SKU and checked within the last 7 days, supplied with --verified-prices. Missing or stale prices make it refuse.",
   "region": "eastus2",
   "researched": "2026-12-02",
   "max_credit_fraction": 0.5,
   "expiry_margin_days": 2,
   "lines": [
     {
+      "id": "pg-compute",
       "resource": "PostgreSQL Flexible Server Standard_B1ms (Burstable), PG 16, no HA",
       "type": "Microsoft.DBforPostgreSQL/flexibleServers",
       "sku": "Standard_B1ms",
       "unit": "hour",
-      "price": 0.017,
       "quantity_per_day": 24,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Third-party aggregator (Bytebase), ~$12.4/month; Microsoft pricing page shows '$-'",
-      "free_benefit": "Free account: 750 h/month of B1MS for 12 months (Microsoft Learn: how-to-deploy-on-azure-free-account)"
+      "free_benefit": "Free account: 750 h/month of B1MS for 12 months (Microsoft Learn: how-to-deploy-on-azure-free-account)",
+      "planning_price": 0.017
     },
     {
+      "id": "pg-storage",
       "resource": "PostgreSQL storage 32 GiB (backup storage free up to 100% of provisioned storage)",
       "type": "Microsoft.DBforPostgreSQL/flexibleServers",
       "sku": "storage-32",
       "unit": "GiB-month",
-      "price": 0.115,
       "quantity_per_day": 32,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Prior list price for East US Premium SSD storage on Flexible Server; Microsoft page shows '$-'",
-      "free_benefit": "Free account: 32 GB storage + 32 GB backup for 12 months"
+      "free_benefit": "Free account: 32 GB storage + 32 GB backup for 12 months",
+      "planning_price": 0.115
     },
     {
+      "id": "acr-basic",
       "resource": "Container Registry Basic",
       "type": "Microsoft.ContainerRegistry/registries",
       "sku": "Basic",
       "unit": "day",
-      "price": 0.167,
       "quantity_per_day": 1,
-      "price_status": "verified",
+      "price_status": "planning-estimate-only",
       "source": "Microsoft Learn, container-registry-skus (worked example: Basic $0.167/day)",
-      "free_benefit": "Free account includes 1 Standard registry for 12 months; Basic is used for a predictable worst case"
+      "free_benefit": "Free account includes 1 Standard registry for 12 months; Basic is used for a predictable worst case",
+      "planning_price": 0.167
     },
     {
+      "id": "aca-vcpu",
       "resource": "Container Apps API, 0.25 vCPU / 0.5 GiB, worst case one replica active 24/7 (vCPU part)",
       "type": "Microsoft.App/containerApps",
       "sku": "Consumption",
       "unit": "vCPU-second",
-      "price": 0.000024,
       "quantity_per_day": 21600,
       "monthly_free_quantity": 180000,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Free grant verified (Microsoft Learn, container-apps/billing); active rate from prior list price; page shows '$-'",
-      "free_benefit": "180,000 vCPU-s, 360,000 GiB-s, 2M requests per subscription per month; minReplicas 0"
+      "free_benefit": "180,000 vCPU-s, 360,000 GiB-s, 2M requests per subscription per month; minReplicas 0",
+      "planning_price": 2.4e-05
     },
     {
+      "id": "aca-memory",
       "resource": "Container Apps API, worst case (memory part)",
       "type": "Microsoft.App/containerApps",
       "sku": "Consumption",
       "unit": "GiB-second",
-      "price": 0.000003,
       "quantity_per_day": 43200,
       "monthly_free_quantity": 360000,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "As above",
-      "free_benefit": "See vCPU line"
+      "free_benefit": "See vCPU line",
+      "planning_price": 3e-06
     },
     {
+      "id": "log-ingestion",
       "resource": "Log Analytics ingestion, hard cap 0.1 GB/day",
       "type": "Microsoft.OperationalInsights/workspaces",
       "sku": "PerGB2018",
       "unit": "GB",
-      "price": 2.3,
       "quantity_per_day": 0.1,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Prior list price; the daily cap bounds the quantity",
-      "free_benefit": "Azure Monitor has a monthly free ingestion allowance; not relied on"
+      "free_benefit": "Azure Monitor has a monthly free ingestion allowance; not relied on",
+      "planning_price": 2.3
     },
     {
+      "id": "private-dns-zone",
       "resource": "Private DNS zone for PostgreSQL",
       "type": "Microsoft.Network/privateDnsZones",
       "sku": "zone",
       "unit": "zone-month",
-      "price": 0.5,
       "quantity_per_day": 1,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Prior list price",
-      "free_benefit": "none"
+      "free_benefit": "none",
+      "planning_price": 0.5
     },
     {
+      "id": "keyvault-ops",
       "resource": "Key Vault Standard secret operations (allowance for ~10,000/day)",
       "type": "Microsoft.KeyVault/vaults",
       "sku": "standard",
       "unit": "10k-operations",
-      "price": 0.03,
       "quantity_per_day": 1,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Prior list price",
-      "free_benefit": "none"
+      "free_benefit": "none",
+      "planning_price": 0.03
     },
     {
+      "id": "acr-tasks",
       "resource": "ACR Tasks image builds (allowance: 2 builds/day x 5 min x 2 CPU)",
       "type": "Microsoft.ContainerRegistry/registries",
       "sku": "tasks",
       "unit": "CPU-second",
-      "price": 0.0001,
       "quantity_per_day": 1200,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "Prior list price",
-      "free_benefit": "none"
+      "free_benefit": "none",
+      "planning_price": 0.0001
     },
     {
+      "id": "pitr-drill-server",
       "resource": "Second B1ms server during a PITR restore drill (allowance: 6 h/day)",
       "type": "Microsoft.DBforPostgreSQL/flexibleServers",
       "sku": "Standard_B1ms",
       "unit": "hour",
-      "price": 0.017,
       "quantity_per_day": 6,
-      "price_status": "unverified",
+      "price_status": "planning-estimate-only",
       "source": "As the primary server line; free hours cover one server only",
-      "free_benefit": "Not covered beyond the 750 free hours"
+      "free_benefit": "Not covered beyond the 750 free hours",
+      "planning_price": 0.017
     }
   ],
   "zero_cost": [
     "Resource group, virtual network and subnets, user-assigned managed identity, role assignments, Cost Management budget",
     "Outbound data transfer (well under the monthly free allowance at PoC volume)"
-  ]
+  ],
+  "price_max_age_days": 7
 }

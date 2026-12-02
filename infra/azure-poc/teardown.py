@@ -48,18 +48,37 @@ def _group(run: Runner, subscription: str, group: str) -> dict | None:
     )
 
 
+class UncertainError(RuntimeError):
+    """Azure's answer couldn't be read, so success can't be confirmed."""
+
+
+def _expected_vault_name(group: str) -> str:
+    # stm-poc-<suffix>-rg holds Key Vault stmpoc<suffix>kv (see modules/poc.bicep).
+    return f"stmpoc{group[len('stm-poc-') : -len('-rg')]}kv"
+
+
 def _vaults_to_purge(run: Runner, subscription: str, group: str) -> list[str]:
-    deleted = json.loads(
-        run(["keyvault", "list-deleted", "--subscription", subscription])
-    )
+    """Soft-deleted vaults from this PoC: matched by the exact resource-group path in
+    vaultId, or by the vault's expected (globally unique) name. Never by tags, which a
+    deleted-vault record may not carry. Raises UncertainError on an unexpected shape."""
+    try:
+        deleted = json.loads(
+            run(["keyvault", "list-deleted", "--subscription", subscription])
+        )
+    except ValueError as exc:
+        raise UncertainError(
+            "az keyvault list-deleted returned unreadable output"
+        ) from exc
+    if not isinstance(deleted, list):
+        raise UncertainError("az keyvault list-deleted did not return a list")
+    expected = _expected_vault_name(group)
+    rg_path = f"/resourcegroups/{group.lower()}/providers/microsoft.keyvault/vaults/"
     names = []
     for vault in deleted:
-        vault_id = ((vault.get("properties") or {}).get("vaultId") or "").lower()
-        tags = (vault.get("properties") or {}).get("tags") or {}
-        if (
-            f"/resourcegroups/{group.lower()}/" in vault_id
-            and tags.get("stm-poc") == "true"
-        ):
+        if not isinstance(vault, dict) or not vault.get("name"):
+            raise UncertainError("a deleted-vault entry has no name")
+        vault_id = str((vault.get("properties") or {}).get("vaultId") or "").lower()
+        if vault["name"].lower() == expected or rg_path in vault_id:
             names.append(vault["name"])
     return names
 
@@ -112,17 +131,29 @@ def teardown(
         return 1
     run(["group", "delete", "--subscription", subscription, "--name", group, "--yes"])
     out(f"Deleted resource group {group}.")
-    for vault in _vaults_to_purge(run, subscription, group):
+    try:
+        to_purge = _vaults_to_purge(run, subscription, group)
+    except UncertainError as exc:
+        out(f"NOT CONFIRMED: {exc}. Purge the soft-deleted Key Vault in the portal.")
+        return 1
+    for vault in to_purge:
         run(["keyvault", "purge", "--subscription", subscription, "--name", vault])
         out(f"Purged soft-deleted Key Vault {vault}.")
     return verify_gone(run, subscription, group, out=out)
 
 
 def verify_gone(run: Runner, subscription: str, group: str, *, out=print) -> int:
+    if not RG_PATTERN.fullmatch(group):
+        out("REFUSED: not a PoC resource group name (expected stm-poc-<suffix>-rg).")
+        return 1
     if _group(run, subscription, group) is not None:
         out(f"NOT GONE: resource group {group} still exists.")
         return 1
-    leftovers = _vaults_to_purge(run, subscription, group)
+    try:
+        leftovers = _vaults_to_purge(run, subscription, group)
+    except UncertainError as exc:
+        out(f"NOT CONFIRMED: {exc}. Check soft-deleted Key Vaults in the portal.")
+        return 1
     if leftovers:
         out(
             f"NOT GONE: soft-deleted Key Vault(s) still hold secrets: {', '.join(leftovers)}."

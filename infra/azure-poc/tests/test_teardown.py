@@ -31,12 +31,12 @@ class FakeAz:
             )
         if verb == ("group", "delete"):
             self.exists = False
+            # Deleted-vault records may not carry tags; teardown must not depend on them.
             self.deleted_vaults = [
                 {
                     "name": "stmpocabc123kv",
                     "properties": {
                         "vaultId": f"/subscriptions/{SUB}/resourceGroups/{GROUP}/providers/Microsoft.KeyVault/vaults/stmpocabc123kv",
-                        "tags": TAGS,
                     },
                 }
             ]
@@ -116,3 +116,63 @@ def test_missing_group_is_nothing_to_do():
     fake = FakeAz(exists=False)
     code, _out = _go(fake, execute=True, confirm=GROUP)
     assert code == 0 and not fake.deleted()
+
+
+def _deleted_vault(name, group=GROUP, tags=None, props=True):
+    entry = {"name": name}
+    if props:
+        entry["properties"] = {
+            "vaultId": f"/subscriptions/{SUB}/resourceGroups/{group}/providers/Microsoft.KeyVault/vaults/{name}",
+        }
+        if tags is not None:
+            entry["properties"]["tags"] = tags
+    return entry
+
+
+def test_soft_deleted_vault_without_tags_is_still_found():
+    fake = FakeAz(exists=False, deleted_vaults=[_deleted_vault("stmpocabc123kv")])
+    lines = []
+    assert td.verify_gone(fake, SUB, GROUP, out=lines.append) == 1
+    assert "still hold secrets" in "\n".join(lines)
+
+
+def test_vault_is_found_by_expected_name_even_without_a_vault_id():
+    fake = FakeAz(
+        exists=False, deleted_vaults=[_deleted_vault("stmpocabc123kv", props=False)]
+    )
+    assert td.verify_gone(fake, SUB, GROUP, out=lambda _: None) == 1
+
+
+def test_other_groups_soft_deleted_vaults_are_not_counted_or_purged():
+    other = _deleted_vault("prodvault", group="prod-rg", tags={"stm-poc": "true"})
+    fake = FakeAz(exists=False, deleted_vaults=[other])
+    assert td.verify_gone(fake, SUB, GROUP, out=lambda _: None) == 0
+    assert not any(c[:2] == ["keyvault", "purge"] for c in fake.calls)
+
+
+def test_unreadable_deleted_vault_list_is_not_confirmed():
+    class Garbled(FakeAz):
+        def __call__(self, args):
+            if tuple(args[:2]) == ("keyvault", "list-deleted"):
+                self.calls.append(list(args))
+                return '{"unexpected": "shape"}'
+            return super().__call__(args)
+
+    lines = []
+    assert td.verify_gone(Garbled(exists=False), SUB, GROUP, out=lines.append) == 1
+    assert "NOT CONFIRMED" in "\n".join(lines)
+
+
+def test_teardown_reports_unconfirmed_purge_instead_of_crashing():
+    class GarbledAfterDelete(FakeAz):
+        def __call__(self, args):
+            if tuple(args[:2]) == ("keyvault", "list-deleted"):
+                self.calls.append(list(args))
+                return "not json"
+            return super().__call__(args)
+
+    fake = GarbledAfterDelete()
+    lines = []
+    code = td.teardown(fake, SUB, GROUP, execute=True, confirm=GROUP, out=lines.append)
+    assert code == 1 and fake.deleted()
+    assert "NOT CONFIRMED" in "\n".join(lines)

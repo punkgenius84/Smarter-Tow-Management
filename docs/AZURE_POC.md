@@ -36,7 +36,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 | PITR drill: a second B1ms for up to 6 h/day | Standard_B1ms | $2.75 | Not covered |
 | **Total worst case** | | **≈ $49.80** | Expected actual with free benefits: a few dollars |
 
-\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. Prices researched 2026-12-02. Microsoft's pricing pages render prices client-side, so several unit prices are marked *unverified* in that file (the ACR Basic price is from Microsoft Learn). Re-check them in the Azure pricing calculator before applying. The preflight refuses if the worst case exceeds **50% of the remaining credit** ($100 at $200).
+\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. **These are planning estimates only** (researched 2026-12-02, mostly from third parties because Microsoft's pricing pages render prices client-side). **The preflight never uses them.** It requires a verified price for every line in `verified-prices.json`, taken from the Azure pricing calculator or the Azure Retail Prices API for `eastus2`, with a Microsoft source URL and a check date within the last 7 days. Any missing, stale or non-Microsoft price is a refusal. It then refuses if the worst case at those verified prices exceeds **50% of the remaining credit** ($100 at $200).
 
 **Why this can't charge the card:** a free account's spending limit is on by default and equals the credit. When the credit is used up, Azure disables the subscription instead of billing. The preflight refuses unless the spending limit reads `On`. **Never remove the spending limit or upgrade to pay-as-you-go for this PoC.** That's the owner's decision alone, and it's out of scope.
 
@@ -48,14 +48,14 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
   - all needed resource providers are registered;
   - the region is `eastus2`;
   - the teardown date is at least 2 days before the credit expires;
-  - the worst-case cost is at most 50% of the remaining credit;
+  - **every price is verified** (Microsoft source, `eastus2`, checked within 7 days, matching unit), and the worst case at those prices is at most 50% of the remaining credit;
   - a person confirms they checked the portal today (`--confirm-portal-checked`);
-  - the what-if preview contains only reviewed resource types, only reviewed SKUs, no deletes, and nothing outside the PoC resource group;
+  - the what-if preview contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the PoC resource group;
   - the parameters file has no password and no broad ingress range.
 - The template allows only `eastus2`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
 - The web app gets only the runtime database credential. The migrator and admin credentials exist only in the jobs that need them (ADR-0007).
-- `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags, then purges the soft-deleted Key Vault.
-- `infra/azure-poc/tests/` checks all of the above: 52 tests locally, plus checks on the compiled template in CI.
+- `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags. It then purges the soft-deleted Key Vault. That vault is found by its exact resource-group path or its expected name, not by tags, which a deleted-vault record may not carry. If Azure's answer can't be read, it reports "not confirmed" rather than success.
+- `infra/azure-poc/tests/` checks all of the above: 75 tests locally, plus checks on the compiled template in CI.
 
 **Procedural (the operator follows these; code can't enforce them):**
 - Synthetic data only. No real customer, company, phone, address, plate or VIN.
@@ -68,7 +68,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 
 | Item | Local (done) | CI (on the PR) | Needs the Azure subscription |
 | --- | --- | --- | --- |
-| Preflight and teardown logic, refusal paths | ✅ 52 tests | ✅ | Real `az` output shapes (first real run) |
+| Preflight and teardown logic, refusal paths | ✅ 75 tests | ✅ | Real `az` output shapes (first real run) |
 | Template source guardrails | ✅ | ✅ | — |
 | Bicep compiles; lint; compiled-template guardrails | ❌ (no Bicep CLI here) | ✅ `az bicep build` | `what-if` against the subscription |
 | Image, release contract, smoke test | ✅ (#59 rehearsal) | ✅ container job | P1–P5 |
@@ -89,13 +89,14 @@ cp infra/azure-poc/poc.parameters.example.json infra/azure-poc/poc.parameters.js
 # poc.parameters.json is gitignored. It must not contain the password.
 ```
 
-**Step 2. Preflight (read-only).**
+**Step 2. Verify prices, then run the preflight (read-only).** Copy `infra/azure-poc/verified-prices.example.json` to `verified-prices.json` and fill in **every** line from the [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) or the Azure Retail Prices API: region East US 2, pay-as-you-go, USD. Record the price, the Microsoft source URL and today's date. Keep the file with the PoC log.
 ```bash
 read -rs STM_POC_PG_ADMIN_PASSWORD && export STM_POC_PG_ADMIN_PASSWORD   # 16+ chars, generated
 python infra/azure-poc/preflight.py --subscription <id> \
   --parameters infra/azure-poc/poc.parameters.json \
   --credit-remaining <from portal> --credit-expires 2026-12-31 \
-  --teardown-by 2026-12-29 --confirm-portal-checked
+  --teardown-by 2026-12-29 --verified-prices infra/azure-poc/verified-prices.json \
+  --confirm-portal-checked
 ```
 Send the printed plan and worst-case draw to the owner. **Stop unless it says `PREFLIGHT PASSED`** and the owner says go.
 
@@ -131,7 +132,7 @@ rm -f "$f"; unset APP_PW MIG_PW
 az acr build --registry <acr> --image stm-api:<sha> backend
 ```
 
-**Step 6. Phase 2 deploy (apps and jobs).** Same commands as step 3 (including the temp password file), with `--name stm-poc-phase2` and `--parameters deployApps=true imageTag=<sha>`. Run the preflight again first. Its what-if should now show only the app and the two jobs as `Create`.
+**Step 6. Phase 2 deploy (apps and jobs).** Same commands as step 3 (including the temp password file), with `--name stm-poc-phase2` and `--parameters deployApps=true imageTag=<sha>`. Run the preflight again first. Its what-if must show only the app and the two jobs as `Create`, and everything else as `NoChange` or `Ignore`. If it shows any `Modify` (Azure sometimes reports noise on existing resources) or `Unsupported`, the preflight refuses. Stop and get the change reviewed; don't edit the guard to get past it.
 
 **Step 7. Database roles and schema.**
 ```bash

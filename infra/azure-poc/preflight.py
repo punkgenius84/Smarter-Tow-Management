@@ -10,6 +10,7 @@ It never creates, changes or deletes anything. It runs only ``az`` read commands
         --parameters infra/azure-poc/poc.parameters.json \\
         --credit-remaining 200 --credit-expires 2026-12-31 \\
         --teardown-by 2026-12-29 \\
+        --verified-prices infra/azure-poc/verified-prices.json \\
         --confirm-portal-checked
 
 ``--credit-remaining`` and ``--credit-expires`` come from the Azure portal (Cost Management
@@ -75,8 +76,14 @@ ALLOWED_SKUS = {
     "microsoft.keyvault/vaults": frozenset({"standard"}),
     "microsoft.operationalinsights/workspaces": frozenset({"PerGB2018"}),
 }
-ALLOWED_CHANGE_TYPES = frozenset(
-    {"Create", "NoChange", "Ignore", "Modify", "Unsupported"}
+# Only new resources may appear. Modify (a change to something that exists) and Unsupported
+# (what-if can't predict the change) are refusals: stop, re-review, and report instead.
+ALLOWED_CHANGE_TYPES = frozenset({"Create", "NoChange", "Ignore"})
+# Prices must come from Microsoft: the pricing calculator, pricing pages or Retail Prices API.
+PRICE_SOURCE_PREFIXES = (
+    "https://azure.microsoft.com/",
+    "https://prices.azure.com/",
+    "https://learn.microsoft.com/",
 )
 FREE_TRIAL_QUOTA_PREFIX = "FreeTrial"
 # Failures of an az call: non-zero exit (RuntimeError), az missing (OSError), bad JSON.
@@ -119,17 +126,75 @@ def load_plan(path: Path = COST_PLAN) -> dict:
     return json.loads(path.read_text())
 
 
-def worst_case_cost(plan: dict, days: int) -> tuple[float, list[tuple[str, float]]]:
-    """Worst case ignores every free benefit. Returns (total, per-line amounts)."""
+def worst_case_cost(
+    plan: dict, days: int, prices: dict[str, float] | None = None
+) -> tuple[float, list[tuple[str, float]]]:
+    """Worst case ignores every free benefit. Returns (total, per-line amounts).
+
+    ``prices`` maps line id to a verified unit price. Without it, the planning prices are
+    used. That's for the documentation only; the preflight always passes verified prices.
+    """
     per_line = []
     for line in plan["lines"]:
+        price = line["planning_price"] if prices is None else prices[line["id"]]
         quantity = line["quantity_per_day"] * days
         if line["unit"].endswith("-month"):
-            amount = line["price"] * quantity / 30  # monthly price, prorated by day
+            amount = price * quantity / 30  # monthly price, prorated by day
         else:
-            amount = line["price"] * quantity
+            amount = price * quantity
         per_line.append((line["resource"], round(amount, 2)))
     return round(sum(amount for _, amount in per_line), 2), per_line
+
+
+def check_verified_prices(
+    plan: dict, verified: dict | None, today: dt.date, report: Report
+) -> dict[str, float] | None:
+    """Every plan line needs a fresh, Microsoft-sourced price. Anything else is a refusal."""
+    if not verified:
+        report.refuse(
+            "No verified prices. Fill --verified-prices from the Azure pricing calculator or "
+            "Retail Prices API for every line (planning estimates are never used)."
+        )
+        return None
+    if verified.get("region") != plan["region"]:
+        report.refuse(f"Verified prices must be for region {plan['region']}.")
+    max_age = int(plan["price_max_age_days"])
+    entries = {
+        e.get("id"): e for e in verified.get("prices") or [] if isinstance(e, dict)
+    }
+    prices: dict[str, float] = {}
+    for line in plan["lines"]:
+        entry = entries.get(line["id"])
+        problem = None
+        if entry is None:
+            problem = "missing"
+        elif entry.get("unit") != line["unit"]:
+            problem = f"unit must be '{line['unit']}'"
+        elif not isinstance(entry.get("price"), (int, float)) or entry["price"] <= 0:
+            problem = "price must be a positive number"
+        elif not str(entry.get("source") or "").startswith(PRICE_SOURCE_PREFIXES):
+            problem = "source must be a Microsoft pricing URL"
+        else:
+            try:
+                checked = dt.date.fromisoformat(str(entry.get("checked")))
+            except ValueError:
+                checked = None
+            if checked is None or checked > today:
+                problem = "checked must be a date no later than today"
+            elif (today - checked).days > max_age:
+                problem = f"checked more than {max_age} days ago"
+        if problem:
+            report.refuse(f"Price for '{line['id']}' is not verified: {problem}.")
+        else:
+            prices[line["id"]] = float(entry["price"])
+    unknown = sorted(set(entries) - {line["id"] for line in plan["lines"]}, key=str)
+    if unknown:
+        report.refuse(
+            f"Verified prices name unknown lines: {', '.join(map(str, unknown))}."
+        )
+    if verified.get("region") != plan["region"] or len(prices) != len(plan["lines"]):
+        return None
+    return prices
 
 
 # ---------------------------------------------------------------- checks
@@ -227,6 +292,7 @@ def check_providers(run: Runner, subscription: str, report: Report) -> None:
 
 def check_credit(
     plan: dict,
+    prices: dict[str, float] | None,
     remaining: float,
     expires: dt.date,
     teardown_by: dt.date,
@@ -251,8 +317,13 @@ def check_credit(
             f"({expires.isoformat()}); free services stop at expiry unless upgraded."
         )
         return None
+    if prices is None:
+        report.refuse(
+            "Can't compute the worst case without verified prices for every line."
+        )
+        return None
     days = (teardown_by - today).days + 1
-    total, _ = worst_case_cost(plan, days)
+    total, _ = worst_case_cost(plan, days, prices)
     ceiling = round(remaining * float(plan["max_credit_fraction"]), 2)
     if total > ceiling:
         report.refuse(
@@ -298,7 +369,8 @@ def check_what_if(what_if: dict, report: Report) -> list[tuple[str, str, str, st
         rows.append((str(change_type), resource_type, name, sku or "-"))
         if change_type not in ALLOWED_CHANGE_TYPES:
             report.refuse(
-                f"what-if would {change_type} {resource_id}; only creates are expected."
+                f"what-if would {change_type} {resource_id or 'a resource'}; only Create, "
+                "NoChange and Ignore are allowed. Stop and get the change re-reviewed."
             )
         if resource_type not in ALLOWED_RESOURCE_TYPES:
             report.refuse(
@@ -398,6 +470,7 @@ def preflight(
     today: dt.date,
     portal_checked: bool,
     what_if: dict | None,
+    verified_prices: dict | None,
     plan: dict | None = None,
 ) -> tuple[Report, list[tuple[str, str, str, str]], float | None]:
     report = Report()
@@ -411,7 +484,8 @@ def preflight(
     check_parameters(parameters, region, report)
     check_subscription(run, subscription, report)
     check_providers(run, subscription, report)
-    total = check_credit(plan, remaining, expires, teardown_by, today, report)
+    prices = check_verified_prices(plan, verified_prices, today, report)
+    total = check_credit(plan, prices, remaining, expires, teardown_by, today, report)
     rows: list[tuple[str, str, str, str]] = []
     if what_if is None:
         report.refuse("No what-if result to check.")
@@ -434,6 +508,12 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
     parser.add_argument("--teardown-by", required=True, type=_date)
     parser.add_argument("--confirm-portal-checked", action="store_true")
     parser.add_argument(
+        "--verified-prices",
+        required=True,
+        type=Path,
+        help="Prices checked today from the Azure pricing calculator (see the example file).",
+    )
+    parser.add_argument(
         "--what-if-json",
         type=Path,
         help="Use a saved `az deployment sub what-if --no-pretty-print -o json` result.",
@@ -441,6 +521,7 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
     args = parser.parse_args(argv)
 
     parameters = json.loads(args.parameters.read_text())
+    verified_prices = json.loads(args.verified_prices.read_text())
     what_if = None
     if args.what_if_json:
         what_if = json.loads(args.what_if_json.read_text())
@@ -473,6 +554,7 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
         today=dt.date.today(),
         portal_checked=args.confirm_portal_checked,
         what_if=what_if,
+        verified_prices=verified_prices,
     )
 
     if rows:

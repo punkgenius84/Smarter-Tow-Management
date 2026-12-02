@@ -39,6 +39,34 @@ def _change(rtype, name, sku=None, change="Create", rid=None, props_sku=None):
     }
 
 
+PLAN = pf.load_plan()
+VERIFIED = {
+    "region": "eastus2",
+    "prices": [
+        {
+            "id": line["id"],
+            "unit": line["unit"],
+            "price": line["planning_price"],
+            "source": "https://azure.microsoft.com/en-us/pricing/calculator/",
+            "checked": "2026-12-03",
+        }
+        for line in PLAN["lines"]
+    ],
+}
+
+
+def _prices(line_id, change):
+    """VERIFIED with one line's entry changed (or removed when change is None)."""
+    prices = []
+    for entry in VERIFIED["prices"]:
+        if entry["id"] == line_id:
+            if change is None:
+                continue
+            entry = {**entry, **change}
+        prices.append(entry)
+    return {**VERIFIED, "prices": prices}
+
+
 GOOD_WHAT_IF = {
     "status": "Succeeded",
     "changes": [
@@ -104,6 +132,7 @@ def _run(fake=None, **overrides):
         "today": TODAY,
         "portal_checked": True,
         "what_if": GOOD_WHAT_IF,
+        "verified_prices": VERIFIED,
     }
     kwargs.update(overrides)
     return pf.preflight(**kwargs)
@@ -218,7 +247,19 @@ def test_credit_and_dates_refuse(overrides, expected):
         ),
         (
             _change("Microsoft.KeyVault/vaults", "kv", change="Delete"),
-            "only creates are expected",
+            "only Create, NoChange",
+        ),
+        (
+            _change("Microsoft.KeyVault/vaults", "kv", change="Modify"),
+            "only Create, NoChange",
+        ),
+        (
+            _change("Microsoft.KeyVault/vaults", "kv", change="Unsupported"),
+            "only Create, NoChange",
+        ),
+        (
+            _change("Microsoft.KeyVault/vaults", "kv", change="Deploy"),
+            "only Create, NoChange",
         ),
         (
             _change(
@@ -269,6 +310,51 @@ def test_only_the_reviewed_region_is_allowed():
     assert any("Region must be one of" in r for r in report.refusals)
 
 
+@pytest.mark.parametrize(
+    "verified, expected",
+    [
+        (None, "No verified prices"),
+        ({}, "No verified prices"),
+        ({**VERIFIED, "region": "westeurope"}, "region eastus2"),
+        (_prices("pg-compute", None), "'pg-compute' is not verified: missing"),
+        (_prices("pg-compute", {"price": None}), "positive number"),
+        (_prices("pg-compute", {"price": 0}), "positive number"),
+        (_prices("pg-compute", {"unit": "month"}), "unit must be 'hour'"),
+        (
+            _prices("aca-vcpu", {"source": "https://example.com/prices"}),
+            "Microsoft pricing URL",
+        ),
+        (_prices("aca-vcpu", {"source": ""}), "Microsoft pricing URL"),
+        (_prices("log-ingestion", {"checked": "2026-11-25"}), "more than 7 days ago"),
+        (_prices("log-ingestion", {"checked": "2026-12-04"}), "no later than today"),
+        (_prices("log-ingestion", {"checked": "soon"}), "no later than today"),
+        (
+            {
+                **VERIFIED,
+                "prices": [*VERIFIED["prices"], {"id": "surprise", "unit": "hour"}],
+            },
+            "unknown lines: surprise",
+        ),
+    ],
+)
+def test_unverified_prices_refuse(verified, expected):
+    report, _, _ = _run(verified_prices=verified)
+    assert not report.passed
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_any_unverified_price_blocks_the_cost_check():
+    report, _, total = _run(verified_prices=_prices("acr-basic", None))
+    assert total is None
+    assert any("without verified prices" in r for r in report.refusals)
+
+
+def test_verified_prices_drive_the_ceiling_check():
+    expensive = _prices("pg-compute", {"price": 0.5})  # ~$324 over 27 days
+    report, _, _ = _run(verified_prices=expensive)
+    assert any("exceeds the safety ceiling" in r for r in report.refusals)
+
+
 def test_worst_case_ignores_free_benefits_and_stays_well_under_credit():
     total, lines = pf.worst_case_cost(pf.load_plan(), 27)
     assert 30 < total < 100
@@ -303,6 +389,8 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
     monkeypatch.delenv("STM_POC_PG_ADMIN_PASSWORD", raising=False)
     params = tmp_path / "p.json"
     params.write_text(json.dumps(PARAMS))
+    prices = tmp_path / "prices.json"
+    prices.write_text(json.dumps(VERIFIED))
 
     def no_calls(args):
         raise AssertionError("no az call expected")
@@ -320,6 +408,8 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
             "--teardown-by",
             "2026-12-29",
             "--confirm-portal-checked",
+            "--verified-prices",
+            str(prices),
         ],
         run=no_calls,
     )

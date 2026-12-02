@@ -1,0 +1,76 @@
+{
+  "_comment": "Copy to verified-prices.json and fill EVERY entry on the day from the Azure pricing calculator (https://azure.microsoft.com/pricing/calculator/) or the Azure Retail Prices API (https://prices.azure.com/api/retail/prices), region eastus2, pay-as-you-go, USD. 'source' must be a Microsoft URL; 'checked' must be within 7 days. The preflight refuses on any missing, stale, zero or unit-mismatched entry.",
+  "region": "eastus2",
+  "prices": [
+    {
+      "id": "pg-compute",
+      "unit": "hour",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "pg-storage",
+      "unit": "GiB-month",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "acr-basic",
+      "unit": "day",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "aca-vcpu",
+      "unit": "vCPU-second",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "aca-memory",
+      "unit": "GiB-second",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "log-ingestion",
+      "unit": "GB",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "private-dns-zone",
+      "unit": "zone-month",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "keyvault-ops",
+      "unit": "10k-operations",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "acr-tasks",
+      "unit": "CPU-second",
+      "price": null,
+      "source": "",
+      "checked": ""
+    },
+    {
+      "id": "pitr-drill-server",
+      "unit": "hour",
+      "price": null,
+      "source": "",
+      "checked": ""
+    }
+  ]
+}
