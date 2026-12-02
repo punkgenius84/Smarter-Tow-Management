@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-12-02, `main` @ `e63758c`)
+## Status snapshot (2026-12-02, `main` @ `02bf353`)
 
-Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53, #56, #58 and #59 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. PR #59 (issue #57) delivered deployment preparation, recovery runbooks and the hosting comparison; its post-merge CI run [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal. Apart from this docs PR, there are no open PRs. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
+Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53, #56, #58, #59 and #61 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. PR #59 (issue #57) delivered deployment preparation, recovery runbooks and the hosting comparison; its post-merge CI run [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal. PR #61 clarified that restore-drill results are future acceptance criteria, not a completed drill; it merged as `02bf353`. Apart from this docs PR, there are no open PRs. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
 
 | Area | State | Evidence |
 | --- | --- | --- |
