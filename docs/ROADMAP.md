@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-12-01, `main` @ `9d0e749`)
+## Status snapshot (2026-12-01, `main` @ `ba6ad3c`)
 
-Verified against merged work and GitHub Actions on the current `main`. PRs #46 (dispatcher invoices), #47 (driver measurements), #49 (rate-schedule UI), #51 (dispatch continuity plan), and #53 (idempotency for customer, note and estimate writes) are merged. The exact PR-head checks for #53 passed, and the merge plus all three follow-up documentation pushes on `main` have completed CI successfully: [merge run 46562408904](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562408904), [latest run 46562461484](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46562461484). There are currently no open PRs or open issues. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no deployment exists.
+Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53 and #56 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. Its post-merge CI run [46580204394](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46580204394) passed both Backend checks and Frontend build. There are currently no open PRs; issue #57 is open for the remaining Phase 0 follow-through. **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ Verified against merged work and GitHub Actions on the current `main`. PRs #46 (
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** Florida auto-renewal statute review for billing (`BILLING.md`).
 
-**Phase 0 operational safety (issue #55, in review):** readiness probe, request IDs and redacted JSON logs (`OPERATIONS.md`), paper back-entry with received time and unique run-sheet reference (ADR-0010), and a printable run sheet with a paper-dispatch runbook and tabletop drill. Implemented and tested, **not deployed**. Still open for Phase 0: infrastructure as code, staging, RELIABILITY §7.1–7.6 runbooks, and the hosting decision (provider comparison authorized; selection and contracting need the owner's final checkpoint). Email plan Step A is not started.
+**Phase 0 operational safety (issue #55, merged in PR #56):** readiness probe, request IDs and redacted JSON logs (`OPERATIONS.md`), paper back-entry with received time and unique run-sheet reference (ADR-0010), and a printable run sheet with paper-dispatch runbook. Merged to `main` as `ba6ad3c`; post-merge CI passed. Implemented and tested in CI, **not deployed**. Remaining Phase 0 follow-through is tracked in issue #57: complete provider-neutral RELIABILITY §7.1–7.6 runbooks, prepare provider-independent deployment/release artifacts where justified, reconcile staging/IaC requirements, and compare hosting options. The owner has an existing Azure account and a displayed $200/30-day trial offer; the signup date and remaining credit are unknown. The 30 days run from signup, the subscription is disabled at expiry unless upgraded, and the credit excludes Marketplace purchases and support plans. Azure is the leading evaluation candidate, not a selected provider. No resource creation, spend, subscription change or deployment is authorized. Email plan Step A is not started.
 ## Milestone 0 — Repository and engineering foundation
 
 **Goal:** Make the project safe and repeatable to develop.
