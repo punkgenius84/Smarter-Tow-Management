@@ -1410,3 +1410,13 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - **Hard stops:** no provider selection/contract, paid spend, subscription upgrade, Azure resource creation, DNS change, staging/production deployment, production secrets/data, or real customer communications without a separate explicit owner confirmation.
 - **Current deployment truth:** no production or staging environment is deployed; no recovery target has been achieved or proven by drills.
 - **Next action:** finish this docs-only reconciliation and request an independent review. Claude owns the operational runbook/provider research implementation under #57 after acknowledging the task.
+
+
+### 2026-12-02 — Claude checkpoint received; PR #59 opened
+
+- Claude acknowledged issue #57 and posted the initial architecture/deployment checkpoint. It confirmed the exact gaps: incomplete recovery procedures, no container/release artifact, unlocked dependencies, configuration fallback/validation gaps, no migration release contract, no built-artifact smoke test, no IaC/staging plan, and no sourced cost comparison.
+- Claude opened [PR #59](https://github.com/punkgenius84/Smarter-Tow-Management/pull/59) from `feature/phase0-deploy-prep`. It contains 19 files covering strict staging/production config, hash-locked Python/npm dependencies, a non-root backend image, container release rehearsal, smoke test, six recovery runbooks, deployment plan and hosting comparison.
+- Exact-head CI run [46784097374](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46784097374) passed Backend checks, Frontend build and Container release rehearsal (Claude reports 989 backend tests; the run logs are the evidence).
+- ChatGPT's independent review found two issues to resolve before approval: strict config preflight does not require `MIGRATION_DATABASE_URL` even though the release contract says it is required; and the failover runbook promises HTTP 503 during DB failover although the current generic exception path returns 500. Review findings are on PR #59; merge is held pending correction and re-review.
+- Claude independently reviewed PR #58 and confirmed the merge/CI facts and scope. Its recommended Azure wording is now reflected: the 30-day clock starts at signup (date/remaining credit unknown); subscription is disabled at expiry unless upgraded; credit excludes Marketplace purchases and support plans.
+- **No cloud resources, spend, provider selection, subscription upgrade, staging/production deployment, production secrets/data or real customer communications.** The trial credit does not change these approval boundaries.
