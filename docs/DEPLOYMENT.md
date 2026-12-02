@@ -10,7 +10,7 @@
 | Hash-locked backend dependencies | `backend/requirements.lock` (runtime), `backend/requirements-dev.lock` (tests/lint) | CI installs with `--require-hashes` and fails if either lock drifts from `pyproject.toml` |
 | Frontend lockfile | `frontend/package-lock.json` | CI installs with `npm ci` |
 | Backend container image | `backend/Dockerfile`, `backend/.dockerignore` | CI job **Container release rehearsal** builds it and runs the full release sequence below against a throwaway PostgreSQL |
-| Configuration preflight | `python -m app.config_check` (`backend/app/config_check.py`) | 54 unit/integration tests; CI runs it in the container, plus a negative case |
+| Configuration preflight | `python -m app.config_check [--for release\|web\|migrate]` (`backend/app/config_check.py`) | 66 unit/integration tests; CI runs it in the container, plus negative cases (incomplete config; missing migrator URL) |
 | Post-deploy smoke test | `backend/scripts/smoke_test.py` (standard library only) | CI runs it against the started container |
 | Release sequence (§3) | this document | CI container job; also rehearsed locally in a Python 3.12 environment matching the image (2026-12-02) |
 
@@ -40,10 +40,10 @@ Every deploy to staging or production follows these steps in order. Each step is
 | Step | Command (in the image) | Runs as | Notes |
 | --- | --- | --- | --- |
 | 0. Bootstrap roles (once per environment) | `python -m app.db_roles bootstrap` | DB admin (`STM_DB_ADMIN_URL`) | Creates `stm_migrator` and `stm_app`. Admin credentials are used only here, then put away. |
-| 1. Preflight | `python -m app.config_check` | no database | Rejects missing or unsafe settings. Prints problems, never values. |
+| 1. Preflight | `python -m app.config_check` (checks the whole release environment) | no database | Rejects missing or unsafe settings, a missing migrator URL, and database users that aren't `STM_APP_ROLE` / `STM_MIGRATOR_ROLE` (which must differ). Prints problems, never values. `--for web` / `--for migrate` check one process's environment. |
 | 2. Migrate | `alembic upgrade head` | migrator (`MIGRATION_DATABASE_URL`) | Expand-only migrations (RUNBOOKS §7.4). In strict mode this refuses to run without `MIGRATION_DATABASE_URL`. |
 | 3. Grants and check | `python -m app.db_roles grant` then `python -m app.db_roles check` | migrator, then runtime | `check` fails if the runtime role can run DDL or owns objects. |
-| 4. Start web | image default command | runtime (`DATABASE_URL`) | Startup re-runs the preflight and the runtime-role check and refuses to start if either fails. |
+| 4. Start web | image default command | runtime (`DATABASE_URL`) | Startup re-runs the preflight for the web process (`--for web`: no migrator URL needed) and the runtime-role check, and refuses to start if either fails. Give the web process only `DATABASE_URL`, never the migrator's or admin credentials. |
 | 5. Gate traffic | orchestrator readiness probe | — | An instance gets traffic only once `/api/v1/ready` is `200` (database reachable, migration head matches). Rolling deploy: new instances in, old ones drained. |
 | 6. Smoke test | `python scripts/smoke_test.py https://<host>` | anywhere with network access | 10 checks: probes, no-store, no Server header, request-ID handling, `401` on an unauthenticated call. Exit code 0 = pass. |
 
@@ -56,10 +56,10 @@ Rollback is redeploying the previous image tag and config (RUNBOOKS §7.4). Neve
 | Variable | Used by | Strict-mode rule |
 | --- | --- | --- |
 | `APP_ENV` | all | must be `staging` or `production` |
-| `DATABASE_URL` | web, `db_roles check` | required; `postgresql+psycopg://` driver; not the development password |
-| `MIGRATION_DATABASE_URL` | migrate, `db_roles grant` | required to migrate; same rules; must differ from `DATABASE_URL` |
+| `DATABASE_URL` | web, `db_roles check` | required; `postgresql+psycopg://` driver; not the development password; user must be `STM_APP_ROLE` |
+| `MIGRATION_DATABASE_URL` | migrate, `db_roles grant` | required by the release and migrate preflights and by migrations; same rules; user must be `STM_MIGRATOR_ROLE`, a different user from `DATABASE_URL`'s. Not needed by the web process. |
 | `STM_DB_ADMIN_URL`, `STM_MIGRATOR_PASSWORD`, `STM_APP_PASSWORD` | `db_roles bootstrap` only | never given to the web process |
-| `STM_MIGRATOR_ROLE`, `STM_APP_ROLE` | `db_roles` | defaults `stm_migrator`, `stm_app` |
+| `STM_MIGRATOR_ROLE`, `STM_APP_ROLE` | `db_roles`, preflight | defaults `stm_migrator`, `stm_app`; must differ |
 | `TRUSTED_ORIGINS` | web (CSRF origin check) | required; `https://` only; bare origins; no wildcards |
 | `COOKIE_SECURE` | web | must be `true` |
 | `AUTH_RATE_LIMIT_KEY`, `AUTH_CSRF_KEY`, `AUTH_MFA_KEY` | web | required; ≥32 characters; all three different. Rotating `AUTH_MFA_KEY` needs a re-encryption plan first (it encrypts stored TOTP secrets). |

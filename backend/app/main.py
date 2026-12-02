@@ -24,7 +24,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # runtime DB role is a superuser, owner, or can bypass RLS / tamper with the audit
     # trail (ADR-0007 Phase 1).
     if is_strict():
-        require_valid()
+        require_valid(purpose="web")
         assert_safe_runtime_role(engine)
     yield
 

@@ -70,7 +70,7 @@ def test_a_complete_strict_configuration_passes(mode) -> None:
         ),
         (
             {"MIGRATION_DATABASE_URL": STRICT_OK["DATABASE_URL"]},
-            "MIGRATION_DATABASE_URL must use the migrator role, not the runtime DATABASE_URL.",
+            "MIGRATION_DATABASE_URL must connect as the STM_MIGRATOR_ROLE role.",
         ),
         ({"COOKIE_SECURE": "false"}, "COOKIE_SECURE must be true."),
         ({"TRUSTED_ORIGINS": None}, "TRUSTED_ORIGINS must list the web app's origin(s)."),
@@ -148,7 +148,7 @@ def _run(
 def test_cli_reports_problems_and_exit_codes() -> None:
     ok = _run(["-m", "app.config_check"], {**STRICT_OK})
     assert ok.returncode == 0, ok.stderr
-    assert ok.stdout.strip() == "Configuration OK (APP_ENV=production)."
+    assert ok.stdout.strip() == "Configuration OK for release (APP_ENV=production)."
     bad = _run(["-m", "app.config_check"], {**STRICT_OK, "AUTH_MFA_KEY": "x", "DATABASE_URL": None})
     assert bad.returncode == 1
     assert "AUTH_MFA_KEY must be at least 32 characters." in bad.stderr
@@ -195,3 +195,106 @@ def test_staging_enforces_the_same_auth_key_checks_as_production() -> None:
     )
     assert result.returncode != 0
     assert "Staging and production require" in result.stderr
+
+
+# --- Review of PR #59: the release preflight must require the migrator URL and check roles.
+
+
+@pytest.mark.parametrize("mode", ["staging", "production"])
+def test_release_preflight_requires_the_migration_url(mode) -> None:
+    env = {**STRICT_OK, "APP_ENV": mode, "MIGRATION_DATABASE_URL": None}
+    env = {k: v for k, v in env.items() if v is not None}
+    assert "MIGRATION_DATABASE_URL must be set explicitly." in problems(env)
+    assert "MIGRATION_DATABASE_URL must be set explicitly." in problems(env, "migrate")
+    # The web process must not need the migrator's credentials (ADR-0007).
+    assert problems(env, "web") == []
+
+
+def test_cli_release_preflight_reports_a_missing_migration_url() -> None:
+    result = _run(["-m", "app.config_check"], {**STRICT_OK, "MIGRATION_DATABASE_URL": None})
+    assert result.returncode == 1
+    assert "MIGRATION_DATABASE_URL must be set explicitly." in result.stderr
+    assert "Configuration OK" not in result.stdout
+    web = _run(
+        ["-m", "app.config_check", "--for", "web"], {**STRICT_OK, "MIGRATION_DATABASE_URL": None}
+    )
+    assert web.returncode == 0, web.stderr
+    assert web.stdout.strip() == "Configuration OK for web (APP_ENV=production)."
+
+
+def test_cli_rejects_an_unknown_purpose() -> None:
+    result = _run(["-m", "app.config_check", "--for", "everything"], {**STRICT_OK})
+    assert result.returncode == 2
+
+
+def test_migrate_preflight_skips_web_settings_but_requires_the_runtime_url_only_if_set() -> None:
+    env = {
+        "APP_ENV": "production",
+        "MIGRATION_DATABASE_URL": STRICT_OK["MIGRATION_DATABASE_URL"],
+    }
+    assert problems(env, "migrate") == []
+    assert "DATABASE_URL must be set explicitly." in problems(env, "web")
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        (
+            {"DATABASE_URL": "postgresql+psycopg://stm_migrator:pw@db.internal/stm"},
+            "DATABASE_URL must connect as the STM_APP_ROLE role.",
+        ),
+        (
+            {"MIGRATION_DATABASE_URL": "postgresql+psycopg://stm_app:other-pw@db.internal/stm"},
+            "MIGRATION_DATABASE_URL must connect as the STM_MIGRATOR_ROLE role.",
+        ),
+        (
+            # Same user under both names, even with different passwords and hosts.
+            {
+                "STM_APP_ROLE": "stm_shared",
+                "STM_MIGRATOR_ROLE": "stm_shared",
+                "DATABASE_URL": "postgresql+psycopg://stm_shared:a@db1.internal/stm",
+                "MIGRATION_DATABASE_URL": "postgresql+psycopg://stm_shared:b@db2.internal/stm",
+            },
+            "STM_APP_ROLE and STM_MIGRATOR_ROLE must be different roles.",
+        ),
+        (
+            {
+                "STM_APP_ROLE": "stm_shared",
+                "STM_MIGRATOR_ROLE": "stm_shared",
+                "DATABASE_URL": "postgresql+psycopg://stm_shared:a@db1.internal/stm",
+                "MIGRATION_DATABASE_URL": "postgresql+psycopg://stm_shared:b@db2.internal/stm",
+            },
+            "MIGRATION_DATABASE_URL must use the migrator role, not the runtime DATABASE_URL's.",
+        ),
+        (
+            {"DATABASE_URL": "postgresql+psycopg://db.internal/stm"},
+            "DATABASE_URL must name a database user.",
+        ),
+    ],
+)
+def test_database_urls_must_use_the_expected_distinct_roles(change, expected) -> None:
+    found = problems({**STRICT_OK, **change})
+    assert expected in found
+    assert not any("pw" in p or ":a@" in p for p in found)
+
+
+def test_custom_role_names_are_honoured() -> None:
+    env = {
+        **STRICT_OK,
+        "STM_APP_ROLE": "tow_runtime",
+        "STM_MIGRATOR_ROLE": "tow_owner",
+        "DATABASE_URL": "postgresql+psycopg://tow_runtime:pw1@db.internal/stm",
+        "MIGRATION_DATABASE_URL": "postgresql+psycopg://tow_owner:pw2@db.internal/stm",
+    }
+    assert problems(env) == []
+
+
+def test_role_checks_work_for_unix_socket_and_proxy_urls() -> None:
+    env = {
+        **STRICT_OK,
+        "DATABASE_URL": "postgresql+psycopg://stm_app:pw@/stm?host=/cloudsql/p:r:db",
+        "MIGRATION_DATABASE_URL": "postgresql+psycopg://stm_migrator:pw2@/stm?host=/tmp&port=5433",
+    }
+    assert problems(env) == []
+    env["DATABASE_URL"] = "postgresql+psycopg://stm_migrator:pw@127.0.0.1:6432/stm"
+    assert "DATABASE_URL must connect as the STM_APP_ROLE role." in problems(env)

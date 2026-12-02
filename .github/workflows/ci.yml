@@ -150,6 +150,14 @@ jobs:
             echo "preflight accepted an incomplete production configuration" >&2
             exit 1
           fi
+      - name: "Release step 1 (negative): release preflight requires the migrator URL"
+        run: |
+          grep -v '^MIGRATION_DATABASE_URL=' release.env > web-only.env
+          if docker run --rm --env-file web-only.env stm-api:ci python -m app.config_check; then
+            echo "release preflight accepted a missing MIGRATION_DATABASE_URL" >&2
+            exit 1
+          fi
+          docker run --rm --env-file web-only.env stm-api:ci python -m app.config_check --for web
       - name: "Release step 2: migrate as the migrator role"
         run: docker run --rm --network host --env-file release.env stm-api:ci alembic upgrade head
       - name: "Release step 3: apply and verify runtime grants"

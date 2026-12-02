@@ -8,19 +8,25 @@ shifting traffic (``docs/DEPLOYMENT.md``). The app runs the same check at startu
 
 ``APP_ENV`` is strict: an unrecognized value is an error everywhere, so a typo such as
 ``prod`` can't silently fall back to development defaults. ``staging`` gets exactly the
-same checks as ``production``.
+same checks as ``production``. Use ``--for web`` or ``--for migrate`` to check a single
+process's environment; the default (``release``) checks the whole release environment.
 """
 
 from __future__ import annotations
 
+import argparse
 import hmac
 import os
 import sys
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
 ENVIRONMENTS = ("development", "test", "staging", "production")
 STRICT_ENVIRONMENTS = frozenset({"staging", "production"})
+PURPOSES = ("release", "web", "migrate")
 DEV_DATABASE_PASSWORD = "local_dev_only_change_me"
 SECRET_KEYS = ("AUTH_RATE_LIMIT_KEY", "AUTH_CSRF_KEY", "AUTH_MFA_KEY")
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -56,20 +62,47 @@ def _int_in(env: Mapping[str, str], name: str, low: int, high: int, problems: li
         problems.append(f"{name} must be between {low} and {high}.")
 
 
-def _database_url_problems(env: Mapping[str, str], name: str, problems: list[str]) -> None:
+def _database_url_problems(
+    env: Mapping[str, str], name: str, role_variable: str, expected_user: str, problems: list[str]
+) -> str | None:
+    """Check one database URL; return its username (or None) for the cross-role checks."""
     url = env.get(name, "")
     if not url:
         problems.append(f"{name} must be set explicitly.")
-        return
+        return None
     parts = urlsplit(url)
     if parts.scheme != "postgresql+psycopg":
         problems.append(f"{name} must use the postgresql+psycopg driver.")
     if DEV_DATABASE_PASSWORD in url:
         problems.append(f"{name} must not use the local development password.")
+    try:
+        # SQLAlchemy's parser handles host-less Unix-socket URLs (``@/db?host=/path``).
+        username = make_url(url).username
+    except ArgumentError:
+        problems.append(f"{name} is not a valid database URL.")
+        return None
+    if not username:
+        problems.append(f"{name} must name a database user.")
+    elif username != expected_user:
+        problems.append(f"{name} must connect as the {role_variable} role.")
+    return username
 
 
-def problems(env: Mapping[str, str] | None = None) -> list[str]:
-    """Every configuration problem for the given environment (no values included)."""
+def problems(env: Mapping[str, str] | None = None, purpose: str = "release") -> list[str]:
+    """Every configuration problem for the given environment (no values included).
+
+    ``purpose`` says which process the settings are for (strict environments only):
+
+    - ``release`` (the CLI default): the whole release environment. Requires both the
+      runtime and the migrator database URLs plus every web setting.
+    - ``web``: the web process. Requires the runtime URL only, so the web process never
+      needs the migrator's credentials (ADR-0007).
+    - ``migrate``: the migration job. Requires the migrator URL; web settings are skipped.
+
+    Every URL that is present is checked, whatever the purpose.
+    """
+    if purpose not in PURPOSES:
+        raise ValueError(f"purpose must be one of {', '.join(PURPOSES)}")
     source = dict(os.environ if env is None else env)
     found: list[str] = []
     try:
@@ -88,13 +121,29 @@ def problems(env: Mapping[str, str] | None = None) -> list[str]:
     if mode not in STRICT_ENVIRONMENTS:
         return found
 
-    _database_url_problems(source, "DATABASE_URL", found)
-    if source.get("MIGRATION_DATABASE_URL"):
-        _database_url_problems(source, "MIGRATION_DATABASE_URL", found)
-        if source["MIGRATION_DATABASE_URL"] == source.get("DATABASE_URL"):
-            found.append(
-                "MIGRATION_DATABASE_URL must use the migrator role, not the runtime DATABASE_URL."
-            )
+    app_role = source.get("STM_APP_ROLE", "stm_app")
+    migrator_role = source.get("STM_MIGRATOR_ROLE", "stm_migrator")
+    if app_role == migrator_role:
+        found.append("STM_APP_ROLE and STM_MIGRATOR_ROLE must be different roles.")
+    runtime_user = migrator_user = None
+    if purpose in ("web", "release") or source.get("DATABASE_URL"):
+        runtime_user = _database_url_problems(
+            source, "DATABASE_URL", "STM_APP_ROLE", app_role, found
+        )
+    if purpose in ("migrate", "release") or source.get("MIGRATION_DATABASE_URL"):
+        migrator_user = _database_url_problems(
+            source, "MIGRATION_DATABASE_URL", "STM_MIGRATOR_ROLE", migrator_role, found
+        )
+    if runtime_user and runtime_user == migrator_user:
+        found.append(
+            "MIGRATION_DATABASE_URL must use the migrator role, not the runtime DATABASE_URL's."
+        )
+    if source.get("LOG_LEVEL", "INFO").strip().upper() == "DEBUG":
+        found.append("LOG_LEVEL must not be DEBUG in staging or production.")
+    if purpose == "migrate":
+        # The migration job doesn't serve HTTP; web-only settings don't apply to it.
+        return found
+
     if source.get("COOKIE_SECURE", "true").strip().lower() != "true":
         found.append("COOKIE_SECURE must be true.")
 
@@ -120,26 +169,36 @@ def problems(env: Mapping[str, str] | None = None) -> list[str]:
             if hmac.compare_digest(value_a, value_b):
                 found.append(f"{name_a} and {name_b} must be different.")
 
-    if source.get("LOG_LEVEL", "INFO").strip().upper() == "DEBUG":
-        found.append("LOG_LEVEL must not be DEBUG in staging or production.")
     return found
 
 
-def require_valid(env: Mapping[str, str] | None = None) -> None:
+def require_valid(env: Mapping[str, str] | None = None, purpose: str = "release") -> None:
     """Raise ``ConfigError`` listing every problem (names only), or return."""
-    found = problems(env)
+    found = problems(env, purpose)
     if found:
         raise ConfigError("Invalid configuration:\n- " + "\n- ".join(found))
 
 
-def main() -> int:
-    found = problems()
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.config_check",
+        description="Check deployment configuration. Prints problems, never values.",
+    )
+    parser.add_argument(
+        "--for",
+        dest="purpose",
+        choices=PURPOSES,
+        default="release",
+        help="which process to check for (default: release = everything)",
+    )
+    purpose = parser.parse_args(argv).purpose
+    found = problems(purpose=purpose)
     if found:
         print("Configuration problems:", file=sys.stderr)
         for problem in found:
             print(f"- {problem}", file=sys.stderr)
         return 1
-    print(f"Configuration OK (APP_ENV={app_env()}).")
+    print(f"Configuration OK for {purpose} (APP_ENV={app_env()}).")
     return 0
 
 
