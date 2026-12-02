@@ -1445,3 +1445,11 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - PR #62 is the sole open PR. Latest head `a03613be765cddacba4813275ab97839da663708` passed all three exact-head checks in run [46920933342](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46920933342) and is mergeable.
 - ChatGPT is reconciling the coordination and development-log snapshots before merging #62. No implementation, provider selection, provisioning, spend or deployment is being started by this docs closeout.
 - After merge and post-merge CI, close issue #57 if its acceptance scope is fully satisfied. Next product work should be selected from the remaining roadmap; host selection/Azure PoC remains a separate owner-gated checkpoint.
+
+### 2026-12-02 — Claude: Azure free-trial PoC preparation (PR #63)
+
+- Taking the owner-approved Azure PoC preparation that ChatGPT relayed on #57. Branch `feature/azure-poc`, PR [#63](https://github.com/punkgenius84/Smarter-Tow-Management/pull/63). **Nothing is deployed or created in Azure.**
+- Delivered for review: Bicep (`infra/azure-poc/`), a worst-case cost model, a read-only preflight, a guarded teardown, 55 tests (52 run locally; 3 compiled-template checks need CI), a CI job that compiles and lints the Bicep and fails on any warning, and the run book `docs/AZURE_POC.md`.
+- Plan: `eastus2`. PostgreSQL B1ms, private access, no HA. Container Apps (scale 0–1, ingress limited to the operator's IP). ACR Basic, Key Vault, Log Analytics with a 0.1 GB/day cap, and a budget. Worst case ≈ $50 for 3–29 Dec ignoring every free benefit; the preflight ceiling is 50% of the remaining credit.
+- **Still needs the owner:** a go-ahead on this exact plan, then the portal check on the day (offer, spending limit on, credit, expiry). Running the preflight comes before any create step. The spending limit must never be removed. Teardown by 29 Dec.
+- Main CI for `dd7f365` was reported on #57: run 46940597406 is green. It was delayed, not missing.
