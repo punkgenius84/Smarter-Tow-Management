@@ -9,9 +9,9 @@
 
 1. **The deciding requirement is the database:** managed PostgreSQL 16 with a **synchronous** standby in another zone and automatic failover (approved database-primary RPO 0). Azure, AWS and Google Cloud all document this. DigitalOcean's standard standby replication is documented as eventually consistent, so it fails the approved target as documented (§3).
 2. **Azure meets every ADR-0009 criterion on paper**, with two cost facts to plan around: its cheap Burstable database tier **can't** use zone-redundant HA, and HA is billed for both replicas. The cheapest compliant Azure database is General Purpose (2 vCore) with zone-redundant HA, roughly **$260/month for compute alone** at third-party-reported list prices (§4).
-3. **AWS and Google Cloud look cheaper for the database** at the smallest compliant sizes (roughly $95–100/month compute, §4). Those figures come partly from third-party price aggregators and use small or burstable instances, so they must be confirmed.
+3. **AWS looks cheaper for the database** at its smallest compliant size (roughly $95/month compute, §4). That figure comes from a third-party price aggregator and uses a burstable instance, so it must be confirmed. **Google Cloud is unpriced:** only its Enterprise Plus edition meets the 14-day PITR criterion, and I couldn't verify Enterprise Plus prices for a small PostgreSQL 16 configuration (§4).
 4. **The $200 Azure credit fits a proof of concept, not Phase 1.** It lasts 30 days from sign-up, and the subscription is disabled at expiry unless upgraded to pay-as-you-go. It can cover a short PoC that proves the release contract, a PITR restore drill and (for a few days) a real HA failover drill (§5). It does not pay for production.
-5. **Recommendation for the owner's decision, not a selection:** run the Azure PoC (§5) only after the owner approves it separately. Then decide between Azure and AWS for Phase 1 on confirmed prices and the PoC results. Google Cloud is a credible third option. DigitalOcean is ruled out for the database tier unless its Advanced Edition is confirmed synchronous in writing.
+5. **Recommendation for the owner's decision, not a selection:** run the Azure PoC (§5) only after the owner approves it separately. Then decide between Azure and AWS for Phase 1 on confirmed prices and the PoC results. Google Cloud is a credible third option technically, but only on Enterprise Plus, and it must be priced before it can be compared. DigitalOcean is ruled out for the database tier unless its Advanced Edition is confirmed synchronous in writing.
 
 ## 2. Criteria (from ADR-0009, owner-approved 2026-11-30)
 
@@ -35,9 +35,9 @@
 
 | | Azure | AWS | Google Cloud | DigitalOcean (reference) |
 | --- | --- | --- | --- | --- |
-| **Database service** | Azure Database for PostgreSQL Flexible Server | RDS for PostgreSQL, Multi-AZ DB instance | Cloud SQL for PostgreSQL, HA (regional) | Managed PostgreSQL |
+| **Database service** | Azure Database for PostgreSQL Flexible Server | RDS for PostgreSQL, Multi-AZ DB instance | Cloud SQL for PostgreSQL **Enterprise Plus**, HA (regional) | Managed PostgreSQL |
 | **C1 synchronous zone standby** | ✅ Zone-redundant HA streams to the standby synchronously; automatic failover with zero data loss. **Not available on the Burstable tier.** | ✅ Multi-AZ keeps a synchronous standby in another AZ | ✅ HA writes go to disks in both zones before a commit is reported | ❌ Standard Edition standby replication is documented as eventually consistent. ❓ Advanced Edition (consensus-based HA) replication mode is not stated |
-| **C2 PITR ≥14 d, protection, encryption** | ✅ (PITR retention configurable; backup storage free up to 100% of provisioned storage) | ✅ | ✅ | ⚠️ PITR window to confirm |
+| **C2 PITR ≥14 d, protection, encryption** | ✅ (PITR retention configurable; backup storage free up to 100% of provisioned storage) | ✅ | ✅ **Enterprise Plus only** (log retention up to 35 days). ❌ Enterprise edition: up to 7 days | ⚠️ PITR window to confirm |
 | **C3 app tier** | ✅ Container Apps with a zone-redundant environment; no extra charge for zone redundancy | ✅ ECS on Fargate behind an ALB | ✅ Cloud Run (regional, multi-zone) | ⚠️ App Platform; zone spread to confirm |
 | **C4 same-host CDN + `/api` routing** | ✅ Front Door Standard | ✅ CloudFront with an `/api/*` behavior to the ALB | ✅ External HTTPS load balancer + Cloud CDN | ⚠️ |
 | **C5 DNS/TLS** | ✅ | ✅ | ✅ | ✅ |
@@ -63,22 +63,22 @@ Notes:
 | --- | --- | --- | --- | --- |
 | Azure | General Purpose D2ds_v5 (2 vCore, 8 GiB), zone-redundant HA | ~$130 per server; **HA bills primary + standby → ~$260** | Billed for both replicas (e.g. 32 GiB → 64 GiB billed) | Price: 3rd-party (Bytebase, East US, updated Jul 2026). HA billing rule: vendor |
 | AWS | db.t4g.medium (2 vCPU, 4 GiB), Multi-AZ | ~$0.129/h → **~$94** (est.) | gp3, billed for both (vendor page hides rates; confirm) | 3rd-party (Spare Cores, us-east-1) |
-| Google Cloud | Enterprise edition, dedicated 1 vCPU / 3.75 GiB, HA | HA vCPU $0.0826/h + HA memory $0.014/GiB-h → **~$99** (est.) | HA SSD ≈ $0.34/GiB-month | Vendor page; region label not shown in what I could read (likely us-central1). Shared-core tiers carry no SLA |
+| Google Cloud | **Enterprise Plus** (N2 or C4A machine series), HA | **Unpriced: calculator required.** Enterprise Plus uses predefined N2/C4A machine types with a 1:8 core:memory ratio and its own price table, which I couldn't read for a US region. The ~$99 figure in the first draft was for Enterprise edition, which fails C2 (PITR ≤ 7 days), and has been withdrawn | Calculator required | Vendor docs (editions overview, machine series). Correction from review on PR #59 |
 | DigitalOcean | Advanced Edition 8 GiB/2 vCPU primary + 1 standby | $130 + $130 → **$260** | $0.115/GiB-month | Vendor docs. Replication mode ❓ |
 
-Caveat on the cheap AWS/GCP rows: a burstable (`t4g`) or 1-vCPU database is enough for one or two small companies but can run out of CPU under load. A 2-vCPU general-purpose class on AWS or GCP will cost more than shown; price it before comparing directly with Azure's D2ds_v5.
+Caveat on the AWS row: a burstable (`t4g`) database is enough for one or two small companies but can run out of CPU under load. A 2-vCPU general-purpose class will cost more than shown; price it before comparing directly with Azure's D2ds_v5.
 
 ### Whole Phase 1 stack (monthly, rough)
 
 | Line | Azure | AWS | Google Cloud |
 | --- | --- | --- | --- |
-| Database with sync standby (above) | ~$260 + storage | ~$94 + storage | ~$99 + storage |
+| Database with sync standby (above) | ~$260 + storage | ~$94 + storage | **unpriced** (Enterprise Plus; calculator required) |
 | App: 2 always-on instances, 0.5 vCPU / 1 GiB each | Container Apps consumption; first 180,000 vCPU-s and 360,000 GiB-s per month free; **rate not shown on page → calculator** | Fargate + ALB → calculator | Cloud Run instance-based ≈ $0.000018/vCPU-s and $0.000002/GiB-s after free tier → **~$53** (est.) |
 | Edge/CDN | Front Door Standard **$35** base + usage (vendor) | CloudFront usage-based → calculator | LB + CDN → calculator |
 | Secrets, DNS, logs | small | small | small |
 | Independent backup copy (other account/region) | small (storage only) | small | small |
 | External uptime monitoring | $0–$20 (third-party; outside the host) | same | same |
-| **Planning range** | **~$350–$450** | **~$200–$300** | **~$200–$300** |
+| **Planning range** | **~$350–$450** | **~$200–$300** | **Not estimated** until the Enterprise Plus database is priced. Stays a technical candidate |
 
 These ranges are for comparing options, not budgeting. Before the owner commits, build each stack in the vendor's calculator with the same sizes and paste the totals and the calculator link here.
 
@@ -107,7 +107,8 @@ Stop rules: synthetic data only; a budget alert set below the credit; teardown b
 4. Does the HA standby add write latency at our size? Any published numbers?
 5. Data-processing agreement for a small business account; US-only data residency including backups.
 6. Support plan needed to reach a human during an outage, and its monthly cost.
-7. (DigitalOcean) Is Advanced Edition replication synchronous? Are nodes in separate failure domains within the region?
+7. (Google Cloud) Smallest Enterprise Plus PostgreSQL 16 machine type with HA in a US region, and its monthly price including HA storage and 14+ days of PITR logs.
+8. (DigitalOcean) Is Advanced Edition replication synchronous? Are nodes in separate failure domains within the region?
 
 ## 7. Sources
 
@@ -119,6 +120,7 @@ Vendor documentation and pricing pages read on 2026-12-02 unless noted:
 - Azure Front Door base fees: https://learn.microsoft.com/azure/frontdoor/understanding-pricing
 - AWS RDS Multi-AZ (synchronous standby): https://aws.amazon.com/rds/details/multi-az/, https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZSingleStandby.html
 - Google Cloud SQL HA (writes on both zones before commit; HA costs twice standalone) and pricing: https://docs.cloud.google.com/sql/docs/postgres/high-availability, https://cloud.google.com/sql/pricing
+- Google Cloud SQL editions (Enterprise Plus: PITR log retention up to 35 days, N2/C4A machine series; Enterprise: up to 7 days) and PITR configuration: https://docs.cloud.google.com/sql/docs/postgres/editions-intro, https://docs.cloud.google.com/sql/docs/postgres/backup-recovery/configure-pitr, https://docs.cloud.google.com/sql/docs/postgres/machine-series-overview
 - Cloud Run pricing: https://cloud.google.com/run/pricing
 - DigitalOcean standby nodes (eventually consistent) and pricing (last verified 30 Sep 2026; Standard Edition plan changes): https://docs.digitalocean.com/products/databases/postgresql/how-to/add-standby-nodes/, https://docs.digitalocean.com/products/databases/postgresql/details/pricing/
 - Third-party price aggregators (indicative only): https://www.bytebase.com/dbcost/azure-flexible/instance/D2ds_v5/ (updated Jul 2026), https://sparecores.com/database/aws/db.t4g.medium

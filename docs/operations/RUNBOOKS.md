@@ -8,7 +8,7 @@
 
 1. **Dispatch first.** If dispatch is or may be affected, tell company owners to switch to manual mode (paper run sheet) *before* starting recovery work. Recovery can take hours; trucks can't wait.
 2. **Never destroy evidence.** Don't delete, overwrite or "clean up" a damaged database, instance, backup or log until the incident is closed and the owner agrees. Restore *next to* the damaged copy, never over it.
-3. **Two people for destructive or irreversible actions** ("dual control"). One person runs the command; a second reads it back before it runs and confirms the target (environment, instance name, restore point). Until there is a team, the second person is the owner. Examples: promoting or deleting a database, switching the app to a restored database, rotating a production secret, removing a backup, running any SQL that writes in production. Read-only checks need one person.
+3. **Two people for destructive or irreversible actions** ("dual control"). One person runs the command; a second reads it back before it runs and confirms the target (environment, instance name, restore point). Until there is a team, the second person is the owner. Examples: promoting or deleting a database, switching the app to a restored database, rotating a production secret, removing a backup, running any SQL that writes in production. Read-only checks need one person. The **only** pre-authorized exception is the weekly restore test's scratch cleanup (§7.1), and only within the guardrails listed there. Anything outside them needs dual control.
 4. **Production access is temporary and logged.** Use named accounts, not shared ones. Note who had access and when in the incident record.
 5. **Never edit financial history.** No `UPDATE` or `DELETE` on `pricing_snapshots`, invoices, `job_events` or `audit_events`, during recovery or ever. Corrections go through the app's correction paths (RELIABILITY §6).
 6. **Write it down as you go.** Every runbook ends by filing evidence in the incident record (§7.6): timestamps, who did what, command output, and the verification results.
@@ -57,7 +57,14 @@ Keep one record per incident or drill (a dated file under `docs/incidents/` once
 2. Bootstrap scratch roles and grants there (`python -m app.db_roles bootstrap`, then `grant` with scratch-only passwords), so the app runs as the unprivileged role exactly as in production.
 3. Start the app image against it and run the smoke test (`DEPLOYMENT.md` §4). Readiness must report `migrations: ok`: the backup's migration head matches the code.
 4. Run the integrity queries below and compare with the numbers recorded at backup time. Counts can only stay the same or grow between backups. They should never shrink.
-5. Destroy the scratch database (it holds real customer data). Keep only the counts and the PASS/FAIL result.
+5. Destroy the scratch database (it holds a copy of real customer data). Keep only the counts and the PASS/FAIL result. This is the one destructive step the automation may take without a second person, and **only** within these guardrails:
+   - **Pre-authorized once, in writing, by the owner** before the weekly test is switched on (record the approval in the drill log). Until then, a person runs the test, and the deletion needs the owner's or a second person's confirmation.
+   - **Isolated target:** the scratch database lives in a dedicated scratch account/subscription/project with no network path to production and no production credentials. The automation's identity can create and delete databases only there, and can't read or write anything in production.
+   - **Unique, tagged target:** each run creates a database named and tagged with its own run ID. The automation may delete only a resource that carries its own run ID tag in the scratch environment. If it can't confirm the tag and environment, it stops, leaves the resource, and alerts a person.
+   - **Encrypted at rest**, with access limited to the automation identity and the owner.
+   - **Time limit:** the scratch database is deleted within 24 hours of creation (the provider's TTL or a scheduled cleanup). A scratch resource older than that raises an alert.
+   - **Audit:** every create and delete is logged with run ID, time and identity, and the log is kept with the drill results.
+   - Anything else (a different target, a production resource, a backup, a shared scratch database) falls back to the dual-control rule.
 
 **Integrity queries (read-only):**
 ```sql
