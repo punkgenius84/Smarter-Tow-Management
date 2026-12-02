@@ -163,3 +163,13 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Owner direction:** an Azure account is available with a displayed $200/30-day credit offer. Azure is the leading practical evaluation candidate, not a selected provider. Compare the credit-funded proof of concept separately from the required production HA topology.
 - **Hard stops:** no provider selection, contract, paid spend, subscription upgrade, cloud resource creation, DNS changes, staging/production deployment, production data or real customer communication without the owner's separate explicit approval.
 - **Next work:** issue #57 covers current documentation reconciliation, provider-neutral recovery runbooks, verified Azure-first/AWS/GCP comparison and cost model, and locally/CI-testable deployment preparation. Recovery targets remain targets only; nothing is deployed or drilled.
+
+
+## 2026-12-02 — ChatGPT: PR #59 merged; Phase 0 preparation complete
+
+- **Current main before this docs reconciliation:** `e63758c80bec76bd6eb4ec4553439be36c64f02f` (PR #59).
+- **PR #59:** merged after independent review at exact head `a9ba3628b05df16d9cea20c435a6d495e16ecbae`. Exact-head Actions run [46799973137](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46799973137) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal.
+- **Delivered:** six recovery runbooks in `docs/operations/RUNBOOKS.md`; hash-locked Python runtime/dev dependencies and frontend npm lock; non-root backend Docker image; strict config preflight with separate runtime/migrator identities; release/migration contract; standard-library smoke test; container release rehearsal in CI; Azure-first hosting comparison with AWS/GCP and DigitalOcean reference; provider-neutral IaC approach and staging checklist.
+- **Review corrections:** migrator URL/role validation; narrowly classified transient DB connection failures → 503 with same-idempotency-key retry guidance; GCP Enterprise Plus cost marked unpriced rather than carrying the incorrect Enterprise estimate; weekly scratch restore cleanup guarded by written owner pre-authorization, isolated scratch-only identity/target, unique run tags, encryption, 24-hour TTL and audit.
+- **Not done by design:** no provider selected, no IaC resource definitions before provider choice, no cloud resources, no staging or production deployment, no production data, no spend or subscription upgrade. Recovery RPO/RTO values remain targets, not achieved or proven.
+- **Next:** check post-merge CI for merge commit `e63758c`; close issue #57 after the documentation reconciliation. Any Azure PoC requires a separate explicit owner approval and a fresh check of remaining trial credit/expiry.
