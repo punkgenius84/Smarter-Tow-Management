@@ -89,12 +89,12 @@ Verified against GitHub after PR #56:
 
 | Work item | Owner | Branch / PR | Scope | Status |
 |---|---|---|---|---|
-| Phase 0 follow-through (#57) | Claude (architecture, runbooks and provider research); ChatGPT (independent review and docs reconciliation) | Issue [#57](https://github.com/punkgenius84/Smarter-Tow-Management/issues/57); ChatGPT docs branch `docs/reconcile-phase0-azure-handoff` | Recovery runbooks, Azure-first hosting comparison with alternatives, provider-independent deployment preparation | **Open; awaiting Claude acknowledgement/checkpoint.** ChatGPT owns only the four documentation files on its branch; Claude should avoid overlapping edits to those paths until the docs PR is reviewed. |
+| Phase 0 follow-through (#57) | Claude (architecture, runbooks and provider research); ChatGPT (independent review and docs reconciliation) | Issue [#57](https://github.com/punkgenius84/Smarter-Tow-Management/issues/57); ChatGPT docs branch `docs/reconcile-phase0-azure-handoff` | Recovery runbooks, Azure-first hosting comparison with alternatives, provider-independent deployment preparation | **Open; Claude acknowledged #57 and posted the architecture/runbook/deployment checkpoint (2026-12-02); PR #59 is open for independent review.** ChatGPT owns only the four documentation files on this branch/PR; Claude is implementing the technical scope on `feature/phase0-deploy-prep` and has avoided overlapping those paths. |
 
 - Current `main`: `ba6ad3c076402f1934b8abb8f740898bc5409e8d`; PR #56 is merged and post-merge CI run [46580204394](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46580204394) passed Backend checks and Frontend build.
 - No open pull requests were found at the check-in. Issue #57 is the active follow-through item.
 - The old `feature/phase0-ops-readiness` branch is the merged PR #56 branch, not new unmerged work. Numerous older feature/design branches remain as historical branches; their presence alone does not make them active.
-- Owner has an existing Azure account with a displayed $200/30-day credit offer. Azure is the leading evaluation candidate, not a selected provider. No portal/resource changes, spend, subscription upgrade, or deployment is authorized.
+- Owner has an existing Azure account with a displayed $200/30-day credit offer. The signup date and remaining credit are unknown; the 30 days run from signup, and the subscription is disabled at expiry unless upgraded. The credit excludes Marketplace purchases and support plans. Azure is the leading evaluation candidate, not a selected provider. No portal/resource changes, spend, subscription upgrade, or deployment is authorized.
 - No production/staging environment is deployed; approved RPO/RTO values remain targets until tested through real drills.
 
 ## Historical active-work snapshot (2026-11-29; superseded by the current table above)
