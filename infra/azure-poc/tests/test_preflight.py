@@ -42,8 +42,13 @@ def _change(rtype, name, sku=None, change="Create", rid=None, props_sku=None):
 PLAN = pf.load_plan()
 
 
+# TEST-ONLY SYNTHETIC DATA. These records are built from the plan's own meter identities
+# and *planning* prices to exercise the matching logic. They are not real Azure prices and
+# must never be saved or used as price evidence; the preflight fetches real records.
+
+
 def _record(line, **changes):
-    """A Retail Prices API record exactly matching a plan line's meter identity."""
+    """A synthetic, test-only Retail Prices record exactly matching a plan line's meter."""
     meter = line["meter"]
     record = {
         "currencyCode": "USD",
