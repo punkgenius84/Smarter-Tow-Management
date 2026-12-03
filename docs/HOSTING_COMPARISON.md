@@ -84,6 +84,8 @@ These ranges are for comparing options, not budgeting. Before the owner commits,
 
 ## 5. Azure proof of concept (separate from Phase 1; owner-gated)
 
+**Update 2026-12-02:** the owner approved using the free trial for this PoC (portal: US$200 credit remaining, expiring 31 Dec 2026). The prepared plan, with the resource inventory, worst-case cost, preflight, teardown and run book, is in [`AZURE_POC.md`](AZURE_POC.md). It covers stages A, B and D below. Stage C (HA failover) is out of scope because the free-account database tier can't run zone-redundant HA. Nothing is deployed yet.
+
 **Purpose:** prove our release contract, runbooks and drills on a real cloud before deciding. **It is not production, holds no real customer data, and doesn't count as Phase 1.**
 
 **Azure credit facts (Microsoft docs, verified earlier in issue #57):** the credit is valid for 30 days from sign-up; at expiry the subscription is disabled unless upgraded to pay-as-you-go; the credit can't be used for Marketplace purchases or support plans. **The sign-up date is unknown to us. The owner should check the remaining credit and expiry date in the portal before approving anything.** Upgrading to pay-as-you-go is a billing decision for the owner alone.

@@ -1,0 +1,206 @@
+{
+  "_comment": "Worst-case cost model for the Azure PoC, ignoring every free benefit. 'planning_price' values (researched 2026-12-02, mostly third-party) are for documentation only and are never used by the preflight. The preflight prices every line from the Azure Retail Prices API (https://prices.azure.com/api/retail/prices): the record must match the line's meter identity exactly, with currencyCode USD, armRegionName eastus2, type Consumption, the expected unitOfMeasure, an effective date no later than today and a single meterId. Tiered meters use the highest tier price.",
+  "region": "eastus2",
+  "researched": "2026-12-02",
+  "max_credit_fraction": 0.5,
+  "expiry_margin_days": 2,
+  "lines": [
+    {
+      "id": "pg-compute",
+      "resource": "PostgreSQL Flexible Server Standard_B1ms (Burstable), PG 16, no HA",
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers",
+      "sku": "Standard_B1ms",
+      "unit": "hour",
+      "quantity_per_day": 24,
+      "source": "Third-party aggregator (Bytebase), ~$12.4/month; Microsoft pricing page shows '$-'",
+      "free_benefit": "Free account: 750 h/month of B1MS for 12 months (Microsoft Learn: how-to-deploy-on-azure-free-account)",
+      "planning_price": 0.017,
+      "meter": {
+        "serviceName": "Azure Database for PostgreSQL",
+        "productName": "Azure Database for PostgreSQL Flexible Server Burstable BS Series Compute",
+        "skuName": "B1MS",
+        "meterName": "B1MS",
+        "unitOfMeasure": "1 Hour",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "pg-storage",
+      "resource": "PostgreSQL storage 32 GiB (backup storage free up to 100% of provisioned storage)",
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers",
+      "sku": "storage-32",
+      "unit": "GiB-month",
+      "quantity_per_day": 32,
+      "source": "Prior list price for East US Premium SSD storage on Flexible Server; Microsoft page shows '$-'",
+      "free_benefit": "Free account: 32 GB storage + 32 GB backup for 12 months",
+      "planning_price": 0.115,
+      "meter": {
+        "serviceName": "Azure Database for PostgreSQL",
+        "productName": "Azure Database for PostgreSQL Flexible Server Storage",
+        "skuName": "Storage",
+        "meterName": "Storage Data Stored",
+        "unitOfMeasure": "1 GB/Month",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "acr-basic",
+      "resource": "Container Registry Basic",
+      "type": "Microsoft.ContainerRegistry/registries",
+      "sku": "Basic",
+      "unit": "day",
+      "quantity_per_day": 1,
+      "source": "Microsoft Learn, container-registry-skus (worked example: Basic $0.167/day)",
+      "free_benefit": "Free account includes 1 Standard registry for 12 months; Basic is used for a predictable worst case",
+      "planning_price": 0.167,
+      "meter": {
+        "serviceName": "Container Registry",
+        "productName": "Container Registry",
+        "skuName": "Basic",
+        "meterName": "Basic Registry Unit",
+        "unitOfMeasure": "1/Day",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "aca-vcpu",
+      "resource": "Container Apps API, 0.25 vCPU / 0.5 GiB, worst case one replica active 24/7 (vCPU part)",
+      "type": "Microsoft.App/containerApps",
+      "sku": "Consumption",
+      "unit": "vCPU-second",
+      "quantity_per_day": 21600,
+      "monthly_free_quantity": 180000,
+      "source": "Free grant verified (Microsoft Learn, container-apps/billing); active rate from prior list price; page shows '$-'",
+      "free_benefit": "180,000 vCPU-s, 360,000 GiB-s, 2M requests per subscription per month; minReplicas 0",
+      "planning_price": 2.4e-05,
+      "meter": {
+        "serviceName": "Azure Container Apps",
+        "productName": "Azure Container Apps",
+        "skuName": "Standard",
+        "meterName": "Standard vCPU Active Usage",
+        "unitOfMeasure": "1 Second",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "aca-memory",
+      "resource": "Container Apps API, worst case (memory part)",
+      "type": "Microsoft.App/containerApps",
+      "sku": "Consumption",
+      "unit": "GiB-second",
+      "quantity_per_day": 43200,
+      "monthly_free_quantity": 360000,
+      "source": "As above",
+      "free_benefit": "See vCPU line",
+      "planning_price": 3e-06,
+      "meter": {
+        "serviceName": "Azure Container Apps",
+        "productName": "Azure Container Apps",
+        "skuName": "Standard",
+        "meterName": "Standard Memory Active Usage",
+        "unitOfMeasure": "1 GiB Second",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "log-ingestion",
+      "resource": "Log Analytics ingestion, hard cap 0.1 GB/day",
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "sku": "PerGB2018",
+      "unit": "GB",
+      "quantity_per_day": 0.1,
+      "source": "Prior list price; the daily cap bounds the quantity",
+      "free_benefit": "Azure Monitor has a monthly free ingestion allowance; not relied on",
+      "planning_price": 2.3,
+      "meter": {
+        "serviceName": "Log Analytics",
+        "productName": "Log Analytics",
+        "skuName": "Analytics Logs",
+        "meterName": "Analytics Logs Data Ingestion",
+        "unitOfMeasure": "1 GB",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "private-dns-zone",
+      "resource": "Private DNS zone for PostgreSQL",
+      "type": "Microsoft.Network/privateDnsZones",
+      "sku": "zone",
+      "unit": "zone-month",
+      "quantity_per_day": 1,
+      "source": "Prior list price",
+      "free_benefit": "none",
+      "planning_price": 0.5,
+      "meter": {
+        "serviceName": "Azure DNS",
+        "productName": "Azure DNS",
+        "skuName": "Private",
+        "meterName": "Private Zone",
+        "unitOfMeasure": "1/Month",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "keyvault-ops",
+      "resource": "Key Vault Standard secret operations (allowance for ~10,000/day)",
+      "type": "Microsoft.KeyVault/vaults",
+      "sku": "standard",
+      "unit": "10k-operations",
+      "quantity_per_day": 1,
+      "source": "Prior list price",
+      "free_benefit": "none",
+      "planning_price": 0.03,
+      "meter": {
+        "serviceName": "Key Vault",
+        "productName": "Key Vault",
+        "skuName": "Standard",
+        "meterName": "Operations",
+        "unitOfMeasure": "10K",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "acr-tasks",
+      "resource": "ACR Tasks image builds (allowance: 2 builds/day x 5 min x 2 CPU)",
+      "type": "Microsoft.ContainerRegistry/registries",
+      "sku": "tasks",
+      "unit": "CPU-second",
+      "quantity_per_day": 1200,
+      "source": "Prior list price",
+      "free_benefit": "none",
+      "planning_price": 0.0001,
+      "meter": {
+        "serviceName": "Container Registry",
+        "productName": "Container Registry",
+        "skuName": "Task",
+        "meterName": "Task vCPU Duration",
+        "unitOfMeasure": "1 Second",
+        "units_per_measure": 1
+      }
+    },
+    {
+      "id": "pitr-drill-server",
+      "resource": "Second B1ms server during a PITR restore drill (allowance: 6 h/day)",
+      "type": "Microsoft.DBforPostgreSQL/flexibleServers",
+      "sku": "Standard_B1ms",
+      "unit": "hour",
+      "quantity_per_day": 6,
+      "source": "As the primary server line; free hours cover one server only",
+      "free_benefit": "Not covered beyond the 750 free hours",
+      "planning_price": 0.017,
+      "meter": {
+        "serviceName": "Azure Database for PostgreSQL",
+        "productName": "Azure Database for PostgreSQL Flexible Server Burstable BS Series Compute",
+        "skuName": "B1MS",
+        "meterName": "B1MS",
+        "unitOfMeasure": "1 Hour",
+        "units_per_measure": 1
+      }
+    }
+  ],
+  "zero_cost": [
+    "Resource group, virtual network and subnets, user-assigned managed identity, role assignments, Cost Management budget",
+    "Outbound data transfer (well under the monthly free allowance at PoC volume)"
+  ],
+  "meter_identity_status": "UNCONFIRMED. Meter identities (serviceName/productName/skuName/meterName/unitOfMeasure) were written without access to the Retail Prices API. The preflight only accepts an exact match, so a wrong identity makes it refuse and print the candidate records. Correct it in a reviewed commit; never loosen the match."
+}

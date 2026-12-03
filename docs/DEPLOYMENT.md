@@ -74,6 +74,8 @@ All secrets come from the host's secret manager at runtime. None go in the repos
 
 **Decision deferred to host selection, deliberately.** Writing Terraform or Bicep before a host is chosen would mean guessing resource names, SKUs and network layout, and the result would look more real than it is. This repository contains no IaC files, and none should be added until the owner selects a host.
 
+**Exception: the Azure proof of concept.** `infra/azure-poc/` holds Bicep for the owner-approved free-trial PoC only (`AZURE_POC.md`). It's a single-zone, synthetic-data test bed, not Phase 1 infrastructure, and it doesn't select Azure as the host. Phase 1 IaC still follows the steps below once a host is chosen.
+
 When a host is chosen:
 
 1. **Tool:** OpenTofu/Terraform (works on every candidate host; state can live outside the hosting account) unless the owner prefers the host's native tool (Bicep on Azure). Pick one; don't mix.
