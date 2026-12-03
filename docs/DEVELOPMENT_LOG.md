@@ -213,3 +213,14 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Main red after #64:** run [47127285697](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47127285697) failed at the lockfile drift check, because a new FastAPI release (0.165.1) appeared on PyPI. Root cause: the #59 check re-resolved against live PyPI. **PR #65** seeds uv with the committed locks. It merged as `96d131b`; main's post-merge CI [47129143211](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47129143211) is green (Backend 1,020, Frontend, Container release rehearsal, Azure PoC 109).
 - **Not done:** nothing has been created in Azure. Same-day portal verification and a live preflight run are with the owner; the meter identities are unconfirmed until then. No recovery target is achieved or tested.
 
+
+
+## 2026-12-03 — PR #68 post-merge verification and project status reconciliation
+
+- **Current main:** `f0ff88cacc9d6de90329d4056cceee581dff4a76` (PR #68).
+- **PR #68:** merged; documentation-only roadmap expansion for issue #67. Milestones 5–6 now include call-level parties with postal addresses, NMVTIS evidence and provenance, Florida-authorized owner/lienholder research, current notice-provider verification, call-linked letters, and fail-closed auction/release readiness.
+- **Post-merge CI:** run [47166785285](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47166785285) passed all four jobs: Backend checks, Frontend build, Container release rehearsal, and Azure PoC template/guardrails.
+- **Open PRs:** none at this check. Issues #67 (impound/compliance) and #69 (tenant-specific branding/white-label) remain future planning work; neither authorizes implementation now.
+- **Azure PoC:** prepared but not deployed. No Azure resources exist. The owner still needs to perform the same-day portal check and read-only preflight steps 0–2 in `docs/AZURE_POC.md`; no create/deploy step is authorized until the report and exact projected cost are reviewed and approved.
+- **Reliability status:** no production or staging deployment, restore drill, or achieved RPO/RTO claim. The CI container rehearsal is not a deployment.
+- **Next action:** await the owner’s Azure read-only verification output. In parallel, keep future product work sequenced behind the owner-gated hosting/reliability checkpoint; do not start Milestone 5–6 or white-label implementation prematurely.
