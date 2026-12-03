@@ -508,3 +508,96 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
     )
     assert code == 1
     assert "STM_POC_PG_ADMIN_PASSWORD" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- price API URL hardening
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://prices.azure.com/api/retail/prices",
+        "https://prices.azure.com/api/retail/prices?currencyCode=USD&$filter=x",
+        "https://prices.azure.com:443/api/retail/prices?$skip=100",  # API next-page form
+        "https://PRICES.AZURE.COM/api/retail/prices",  # hostnames are case-insensitive
+    ],
+)
+def test_genuine_retail_prices_urls_are_accepted(url):
+    assert pf.is_retail_prices_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://prices.azure.com/api/retail/prices",
+        "https://prices.azure.com.evil.example/api/retail/prices",
+        "https://evil.example/api/retail/prices?x=https://prices.azure.com/api/retail/prices",
+        "https://prices.azure.com@evil.example/api/retail/prices",
+        "https://user:pw@prices.azure.com/api/retail/prices",
+        "https://prices.azure.com:8443/api/retail/prices",
+        "https://prices.azure.com/api/retail/prices/../../other",
+        "https://prices.azure.com/api/retail/pricesX",
+        "https://prices.azure.com/api/retail/prices#frag",
+        "https://prices.azure.com:notaport/api/retail/prices",
+        "ftp://prices.azure.com/api/retail/prices",
+        "",
+    ],
+)
+def test_lookalike_or_unsafe_price_urls_are_refused(url):
+    assert not pf.is_retail_prices_url(url)
+    with pytest.raises(ValueError):
+        pf.http_fetch(url)
+
+
+def test_pagination_accepts_the_apis_port_443_links_and_refuses_lookalikes():
+    def fetch(url):
+        if "skip" in url:
+            return {"Items": [{"n": 2}], "NextPageLink": None}
+        return {
+            "Items": [{"n": 1}],
+            "NextPageLink": "https://prices.azure.com:443/api/retail/prices?$skip=100",
+        }
+
+    assert len(pf.fetch_price_records(fetch, PLAN)) == 2 * len(
+        {line["meter"]["serviceName"] for line in PLAN["lines"]}
+    )
+
+    def lookalike(url):
+        return {
+            "Items": [],
+            "NextPageLink": "https://prices.azure.com.evil.example/api/retail/prices",
+        }
+
+    with pytest.raises(ValueError):
+        pf.fetch_price_records(lookalike, PLAN)
+
+
+def test_redirects_are_refused():
+    import urllib.error
+    import urllib.request
+
+    handler = pf._RefuseRedirects()
+    request = urllib.request.Request("https://prices.azure.com/api/retail/prices")
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "https://evil.example/prices"
+        )
+
+
+def test_a_response_from_another_url_is_refused(monkeypatch):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def geturl(self):
+            return "https://evil.example/api/retail/prices"
+
+        def read(self):
+            return b'{"Items": []}'
+
+    monkeypatch.setattr(pf._OPENER, "open", lambda url, timeout: FakeResponse())
+    with pytest.raises(ValueError):
+        pf.http_fetch(pf.RETAIL_PRICES_URL)
