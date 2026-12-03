@@ -35,6 +35,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -87,6 +88,8 @@ ALLOWED_SKUS = {
 ALLOWED_CHANGE_TYPES = frozenset({"Create", "NoChange", "Ignore"})
 # Microsoft's public, unauthenticated price list. The preflight only reads it.
 RETAIL_PRICES_URL = "https://prices.azure.com/api/retail/prices"
+RETAIL_PRICES_HOST = "prices.azure.com"
+RETAIL_PRICES_PATH = "/api/retail/prices"
 MAX_PRICE_PAGES = 50
 FREE_TRIAL_QUOTA_PREFIX = "FreeTrial"
 # Failures of an az call: non-zero exit (RuntimeError), az missing (OSError), bad JSON.
@@ -153,15 +156,54 @@ def worst_case_cost(
 Fetcher = Callable[[str], dict]
 
 
+def is_retail_prices_url(url: str) -> bool:
+    """True only for https://prices.azure.com[:443]/api/retail/prices[?query].
+
+    Checks the parsed URL, not a string prefix, so lookalike hosts
+    (``prices.azure.com.evil.example``), userinfo tricks, other ports, plain http and
+    other paths are all rejected. The API's own next-page links carry ``:443``.
+    """
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and parts.hostname == RETAIL_PRICES_HOST
+        and port in (None, 443)
+        and parts.username is None
+        and parts.password is None
+        and parts.path == RETAIL_PRICES_PATH
+        and not parts.fragment
+    )
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """The Retail Prices API doesn't redirect; following one could leave Microsoft."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "redirect refused: prices are read only from the API",
+            headers,
+            fp,
+        )
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects())
+
+
 def http_fetch(url: str) -> dict:
-    """GET one page of the Retail Prices API (read-only, no credentials)."""
-    if not url.startswith(RETAIL_PRICES_URL):
+    """GET one page of the Retail Prices API (read-only, no credentials, no redirects)."""
+    if not is_retail_prices_url(url):
         raise ValueError(
             "refusing to fetch prices from anywhere but the Retail Prices API"
         )
-    with urllib.request.urlopen(
-        url, timeout=30
-    ) as response:  # fixed https host, checked above
+    with _OPENER.open(url, timeout=30) as response:
+        if not is_retail_prices_url(response.geturl()):
+            raise ValueError("price response came from outside the Retail Prices API")
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -185,7 +227,7 @@ def fetch_price_records(fetch: Fetcher, plan: dict) -> list[dict]:
             pages += 1
             if pages > MAX_PRICE_PAGES:
                 raise ValueError(f"too many price pages for {service}")
-            if not url.startswith(RETAIL_PRICES_URL):
+            if not is_retail_prices_url(url):
                 raise ValueError("price page link points outside the Retail Prices API")
             page = fetch(url)
             items = page.get("Items")
