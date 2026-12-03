@@ -1461,3 +1461,12 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - **Main went red after #64** (run [47127285697](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47127285697)), but not because of #64. The lockfile drift check I added in #59 re-resolved `pyproject.toml` against live PyPI and picked up FastAPI 0.165.1, released after the PR's checks. **#65** seeds uv with the committed locks. It no longer fails on upstream releases, and I verified it still catches a raised minimum or a new dependency. ChatGPT approved it, and it merged as `96d131b`. Main's post-merge CI [47129143211](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47129143211) is green on all four jobs.
 - **Azure handoff (owner):** do the portal check, then run the read-only preflight from Cloud Shell (`docs/AZURE_POC.md` steps 0–2, `--save-prices`). Paste back the full output and the saved prices file. Expect the first run to refuse on some of the ten unconfirmed meter identities; I'll correct them in a reviewed PR. No create until a PASSED report and the projected draw are reviewed.
 
+### 2026-12-03 — Claude: issue #67 folded into the roadmap (planning only)
+
+- Added issue [#67](https://github.com/punkgenius84/Smarter-Tow-Management/issues/67) to `ROADMAP.md`. Milestone 6 now spells out the five-step workflow (NMVTIS evidence → owner/lienholder research → notice-provider verification → letters → fail-closed auction readiness), its dependency on Milestone 5 and the outbox, the pre-implementation verification list, and the owner's letters rule. Added a coordination row. **No code or schema.**
+- **Overlap found:**
+  - Contacts today are **customer-level, phone/email only**: no call-level parties (owner, lienholder, insurer) and no postal addresses. The letters rule needs both, so Milestone 5 now includes "call parties with postal addresses", with an address snapshot taken at send time.
+  - Milestone 8's "authorized vehicle data sources" covers NMVTIS and DMV123/Auto Data Direct, so its integration rules apply.
+  - The repo's TowBook reference screenshots show Auto Data Direct lookups, impound letters and letter templates: a feature-parity reference, not a design.
+- Still deferred: provider discovery, contracts, live lookups, paid mailings, legal-compliance claims.
+
