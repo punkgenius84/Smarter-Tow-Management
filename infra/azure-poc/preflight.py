@@ -10,8 +10,12 @@ It never creates, changes or deletes anything. It runs only ``az`` read commands
         --parameters infra/azure-poc/poc.parameters.json \\
         --credit-remaining 200 --credit-expires 2026-12-31 \\
         --teardown-by 2026-12-29 \\
-        --verified-prices infra/azure-poc/verified-prices.json \\
+        --save-prices poc-prices.json \\
         --confirm-portal-checked
+
+Prices come from Microsoft's public Retail Prices API, fetched read-only on the operator's
+machine (or from a saved API response with ``--prices-json``). Every plan line must match
+one exact USD, pay-as-you-go, ``eastus2`` price record; anything else is a refusal.
 
 ``--credit-remaining`` and ``--credit-expires`` come from the Azure portal (Cost Management
 or the subscription overview), read by a person on the day. Azure's CLI can't read a free
@@ -31,6 +35,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,12 +85,9 @@ ALLOWED_SKUS = {
 # Only new resources may appear. Modify (a change to something that exists) and Unsupported
 # (what-if can't predict the change) are refusals: stop, re-review, and report instead.
 ALLOWED_CHANGE_TYPES = frozenset({"Create", "NoChange", "Ignore"})
-# Prices must come from Microsoft: the pricing calculator, pricing pages or Retail Prices API.
-PRICE_SOURCE_PREFIXES = (
-    "https://azure.microsoft.com/",
-    "https://prices.azure.com/",
-    "https://learn.microsoft.com/",
-)
+# Microsoft's public, unauthenticated price list. The preflight only reads it.
+RETAIL_PRICES_URL = "https://prices.azure.com/api/retail/prices"
+MAX_PRICE_PAGES = 50
 FREE_TRIAL_QUOTA_PREFIX = "FreeTrial"
 # Failures of an az call: non-zero exit (RuntimeError), az missing (OSError), bad JSON.
 AZ_ERRORS = (RuntimeError, OSError, ValueError)
@@ -131,8 +134,9 @@ def worst_case_cost(
 ) -> tuple[float, list[tuple[str, float]]]:
     """Worst case ignores every free benefit. Returns (total, per-line amounts).
 
-    ``prices`` maps line id to a verified unit price. Without it, the planning prices are
-    used. That's for the documentation only; the preflight always passes verified prices.
+    ``prices`` maps line id to a unit price from the Retail Prices API. Without it, the
+    planning prices are used. That's for documentation only; the preflight always passes
+    API prices.
     """
     per_line = []
     for line in plan["lines"]:
@@ -146,55 +150,172 @@ def worst_case_cost(
     return round(sum(amount for _, amount in per_line), 2), per_line
 
 
-def check_verified_prices(
-    plan: dict, verified: dict | None, today: dt.date, report: Report
-) -> dict[str, float] | None:
-    """Every plan line needs a fresh, Microsoft-sourced price. Anything else is a refusal."""
-    if not verified:
-        report.refuse(
-            "No verified prices. Fill --verified-prices from the Azure pricing calculator or "
-            "Retail Prices API for every line (planning estimates are never used)."
+Fetcher = Callable[[str], dict]
+
+
+def http_fetch(url: str) -> dict:
+    """GET one page of the Retail Prices API (read-only, no credentials)."""
+    if not url.startswith(RETAIL_PRICES_URL):
+        raise ValueError(
+            "refusing to fetch prices from anywhere but the Retail Prices API"
         )
-        return None
-    if verified.get("region") != plan["region"]:
-        report.refuse(f"Verified prices must be for region {plan['region']}.")
-    max_age = int(plan["price_max_age_days"])
-    entries = {
-        e.get("id"): e for e in verified.get("prices") or [] if isinstance(e, dict)
-    }
+    with urllib.request.urlopen(
+        url, timeout=30
+    ) as response:  # fixed https host, checked above
+        return json.loads(response.read().decode("utf-8"))
+
+
+def fetch_price_records(fetch: Fetcher, plan: dict) -> list[dict]:
+    """All pay-as-you-go USD records for the plan's services in its region."""
+    records: list[dict] = []
+    services = sorted({line["meter"]["serviceName"] for line in plan["lines"]})
+    for service in services:
+        query = urllib.parse.urlencode(
+            {
+                "currencyCode": "USD",
+                "$filter": (
+                    f"serviceName eq '{service}' and armRegionName eq '{plan['region']}' "
+                    "and priceType eq 'Consumption'"
+                ),
+            }
+        )
+        url: str | None = f"{RETAIL_PRICES_URL}?{query}"
+        pages = 0
+        while url:
+            pages += 1
+            if pages > MAX_PRICE_PAGES:
+                raise ValueError(f"too many price pages for {service}")
+            if not url.startswith(RETAIL_PRICES_URL):
+                raise ValueError("price page link points outside the Retail Prices API")
+            page = fetch(url)
+            items = page.get("Items")
+            if not isinstance(items, list):
+                raise TypeError("price page has no Items list")
+            records.extend(items)
+            url = page.get("NextPageLink")
+    return records
+
+
+def _record_problems(
+    record: dict, meter: dict, region: str, today: dt.date
+) -> list[str]:
+    problems = []
+    if record.get("currencyCode") != "USD":
+        problems.append(f"currencyCode {record.get('currencyCode')!r}, not 'USD'")
+    if record.get("armRegionName") != region:
+        problems.append(
+            f"armRegionName {record.get('armRegionName')!r}, not {region!r}"
+        )
+    if record.get("type") != "Consumption":
+        problems.append(
+            f"type {record.get('type')!r}, not 'Consumption' (pay-as-you-go)"
+        )
+    if record.get("unitOfMeasure") != meter["unitOfMeasure"]:
+        problems.append(
+            f"unitOfMeasure {record.get('unitOfMeasure')!r}, not {meter['unitOfMeasure']!r}"
+        )
+    if record.get("isPrimaryMeterRegion") is False:
+        problems.append("not the primary meter region")
+    price = record.get("retailPrice")
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or price < 0:
+        problems.append("retailPrice is not a non-negative number")
+    try:
+        effective = dt.date.fromisoformat(str(record.get("effectiveStartDate"))[:10])
+    except ValueError:
+        effective = None
+    if effective is None or effective > today:
+        problems.append("effectiveStartDate missing or in the future")
+    if not record.get("meterId"):
+        problems.append("no meterId")
+    return problems
+
+
+def _identity(record: dict) -> tuple:
+    return tuple(
+        record.get(k) for k in ("serviceName", "productName", "skuName", "meterName")
+    )
+
+
+def prices_from_records(
+    plan: dict, records: list[dict] | None, today: dt.date, report: Report
+) -> tuple[dict[str, float] | None, list[str]]:
+    """Price every plan line from exactly matching Retail Prices records, or refuse.
+
+    Returns (unit prices by line id, evidence lines). Records must match the line's
+    meter identity field for field, then pass every check in ``_record_problems``.
+    Several records for one meter (price tiers) must share one meterId; the highest
+    tier price is used, so a free first tier can't understate the worst case.
+    """
+    if not records:
+        report.refuse("No Retail Prices records. Can't price the plan; refusing.")
+        return None, []
+    region = plan["region"]
     prices: dict[str, float] = {}
+    evidence: list[str] = []
     for line in plan["lines"]:
-        entry = entries.get(line["id"])
-        problem = None
-        if entry is None:
-            problem = "missing"
-        elif entry.get("unit") != line["unit"]:
-            problem = f"unit must be '{line['unit']}'"
-        elif not isinstance(entry.get("price"), (int, float)) or entry["price"] <= 0:
-            problem = "price must be a positive number"
-        elif not str(entry.get("source") or "").startswith(PRICE_SOURCE_PREFIXES):
-            problem = "source must be a Microsoft pricing URL"
-        else:
-            try:
-                checked = dt.date.fromisoformat(str(entry.get("checked")))
-            except ValueError:
-                checked = None
-            if checked is None or checked > today:
-                problem = "checked must be a date no later than today"
-            elif (today - checked).days > max_age:
-                problem = f"checked more than {max_age} days ago"
-        if problem:
-            report.refuse(f"Price for '{line['id']}' is not verified: {problem}.")
-        else:
-            prices[line["id"]] = float(entry["price"])
-    unknown = sorted(set(entries) - {line["id"] for line in plan["lines"]}, key=str)
-    if unknown:
-        report.refuse(
-            f"Verified prices name unknown lines: {', '.join(map(str, unknown))}."
+        meter = line["meter"]
+        wanted = (
+            meter["serviceName"],
+            meter["productName"],
+            meter["skuName"],
+            meter["meterName"],
         )
-    if verified.get("region") != plan["region"] or len(prices) != len(plan["lines"]):
-        return None
-    return prices
+        # The API filter already narrowed by region and price type; matching the full
+        # identity here means an unrelated meter can never be priced in.
+        exact = [
+            r
+            for r in records
+            if isinstance(r, dict)
+            and _identity(r) == wanted
+            and r.get("currencyCode") == "USD"
+            and r.get("type") == "Consumption"
+            and r.get("armRegionName") == region
+        ]
+        if not exact:
+            near = sorted(
+                {
+                    f"{r.get('productName')} / {r.get('skuName')} / {r.get('meterName')} "
+                    f"[{r.get('unitOfMeasure')}]"
+                    for r in records
+                    if isinstance(r, dict)
+                    and r.get("serviceName") == meter["serviceName"]
+                }
+            )[:8]
+            report.refuse(
+                f"No exact USD pay-as-you-go {region} price record for '{line['id']}' "
+                f"({' / '.join(wanted[1:])}). Fix the meter identity in a reviewed commit. "
+                f"Candidates: {'; '.join(near) or 'none'}."
+            )
+            continue
+        problems = sorted(
+            {p for r in exact for p in _record_problems(r, meter, region, today)}
+        )
+        if problems:
+            report.refuse(
+                f"Price record for '{line['id']}' rejected: {'; '.join(problems)}."
+            )
+            continue
+        meter_ids = {r["meterId"] for r in exact}
+        if len(meter_ids) != 1:
+            report.refuse(
+                f"Ambiguous price for '{line['id']}': {len(meter_ids)} different meters."
+            )
+            continue
+        top = max(exact, key=lambda r: r["retailPrice"])
+        unit_price = float(top["retailPrice"]) / float(meter["units_per_measure"])
+        if unit_price <= 0:
+            report.refuse(
+                f"Price for '{line['id']}' is zero in every tier; can't bound cost."
+            )
+            continue
+        prices[line["id"]] = unit_price
+        evidence.append(
+            f"{line['id']}: ${top['retailPrice']} per {top['unitOfMeasure']} "
+            f"(meterId {top['meterId']}, effective {str(top['effectiveStartDate'])[:10]})"
+        )
+    if len(prices) != len(plan["lines"]):
+        return None, evidence
+    return prices, evidence
 
 
 # ---------------------------------------------------------------- checks
@@ -319,7 +440,7 @@ def check_credit(
         return None
     if prices is None:
         report.refuse(
-            "Can't compute the worst case without verified prices for every line."
+            "Can't compute the worst case without a matching price record for every line."
         )
         return None
     days = (teardown_by - today).days + 1
@@ -470,7 +591,7 @@ def preflight(
     today: dt.date,
     portal_checked: bool,
     what_if: dict | None,
-    verified_prices: dict | None,
+    price_records: list[dict] | None,
     plan: dict | None = None,
 ) -> tuple[Report, list[tuple[str, str, str, str]], float | None]:
     report = Report()
@@ -484,7 +605,8 @@ def preflight(
     check_parameters(parameters, region, report)
     check_subscription(run, subscription, report)
     check_providers(run, subscription, report)
-    prices = check_verified_prices(plan, verified_prices, today, report)
+    prices, evidence = prices_from_records(plan, price_records, today, report)
+    report.notes.extend(f"price {line}" for line in evidence)
     total = check_credit(plan, prices, remaining, expires, teardown_by, today, report)
     rows: list[tuple[str, str, str, str]] = []
     if what_if is None:
@@ -498,7 +620,9 @@ def _date(text: str) -> dt.date:
     return dt.date.fromisoformat(text)
 
 
-def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
+def main(
+    argv: Sequence[str] | None = None, run: Runner = az, fetch: Fetcher = http_fetch
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--subscription", required=True)
     parser.add_argument("--region", default="eastus2")
@@ -508,10 +632,14 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
     parser.add_argument("--teardown-by", required=True, type=_date)
     parser.add_argument("--confirm-portal-checked", action="store_true")
     parser.add_argument(
-        "--verified-prices",
-        required=True,
+        "--prices-json",
         type=Path,
-        help="Prices checked today from the Azure pricing calculator (see the example file).",
+        help="Use a saved Retail Prices API response ({'Items': [...]}) instead of fetching.",
+    )
+    parser.add_argument(
+        "--save-prices",
+        type=Path,
+        help="Write the fetched Retail Prices records here, for the PoC log.",
     )
     parser.add_argument(
         "--what-if-json",
@@ -521,7 +649,20 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
     args = parser.parse_args(argv)
 
     parameters = json.loads(args.parameters.read_text())
-    verified_prices = json.loads(args.verified_prices.read_text())
+    price_records: list[dict] | None
+    try:
+        if args.prices_json:
+            saved = json.loads(args.prices_json.read_text())
+            price_records = saved.get("Items") if isinstance(saved, dict) else None
+        else:
+            price_records = fetch_price_records(fetch, load_plan())
+            if args.save_prices:
+                args.save_prices.write_text(
+                    json.dumps({"Items": price_records}, indent=2)
+                )
+    except (OSError, ValueError, TypeError) as exc:  # network, bad JSON, wrong shape
+        print(f"Couldn't read Retail Prices records: {exc}", file=sys.stderr)
+        price_records = None
     what_if = None
     if args.what_if_json:
         what_if = json.loads(args.what_if_json.read_text())
@@ -554,7 +695,7 @@ def main(argv: Sequence[str] | None = None, run: Runner = az) -> int:
         today=dt.date.today(),
         portal_checked=args.confirm_portal_checked,
         what_if=what_if,
-        verified_prices=verified_prices,
+        price_records=price_records,
     )
 
     if rows:

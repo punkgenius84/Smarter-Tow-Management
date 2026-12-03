@@ -40,31 +40,44 @@ def _change(rtype, name, sku=None, change="Create", rid=None, props_sku=None):
 
 
 PLAN = pf.load_plan()
-VERIFIED = {
-    "region": "eastus2",
-    "prices": [
-        {
-            "id": line["id"],
-            "unit": line["unit"],
-            "price": line["planning_price"],
-            "source": "https://azure.microsoft.com/en-us/pricing/calculator/",
-            "checked": "2026-12-03",
-        }
-        for line in PLAN["lines"]
-    ],
-}
 
 
-def _prices(line_id, change):
-    """VERIFIED with one line's entry changed (or removed when change is None)."""
-    prices = []
-    for entry in VERIFIED["prices"]:
-        if entry["id"] == line_id:
-            if change is None:
-                continue
-            entry = {**entry, **change}
-        prices.append(entry)
-    return {**VERIFIED, "prices": prices}
+def _record(line, **changes):
+    """A Retail Prices API record exactly matching a plan line's meter identity."""
+    meter = line["meter"]
+    record = {
+        "currencyCode": "USD",
+        "armRegionName": "eastus2",
+        "type": "Consumption",
+        "isPrimaryMeterRegion": True,
+        "serviceName": meter["serviceName"],
+        "productName": meter["productName"],
+        "skuName": meter["skuName"],
+        "meterName": meter["meterName"],
+        "unitOfMeasure": meter["unitOfMeasure"],
+        "retailPrice": line["planning_price"],
+        "effectiveStartDate": "2026-01-01T00:00:00Z",
+        "meterId": f"meter-{meter['serviceName']}-{meter['meterName']}",
+    }
+    record.update(changes)
+    return record
+
+
+RECORDS = [_record(line) for line in PLAN["lines"] if line["id"] != "pitr-drill-server"]
+
+
+def _records(line_id, **changes):
+    """RECORDS with the record for one line changed; changes=None removes it."""
+    target = next(line for line in PLAN["lines"] if line["id"] == line_id)
+    keep = [
+        r
+        for r in RECORDS
+        if r["meterName"] != target["meter"]["meterName"]
+        or r["productName"] != target["meter"]["productName"]
+    ]
+    if changes.get("_remove"):
+        return keep
+    return [*keep, _record(target, **changes)]
 
 
 GOOD_WHAT_IF = {
@@ -132,7 +145,7 @@ def _run(fake=None, **overrides):
         "today": TODAY,
         "portal_checked": True,
         "what_if": GOOD_WHAT_IF,
-        "verified_prices": VERIFIED,
+        "price_records": RECORDS,
     }
     kwargs.update(overrides)
     return pf.preflight(**kwargs)
@@ -311,48 +324,123 @@ def test_only_the_reviewed_region_is_allowed():
 
 
 @pytest.mark.parametrize(
-    "verified, expected",
+    "records, expected",
     [
-        (None, "No verified prices"),
-        ({}, "No verified prices"),
-        ({**VERIFIED, "region": "westeurope"}, "region eastus2"),
-        (_prices("pg-compute", None), "'pg-compute' is not verified: missing"),
-        (_prices("pg-compute", {"price": None}), "positive number"),
-        (_prices("pg-compute", {"price": 0}), "positive number"),
-        (_prices("pg-compute", {"unit": "month"}), "unit must be 'hour'"),
+        (None, "No Retail Prices records"),
+        ([], "No Retail Prices records"),
         (
-            _prices("aca-vcpu", {"source": "https://example.com/prices"}),
-            "Microsoft pricing URL",
+            _records("pg-compute", _remove=True),
+            "No exact USD pay-as-you-go eastus2 price record for 'pg-compute'",
         ),
-        (_prices("aca-vcpu", {"source": ""}), "Microsoft pricing URL"),
-        (_prices("log-ingestion", {"checked": "2026-11-25"}), "more than 7 days ago"),
-        (_prices("log-ingestion", {"checked": "2026-12-04"}), "no later than today"),
-        (_prices("log-ingestion", {"checked": "soon"}), "no later than today"),
+        (_records("pg-compute", skuName="B2S"), "for 'pg-compute'"),
+        (_records("pg-compute", meterName="B1MS Reserved"), "for 'pg-compute'"),
         (
-            {
-                **VERIFIED,
-                "prices": [*VERIFIED["prices"], {"id": "surprise", "unit": "hour"}],
-            },
-            "unknown lines: surprise",
+            _records(
+                "pg-compute",
+                productName="Azure Database for MySQL Flexible Server Burstable BS Series Compute",
+            ),
+            "for 'pg-compute'",
         ),
+        (_records("acr-basic", armRegionName="westeurope"), "for 'acr-basic'"),
+        (_records("acr-basic", currencyCode="EUR"), "for 'acr-basic'"),
+        (_records("acr-basic", type="Reservation"), "for 'acr-basic'"),
+        (_records("acr-basic", type="DevTestConsumption"), "for 'acr-basic'"),
+        (_records("aca-vcpu", unitOfMeasure="1 Hour"), "unitOfMeasure '1 Hour'"),
+        (
+            _records("aca-vcpu", effectiveStartDate="2027-01-01T00:00:00Z"),
+            "in the future",
+        ),
+        (_records("aca-vcpu", effectiveStartDate="soon"), "in the future"),
+        (
+            _records("aca-vcpu", isPrimaryMeterRegion=False),
+            "not the primary meter region",
+        ),
+        (_records("aca-vcpu", retailPrice="0.1"), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=-1), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=0), "zero in every tier"),
+        (_records("aca-vcpu", meterId=""), "no meterId"),
     ],
 )
-def test_unverified_prices_refuse(verified, expected):
-    report, _, _ = _run(verified_prices=verified)
+def test_mismatched_or_doubtful_price_records_refuse(records, expected):
+    report, _, total = _run(price_records=records)
     assert not report.passed
+    assert total is None
     assert any(expected in r for r in report.refusals), report.refusals
 
 
-def test_any_unverified_price_blocks_the_cost_check():
-    report, _, total = _run(verified_prices=_prices("acr-basic", None))
-    assert total is None
-    assert any("without verified prices" in r for r in report.refusals)
+def test_records_from_an_unrelated_service_never_price_a_line():
+    pg = next(line for line in PLAN["lines"] if line["id"] == "pg-compute")
+    impostor = _record(pg, serviceName="Virtual Machines", retailPrice=0.0001)
+    records = [*_records("pg-compute", _remove=True), impostor]
+    report, _, _ = _run(price_records=records)
+    assert any("for 'pg-compute'" in r for r in report.refusals)
 
 
-def test_verified_prices_drive_the_ceiling_check():
-    expensive = _prices("pg-compute", {"price": 0.5})  # ~$324 over 27 days
-    report, _, _ = _run(verified_prices=expensive)
+def test_refusal_lists_candidate_records_for_fixing_the_identity():
+    report, _, _ = _run(price_records=_records("pg-compute", skuName="B2S"))
+    refusal = next(r for r in report.refusals if "for 'pg-compute'" in r)
+    assert "Candidates:" in refusal and "B2S" in refusal
+
+
+def test_two_meters_for_one_identity_is_ambiguous():
+    pg = next(line for line in PLAN["lines"] if line["id"] == "pg-compute")
+    records = [*RECORDS, _record(pg, meterId="another-meter")]
+    report, _, _ = _run(price_records=records)
+    assert any("Ambiguous price for 'pg-compute'" in r for r in report.refusals)
+
+
+def test_tiered_meter_uses_the_highest_tier_price():
+    logs = next(line for line in PLAN["lines"] if line["id"] == "log-ingestion")
+    free_tier = _record(logs, retailPrice=0)  # same meterId: a free first tier
+    records = [*RECORDS, free_tier]
+    report, _, total_tiered = _run(price_records=records)
+    assert report.passed, report.refusals
+    _, _, total_plain = _run()
+    assert total_tiered == total_plain
+
+
+def test_api_prices_drive_the_ceiling_check():
+    report, _, _ = _run(price_records=_records("pg-compute", retailPrice=0.5))  # ~$405
     assert any("exceeds the safety ceiling" in r for r in report.refusals)
+
+
+def test_fetch_reads_only_the_retail_prices_api_and_follows_pages():
+    urls = []
+    first_page_of = {}
+
+    def fetch(url):
+        urls.append(url)
+        if "page=2" in url:
+            return {"Items": [{"n": 2}], "NextPageLink": None}
+        service = url  # first page for each service links to a second page
+        first_page_of[service] = True
+        return {"Items": [{"n": 1}], "NextPageLink": pf.RETAIL_PRICES_URL + "?page=2"}
+
+    records = pf.fetch_price_records(fetch, PLAN)
+    services = {line["meter"]["serviceName"] for line in PLAN["lines"]}
+    assert len(records) == 2 * len(services)
+    assert all(u.startswith(pf.RETAIL_PRICES_URL) for u in urls)
+    first = [u for u in urls if "page=2" not in u]
+    assert all(
+        "currencyCode=USD" in u and "eastus2" in u and "Consumption" in u for u in first
+    )
+
+
+@pytest.mark.parametrize(
+    "page, error",
+    [
+        ({"Items": [], "NextPageLink": "https://evil.example/prices"}, ValueError),
+        ({"NoItems": True}, TypeError),
+    ],
+)
+def test_fetch_refuses_foreign_links_and_bad_pages(page, error):
+    with pytest.raises(error):
+        pf.fetch_price_records(lambda url: page, PLAN)
+
+
+def test_http_fetch_refuses_other_hosts():
+    with pytest.raises(ValueError):
+        pf.http_fetch("https://example.com/api/retail/prices")
 
 
 def test_worst_case_ignores_free_benefits_and_stays_well_under_credit():
@@ -390,7 +478,7 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
     params = tmp_path / "p.json"
     params.write_text(json.dumps(PARAMS))
     prices = tmp_path / "prices.json"
-    prices.write_text(json.dumps(VERIFIED))
+    prices.write_text(json.dumps({"Items": RECORDS}))
 
     def no_calls(args):
         raise AssertionError("no az call expected")
@@ -408,7 +496,7 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
             "--teardown-by",
             "2026-12-29",
             "--confirm-portal-checked",
-            "--verified-prices",
+            "--prices-json",
             str(prices),
         ],
         run=no_calls,
