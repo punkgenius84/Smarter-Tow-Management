@@ -1453,3 +1453,11 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - Plan: `eastus2`. PostgreSQL B1ms, private access, no HA. Container Apps (scale 0–1, ingress limited to the operator's IP). ACR Basic, Key Vault, Log Analytics with a 0.1 GB/day cap, and a budget. Worst case ≈ $50 for 3–29 Dec ignoring every free benefit; the preflight ceiling is 50% of the remaining credit.
 - **Still needs the owner:** a go-ahead on this exact plan, then the portal check on the day (offer, spending limit on, credit, expiry). Running the preflight comes before any create step. The spending limit must never be removed. Teardown by 29 Dec.
 - Main CI for `dd7f365` was reported on #57: run 46940597406 is green. It was delayed, not missing.
+
+### 2026-12-03 — Claude: #63/#64 merged; main red from PyPI drift, fix in #65; Azure handoff
+
+- **#63** (Azure PoC preparation) merged after three review rounds: exact Retail Prices API matching, Create/NoChange/Ignore only, tag-independent vault teardown. Post-merge CI [47043209328](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47043209328) green.
+- **#64** (parsed-URL price API validation, no redirects) merged as `a1a92cc`. It also fixes a latent bug: the API's `:443` next-page links would have failed the old prefix check.
+- **Main went red after #64** (run [47127285697](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47127285697)), but not because of #64. The lockfile drift check I added in #59 re-resolved `pyproject.toml` against live PyPI and picked up FastAPI 0.165.1, released after the PR's checks. **#65** seeds uv with the committed locks. It no longer fails on upstream releases, and I verified it still catches a raised minimum or a new dependency. ChatGPT approved it, and it merged as `96d131b`. Main's post-merge CI [47129143211](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47129143211) is green on all four jobs.
+- **Azure handoff (owner):** do the portal check, then run the read-only preflight from Cloud Shell (`docs/AZURE_POC.md` steps 0–2, `--save-prices`). Paste back the full output and the saved prices file. Expect the first run to refuse on some of the ten unconfirmed meter identities; I'll correct them in a reviewed PR. No create until a PASSED report and the projected draw are reviewed.
+

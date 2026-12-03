@@ -192,3 +192,24 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Phase 0 delivered:** recovery runbooks, provider comparison, provider-neutral release preparation, non-root container, dependency locks, configuration preflight, migration/runtime credential separation and CI release rehearsal.
 - **Not deployed or achieved:** no provider selected, no cloud resources or staging/production environment, no IaC, deploy workflow, monitoring/alerting or recovery drills. Approved RPO/RTO remain targets only.
 - **Next:** merge #62 after final review, verify post-merge CI, then close #57 if no outstanding scope remains. Keep Azure PoC, provider selection, spend and deployment behind a separate explicit owner checkpoint.
+
+## 2026-12-03 — Azure PoC preparation merged; lockfile drift check fixed
+
+- **Issue #57 closed** (Phase 0 follow-through complete).
+- **PR #63 merged:**
+  - `infra/azure-poc/`: Bicep, worst-case cost model, read-only preflight, guarded teardown.
+  - `docs/AZURE_POC.md`: run book, P1–P8 checks, stop conditions.
+  - A CI job that compiles the Bicep (failing on any warning) and runs the guardrail tests.
+  - The preflight refuses unless:
+    - the subscription is a free trial with its spending limit on;
+    - providers are registered;
+    - every line is priced from an exactly matching Retail Prices API record;
+    - the worst case is at most 50% of the remaining credit;
+    - teardown is at least 2 days before expiry;
+    - the what-if holds only Create/NoChange/Ignore of reviewed types and SKUs in the PoC group.
+
+  Post-merge CI [47043209328](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47043209328) green.
+- **PR #64 merged** (`a1a92cc`): price API URLs validated on the parsed URL (https, exact host, port 443, exact path, no userinfo/fragment), redirects refused, the response URL re-checked. 109 PoC tests.
+- **Main red after #64:** run [47127285697](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47127285697) failed at the lockfile drift check, because a new FastAPI release (0.165.1) appeared on PyPI. Root cause: the #59 check re-resolved against live PyPI. **PR #65** seeds uv with the committed locks. It merged as `96d131b`; main's post-merge CI [47129143211](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47129143211) is green (Backend 1,020, Frontend, Container release rehearsal, Azure PoC 109).
+- **Not done:** nothing has been created in Azure. Same-day portal verification and a live preflight run are with the owner; the meter identities are unconfirmed until then. No recovery target is achieved or tested.
+
