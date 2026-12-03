@@ -54,6 +54,11 @@ jobs:
       - name: Verify lockfiles match pyproject.toml
         run: |
           python -m pip install uv==0.11.32
+          # Seed the output with the committed locks: uv then keeps every locked version that
+          # still satisfies pyproject.toml. A new upstream release (on PyPI) can't turn this red;
+          # only a pyproject.toml change that the locks don't reflect can.
+          cp requirements.lock /tmp/requirements.lock
+          cp requirements-dev.lock /tmp/requirements-dev.lock
           uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes --quiet -o /tmp/requirements.lock
           uv pip compile pyproject.toml --extra dev --universal --python-version 3.12 --generate-hashes --quiet -o /tmp/requirements-dev.lock
           diff <(grep -v '^#' requirements.lock) <(grep -v '^#' /tmp/requirements.lock)
