@@ -155,6 +155,8 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 - Authorized stolen-vehicle screening workflows with human verification.
 - Clear audit trails for custody and status changes.
 
+- **Call parties with postal addresses** (issue [#67](https://github.com/punkgenius84/Smarter-Tow-Management/issues/67)). Today, contacts belong to customers and hold only phone or email. Milestone 5 must add parties on a call (owner, lienholder, insurer, other) with a role and a postal address, because Milestone 6 letters may go only to parties already on the call.
+
 **Exit criteria:** Vehicle custody and release history is traceable, permission-controlled, and not based on unverified database matches.
 
 ## Milestone 6 — Florida compliance workflows
@@ -164,6 +166,15 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 - Certified-mail and delivery tracking.
 - Holds, releases, and auction workflows.
 - Jurisdiction- and tow-type-aware configuration.
+
+**Depends on Milestone 5** (custody records and call parties) and on the outbox/queue for any external sending. Planned in issue [#67](https://github.com/punkgenius84/Smarter-Tow-Management/issues/67). The workflow, in order:
+1. **Title and theft evidence:** NMVTIS through an authorized provider. Results are flags with provenance (provider, query time, source), never a legal title clearance.
+2. **Owner, lienholder and insurer research:** evaluate Florida DMV123 / Auto Data Direct. Confirm lawful purpose, DPPA, credentials, permitted use, retention and terms before any live lookup.
+3. **Notices:** verify the current Florida-approved notice services and products (including whether Auto Data Direct's DirectPost-Office is still the applicable product, and whether it has an API) and Beacon/TowLien. Record the notice, recipients, method, mailing date, tracking, delivery or return evidence, exceptions and deadlines.
+4. **Letters:** a letter can be sent from a call's workflow or from a central **Letters** section. An ad-hoc letter still requires choosing the call first. Recipients must already be parties on that call with a postal address; no typed-in recipients. Store the recipient, the address snapshot, the template version, the sender, the time and the delivery evidence in the audit history.
+5. **Auction/release readiness:** a jurisdiction- and tow-type-aware timeline with explicit holds and human review. It fails closed on missing or conflicting records, returned mail, unresolved holds or uncertain deadlines. A successful lookup or a sent notice never makes a vehicle auction-eligible on its own.
+
+Before implementation: verify each provider's capabilities, current product names, API or portal availability, pricing, contracts and legal permissions; review current Florida law and procedure; and test deadline rules (weekends, holidays, exceptions, boundaries). Provider adapters stay modular so other states and providers can be added. Only synthetic data in development and tests. No contracts, paid lookups or paid mailings without the owner's explicit approval. These provider integrations also follow Milestone 8's rules.
 
 **Exit criteria:** Workflows have been checked against current authoritative requirements and reviewed by qualified Florida counsel or a towing compliance specialist. Software configuration alone does not establish legal compliance.
 
