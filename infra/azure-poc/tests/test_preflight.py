@@ -355,7 +355,7 @@ def test_credit_and_dates_refuse(overrides, expected):
                 "other",
                 rid=f"/subscriptions/{SUB}/resourceGroups/stm-poc-other-rg/providers/Microsoft.KeyVault/vaults/other",
             ),
-            "outside the PoC resource group",
+            "outside the exact expected subscription and PoC resource group",
         ),
         (
             _change(
@@ -363,7 +363,7 @@ def test_credit_and_dates_refuse(overrides, expected):
                 "other",
                 rid="/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/stm-poc-abc123-rg/providers/Microsoft.KeyVault/vaults/other",
             ),
-            "outside the PoC resource group",
+            "outside the exact expected subscription and PoC resource group",
         ),
     ],
 )
