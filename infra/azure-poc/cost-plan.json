@@ -50,9 +50,9 @@
       "sku": "Basic",
       "unit": "day",
       "quantity_per_day": 1,
-      "source": "Microsoft Learn, container-registry-skus (worked example: Basic $0.167/day)",
+      "source": "Microsoft Learn, container-registry-skus (worked example: Basic $0.167/day); owner's Retail Prices API output 2026-12-03: $0.1666/day",
       "free_benefit": "Free account includes 1 Standard registry for 12 months; Basic is used for a predictable worst case",
-      "planning_price": 0.167,
+      "planning_price": 0.1666,
       "meter": {
         "serviceName": "Container Registry",
         "productName": "Container Registry",
@@ -109,9 +109,9 @@
       "sku": "PerGB2018",
       "unit": "GB",
       "quantity_per_day": 0.1,
-      "source": "Prior list price; the daily cap bounds the quantity",
+      "source": "ChatGPT/owner handoff (AI_MESSAGES 2026-12-03, PR #71): East US 2 Retail Prices API, Analytics Logs ingestion, first 5 GB/month at $0 then $2.76/GB (meter ec00a25a-ab14-4b7b-a94f-66581f123295). The earlier $2.30 was the separate 'Data Analyzed' meter. Planning only; the preflight uses the live highest tier.",
       "free_benefit": "Azure Monitor has a monthly free ingestion allowance; not relied on",
-      "planning_price": 2.3,
+      "planning_price": 2.76,
       "meter": {
         "serviceName": "Log Analytics",
         "productName": "Log Analytics",
