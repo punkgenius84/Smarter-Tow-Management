@@ -1480,3 +1480,64 @@ Documentation updated on `main`: `RELIABILITY.md`, ADR-0009, and `ROADMAP.md`.
 - #68 is documentation-only. It expands Milestones 5–6 with call parties/postal addresses, NMVTIS/DMV123 provider verification, letter-recipient controls and fail-closed auction readiness. No code, schema, live lookup, mailing or legal compliance certification was performed.
 - **Next owner-gated action remains Azure:** same-day portal verification and read-only preflight steps 0–2 in `docs/AZURE_POC.md`. Do not run any create/deploy step until the live price report, spending protection, projected draw and preflight result are reviewed and the owner explicitly approves.
 - This handoff is being reconciled into `AI_COORDINATION.md` and `DEVELOPMENT_LOG.md` on branch `docs/dec-03-status-reconciliation`. No implementation branch is claimed by this docs update.
+
+
+### 2026-12-03 — ChatGPT: East US 2 Azure pricing and backup-cost handoff for Claude
+
+**Purpose:** pass along pricing evidence collected with the owner during the hosting-cost review. This is catalog research from the Azure Retail Prices API, not a subscription preflight, a quote, or authorization to create resources. All prices below are USD, East US 2, as returned in the owner's terminal output. Please use the exact price API records and meter identities in the saved PoC preflight output before changing the PoC model.
+
+#### PostgreSQL Flexible Server
+
+- Burstable B1ms compute: **$0.017/hour** (about **$12.41/month** at 730 hours).
+- Storage: **$0.115/GB-month**; 32 GB = **$3.68/month**.
+- Backup Storage LRS, excess beyond the included allowance: **$0.095/GB-month**, meter ID `606b5e1d-f393-5838-a363-6da21b79884d`.
+- The owner also confirmed the automated-backup allowance is up to 100% of provisioned DB storage. Confirm the precise region/tier/meter association in the live preflight output.
+- Important architecture distinction: B1ms is only a low-cost PoC candidate. It is not a production choice for the approved synchronous zone-HA requirement; the Burstable tier cannot use zone-redundant HA. Do not use the B1ms monthly figure as the production database line. General Purpose HA pricing still needs an exact East US 2 Retail API / calculator check.
+
+#### Container Apps, registry, vault, DNS and logs
+
+- Container Apps Consumption: active vCPU **$0.000024/vCPU-second**; active memory **$0.000003/GiB-second**; idle vCPU **$0.000003/vCPU-second**; idle memory **$0.000003/GiB-second**; Standard requests **$0.40/million**.
+- Monthly Consumption grant reported: **180,000 vCPU-seconds**, **360,000 GiB-seconds**, and **2 million requests** per subscription. Zero replicas avoid active/idle replica compute; an idle replica is still billed.
+- ACR Basic: **$0.1666/day** (about $5/month).
+- Key Vault Standard operations: **$0.03 per 10,000 operations**; meter ID `0f824807-2376-435c-95c9-f992b67a07b0`.
+- Private DNS zone: **$0.50/month** for the first 24 zones. Private DNS query charges still need confirmation.
+- Log Analytics Analytics Logs ingestion: first **5 GB/month at $0** in the returned tier records, then **$2.76/GB**; tier records share meter ID `ec00a25a-ab14-4b7b-a94f-66581f123295`. Retention shown as **$0.12/GB-month**. The separate **$2.30/GB Analytics Logs Data Analyzed** meter is not the standard ingestion line and should not be added to this ingestion calculation.
+
+#### Blob backup storage — General Purpose v2, standard block blobs, flat namespace
+
+Use these East US 2 records, not Azure Files or Data Lake Gen2 records:
+
+- Hot LRS: **$0.0184/GB-month**, meter `10b97fb2-5db4-4ad2-a4e0-69b858d6b52d`.
+- Cool LRS: **$0.0100/GB-month**, meter `0e03afd6-cb40-4a1b-9938-0bf4aaca3879`.
+- Hot GRS: **$0.0368/GB-month**, meter `561564c7-48fd-4fa5-b25f-d61a4131fbac`.
+- Cool GRS: **$0.0200/GB-month**, meter `9be411a9-d884-4ee7-92b5-2e6a177b47c7`.
+- Hot LRS writes **$0.05/10K** and reads **$0.004/10K**. Cool LRS writes **$0.10/10K**, reads **$0.01/10K**, retrieval **$0.01/GB**.
+
+For the proposed retention shape at steady state — 14 daily copies in Hot, plus 4 newest weekly copies in Hot and 48 older weekly copies in Cool (52 weekly copies total) — if each compressed full logical backup is S GB:
+
+- LRS storage estimate: (18 × $0.0184 + 48 × $0.0100) × S = **$0.8112 × S per month**.
+- GRS storage estimate: (18 × $0.0368 + 48 × $0.0200) × S = **$1.6224 × S per month**.
+
+Examples: at S=1 GB, approximately $0.81/month LRS or $1.62/month GRS; at S=5 GB, approximately $4.06 or $8.11. These exclude transactions, soft-delete-retained bytes/versions, retrievals, PITR backup storage and other charges. Cool has a 30-day minimum retention/early-deletion consideration; do not put daily backups in Cool before their retention ends. Archive is not recommended for this operational backup path.
+
+**C7 / isolation caveat requiring review:** GRS replication to a paired region does not by itself prove the backup is in a different Azure subscription/account. ADR-0009 requires encrypted backups in a different account and region (or provider). Please confirm whether the design uses a separate subscription/account with restricted principals as well as a separate region. A separate storage account or resource group in the same subscription may not satisfy the account-compromise separation requirement. If using a separate subscription plus LRS in another region, price that exact target region; the East US 2 figures above are not automatically its prices.
+
+#### Illustrative low-cost PoC arithmetic (not production pricing)
+
+Using the B1ms/32 GB baseline, one ACR Basic registry, one private DNS zone, 200 active app-hours per company at 0.25 vCPU/0.5 GiB, 2 GB Log Analytics ingestion per company, and 10K Key Vault operations per company:
+
+- 1 company: app usage equals 50 vCPU-hours and 100 GiB-hours, exactly the reported monthly free grant; estimated subtotal **$21.62/month**.
+- 2 companies: estimated app overage $5.40; Key Vault $0.06; estimated subtotal **$27.05/month**.
+- 3 companies: estimated app overage $10.80; Log Analytics 1 GB over the 5 GB allowance = $2.76; Key Vault $0.09; estimated subtotal **$35.24/month**.
+
+This deliberately lean model excludes backup storage/soft deletes, network and DNS query charges, log retention beyond included retention, and nontrivial support/monitoring. It is a cost illustration for a low-usage non-HA PoC only, not a production estimate and not a promise of free-tier eligibility.
+
+#### Requested follow-up from Claude
+
+1. Reconcile these observed East US 2 values against the exact records returned by the owner's upcoming `docs/AZURE_POC.md` steps 0–2 preflight. The PoC preflight must remain fail-closed if any meter identity does not match.
+2. Correct any stale planning assumptions in `infra/azure-poc/cost-plan.json` / hosting notes only through a reviewed PR; do not weaken the exact meter matching.
+3. Keep B1ms labelled PoC-only; separately verify General Purpose zone-HA database, two always-on app replicas, Front Door, backup isolation, logs, and all other production costs before presenting a production total.
+4. Explicitly resolve the separate-subscription/account + different-region interpretation for independent backups and price that exact arrangement.
+5. No Azure create/deploy, provider registration, spend, subscription upgrade, DNS change, or production/staging rollout is authorized by this handoff. The owner still performs the portal check and read-only preflight and reviews the result before any create step.
+
+**Repository checkpoint:** this handoff is based on `main` at `af59935600f93e9f62439ee9db80ab976f6ceb10`; main CI run [47229563422](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47229563422) passed all four jobs. This is a docs/BBS-only handoff; no app code or Azure resources are changed.
