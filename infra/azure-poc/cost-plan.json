@@ -1,5 +1,5 @@
 {
-  "_comment": "Worst-case cost model for the Azure PoC, ignoring every free benefit. 'planning_price' values (researched 2026-12-02, mostly third-party) are for documentation only and are never used by the preflight. The preflight prices every line from the Azure Retail Prices API (https://prices.azure.com/api/retail/prices): the record must match the line's meter identity exactly, with currencyCode USD, armRegionName eastus2, type Consumption, the expected unitOfMeasure, an effective date no later than today and a single meterId. Tiered meters use the highest tier price.",
+  "_comment": "Worst-case cost model for the Azure PoC, ignoring every free benefit. 'planning_price' values (researched 2026-12-02, mostly third-party) are for documentation only and are never used by the preflight. The preflight reads Microsoft's public Retail Prices API and requires exact service/product/SKU/meter/unit identities, USD Consumption records, effective dates, and primary-region evidence. The line's meter_region defaults to eastus2; only explicitly declared primary_meter aliases may use a secondary regional identity, and only when its exact canonical primary shares the meter ID and complete tier-price curve. The canonical primary supplies the price. Tiered meters use their highest tier price.",
   "region": "eastus2",
   "researched": "2026-12-02",
   "max_credit_fraction": 0.5,
@@ -31,12 +31,12 @@
       "sku": "storage-32",
       "unit": "GiB-month",
       "quantity_per_day": 32,
-      "source": "Prior list price for East US Premium SSD storage on Flexible Server; Microsoft page shows '$-'",
+      "source": "Azure Retail Prices API, queried 2026-12-05: exact East US 2 Flex Server Storage / Storage Data Stored record, meterId ad50239a-df4f-5c24-8955-066731709372; planning price $0.115 per GB-month.",
       "free_benefit": "Free account: 32 GB storage + 32 GB backup for 12 months",
       "planning_price": 0.115,
       "meter": {
         "serviceName": "Azure Database for PostgreSQL",
-        "productName": "Azure Database for PostgreSQL Flexible Server Storage",
+        "productName": "Azure Database for PostgreSQL Flex Server Storage",
         "skuName": "Storage",
         "meterName": "Storage Data Stored",
         "unitOfMeasure": "1 GB/Month",
@@ -50,7 +50,7 @@
       "sku": "Basic",
       "unit": "day",
       "quantity_per_day": 1,
-      "source": "Microsoft Learn, container-registry-skus (worked example: Basic $0.167/day); owner's Retail Prices API output 2026-12-03: $0.1666/day",
+      "source": "Azure Retail Prices API, queried 2026-12-05: the East US 2 Basic Registry Unit row is secondary; the declared Global Basic primary shares meterId 5c9e7a65-5784-494c-9718-7749d4075dd9 and the same $0.1666/day rate.",
       "free_benefit": "Free account includes 1 Standard registry for 12 months; Basic is used for a predictable worst case",
       "planning_price": 0.1666,
       "meter": {
@@ -60,6 +60,15 @@
         "meterName": "Basic Registry Unit",
         "unitOfMeasure": "1/Day",
         "units_per_measure": 1
+      },
+      "primary_meter": {
+        "serviceName": "Container Registry",
+        "productName": "Container Registry",
+        "skuName": "Basic",
+        "meterName": "Basic Registry Unit",
+        "unitOfMeasure": "1/Day",
+        "armRegionName": "Global",
+        "meterId": "5c9e7a65-5784-494c-9718-7749d4075dd9"
       }
     },
     {
@@ -72,7 +81,7 @@
       "monthly_free_quantity": 180000,
       "source": "Free grant verified (Microsoft Learn, container-apps/billing); active rate from prior list price; page shows '$-'",
       "free_benefit": "180,000 vCPU-s, 360,000 GiB-s, 2M requests per subscription per month; minReplicas 0",
-      "planning_price": 2.4e-05,
+      "planning_price": 0.000024,
       "meter": {
         "serviceName": "Azure Container Apps",
         "productName": "Azure Container Apps",
@@ -92,7 +101,7 @@
       "monthly_free_quantity": 360000,
       "source": "As above",
       "free_benefit": "See vCPU line",
-      "planning_price": 3e-06,
+      "planning_price": 0.000003,
       "meter": {
         "serviceName": "Azure Container Apps",
         "productName": "Azure Container Apps",
@@ -128,7 +137,7 @@
       "sku": "zone",
       "unit": "zone-month",
       "quantity_per_day": 1,
-      "source": "Prior list price",
+      "source": "Azure Retail Prices API, queried 2026-12-05: Azure DNS / Private Zone is primary in the global record (blank armRegionName), unit 1, $0.50/month.",
       "free_benefit": "none",
       "planning_price": 0.5,
       "meter": {
@@ -136,9 +145,10 @@
         "productName": "Azure DNS",
         "skuName": "Private",
         "meterName": "Private Zone",
-        "unitOfMeasure": "1/Month",
+        "unitOfMeasure": "1",
         "units_per_measure": 1
-      }
+      },
+      "meter_region": ""
     },
     {
       "id": "keyvault-ops",
@@ -147,7 +157,7 @@
       "sku": "standard",
       "unit": "10k-operations",
       "quantity_per_day": 1,
-      "source": "Prior list price",
+      "source": "Azure Retail Prices API, queried 2026-12-05: East US 2 Standard Operations is secondary; the declared Global Premium primary shares meterId 0f824807-2376-435c-95c9-f992b67a07b0, unit, and $0.03/10K rate.",
       "free_benefit": "none",
       "planning_price": 0.03,
       "meter": {
@@ -157,6 +167,15 @@
         "meterName": "Operations",
         "unitOfMeasure": "10K",
         "units_per_measure": 1
+      },
+      "primary_meter": {
+        "serviceName": "Key Vault",
+        "productName": "Key Vault",
+        "skuName": "Premium",
+        "meterName": "Operations",
+        "unitOfMeasure": "10K",
+        "armRegionName": "Global",
+        "meterId": "0f824807-2376-435c-95c9-f992b67a07b0"
       }
     },
     {
@@ -166,16 +185,25 @@
       "sku": "tasks",
       "unit": "CPU-second",
       "quantity_per_day": 1200,
-      "source": "Prior list price",
+      "source": "Azure Retail Prices API, queried 2026-12-05: East US 2 Basic Task vCPU Duration is secondary; the declared Global Standard primary shares meterId bb93fa13-a4e2-4027-85b9-b06e3353ffc3 and the full tier curve ($0 through 6,000 seconds, then $0.0001/second).",
       "free_benefit": "none",
       "planning_price": 0.0001,
       "meter": {
         "serviceName": "Container Registry",
         "productName": "Container Registry",
-        "skuName": "Task",
+        "skuName": "Basic",
         "meterName": "Task vCPU Duration",
         "unitOfMeasure": "1 Second",
         "units_per_measure": 1
+      },
+      "primary_meter": {
+        "serviceName": "Container Registry",
+        "productName": "Container Registry",
+        "skuName": "Standard",
+        "meterName": "Task vCPU Duration",
+        "unitOfMeasure": "1 Second",
+        "armRegionName": "Global",
+        "meterId": "bb93fa13-a4e2-4027-85b9-b06e3353ffc3"
       }
     },
     {
@@ -202,5 +230,5 @@
     "Resource group, virtual network and subnets, user-assigned managed identity, role assignments, Cost Management budget",
     "Outbound data transfer (well under the monthly free allowance at PoC volume)"
   ],
-  "meter_identity_status": "UNCONFIRMED. Meter identities (serviceName/productName/skuName/meterName/unitOfMeasure) were written without access to the Retail Prices API. The preflight only accepts an exact match, so a wrong identity makes it refuse and print the candidate records. Correct it in a reviewed commit; never loosen the match."
+  "meter_identity_status": "RECONCILED AGAINST THE MICROSOFT AZURE RETAIL PRICES API ON 2026-12-05. Ordinary lines require their exact primary record in the declared meter region. ACR Basic, ACR Tasks, and Key Vault Operations have explicit East US 2 secondary-to-Global-primary links; preflight requires exact identities, shared meterId, primary/secondary flags, and identical full tier-price curves, then prices from the canonical primary. Private DNS uses its blank/global primary scope. This is planning/review evidence: the operator's next read-only preflight must still match fresh live records, and any changed or missing evidence refuses."
 }
