@@ -224,3 +224,11 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **Azure PoC:** prepared but not deployed. No Azure resources exist. The owner still needs to perform the same-day portal check and read-only preflight steps 0–2 in `docs/AZURE_POC.md`; no create/deploy step is authorized until the report and exact projected cost are reviewed and approved.
 - **Reliability status:** no production or staging deployment, restore drill, or achieved RPO/RTO claim. The CI container rehearsal is not a deployment.
 - **Next action:** await the owner’s Azure read-only verification output. In parallel, keep future product work sequenced behind the owner-gated hosting/reliability checkpoint; do not start Milestone 5–6 or white-label implementation prematurely.
+
+## 2026-12-05 — Azure pricing handoff corrections merged; migration continuity queued
+
+- **PR #71** merged the East US 2 Azure pricing handoff. The exact meter names/identities still require the owner's saved read-only preflight output before they can be confirmed.
+- **PR #72** corrected the planning-only ACR Basic rate to $0.1666/day and Log Analytics ingestion to $2.76/GB, distinguishing ingestion from the separate Data Analyzed meter. The PoC estimate changed from approximately $49.80 to $51.03. The preflight code and exact-match/fail-closed guardrails were not changed.
+- **CI:** PR #72 exact-head run [47263883816](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47263883816) passed all four jobs. Current-main post-merge run [47486554292](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47486554292) passed all four jobs.
+- **Issue #73** records customer data migration and legacy job continuity as deferred follow-up work. No importer is implemented; do not begin it before target data controls and representative vendor exports are ready.
+- **Current gate:** no Azure resources have been created. The owner still needs to perform the same-day portal check and read-only preflight (steps 0–2), then share the saved price records and report. No Azure create/deploy action is authorized until the results and projected draw are reviewed and explicitly approved.
