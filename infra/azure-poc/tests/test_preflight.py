@@ -455,6 +455,10 @@ def test_only_the_reviewed_region_is_allowed():
         ),
         (_records("aca-vcpu", retailPrice="0.1"), "not a non-negative number"),
         (_records("aca-vcpu", retailPrice=-1), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=float("nan")), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=float("inf")), "not a non-negative number"),
+        (_records("aca-vcpu", tierMinimumUnits=float("nan")), "tierMinimumUnits"),
+        (_records("aca-vcpu", tierMinimumUnits=float("inf")), "tierMinimumUnits"),
         (_records("aca-vcpu", retailPrice=0), "zero in every tier"),
         (_records("aca-vcpu", meterId=""), "no meterId"),
     ],
@@ -466,17 +470,31 @@ def test_mismatched_or_doubtful_price_records_refuse(records, expected):
     assert any(expected in r for r in report.refusals), report.refusals
 
 
-@pytest.mark.parametrize("failure", ["missing", "wrong-id", "not-primary", "different-tier"])
-def test_secondary_meter_requires_exact_declared_primary_meter(failure):
-    line = next(line for line in PLAN["lines"] if line["id"] == "acr-tasks")
+@pytest.mark.parametrize("line_id", ["acr-basic", "acr-tasks", "keyvault-ops"])
+@pytest.mark.parametrize(
+    "failure",
+    ["missing", "wrong-id", "agreed-wrong-id", "not-primary", "different-tier"],
+)
+def test_secondary_meter_requires_exact_declared_primary_meter(line_id, failure):
+    line = next(line for line in PLAN["lines"] if line["id"] == line_id)
     alias = line["primary_meter"]
+    region = line.get("meter_region", PLAN["region"])
     records = list(RECORDS)
-    alias_rows = [r for r in records if _matches_meter(r, alias, alias["armRegionName"])]
-    assert alias_rows
+    regional_rows = [
+        r for r in records if _matches_meter(r, line["meter"], region)
+    ]
+    alias_rows = [
+        r for r in records
+        if _matches_meter(r, alias, alias["armRegionName"])
+    ]
+    assert regional_rows and alias_rows
     if failure == "missing":
         records = [r for r in records if r not in alias_rows]
     elif failure == "wrong-id":
         for r in alias_rows:
+            r["meterId"] = "different-meter"
+    elif failure == "agreed-wrong-id":
+        for r in [*regional_rows, *alias_rows]:
             r["meterId"] = "different-meter"
     elif failure == "not-primary":
         for r in alias_rows:
@@ -488,7 +506,7 @@ def test_secondary_meter_requires_exact_declared_primary_meter(failure):
     report, _, total = _run(price_records=records)
     assert not report.passed
     assert total is None
-    assert any("acr-tasks" in refusal for refusal in report.refusals)
+    assert any(line_id in refusal for refusal in report.refusals)
 
 
 def test_records_from_an_unrelated_service_never_price_a_line():
