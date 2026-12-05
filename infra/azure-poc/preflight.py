@@ -452,7 +452,7 @@ def prices_from_records(plan, records, today, report):
         price = float(top["retailPrice"]) / float(units)
         if not math.isfinite(price) or price <= 0:
             report.refuse(
-                f"Price for '{line['id']}' is zero or invalid in every tier; can't bound cost."
+                f"Price for '{line['id']}' is zero in every tier; can't bound cost."
             )
             continue
         prices[line["id"]] = price
