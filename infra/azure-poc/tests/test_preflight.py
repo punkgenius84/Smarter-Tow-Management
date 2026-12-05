@@ -379,7 +379,7 @@ def test_unreviewed_plan_changes_refuse(change, expected):
         {"status": "Failed", "changes": []},
         {"changes": []},
         {"changes": GOOD_WHAT_IF["changes"]},
-    ]
+    ],
 )
 def test_missing_or_failed_what_if_refuses(what_if):
     report, _, _ = _run(what_if=what_if)
@@ -400,10 +400,16 @@ def test_missing_or_failed_what_if_refuses(what_if):
             "must not contain postgresAdminPassword",
         ),
         ({"budgetContactEmails": {"value": []}}, "budgetContactEmails"),
-        ({"budgetContactEmails": {"value": ["owner@example.test"]}}, "non-example address"),
+        (
+            {"budgetContactEmails": {"value": ["owner@example.test"]}},
+            "non-example address",
+        ),
         ({"location": {"value": "westeurope"}}, "doesn't match --region"),
         ({"suffix": {"value": "CHANGEME"}}, "3-8 lowercase letters or digits"),
-        ({"operatorPrincipalId": {"value": "00000000-0000-0000-0000-000000000000"}}, "valid non-zero UUID"),
+        (
+            {"operatorPrincipalId": {"value": "00000000-0000-0000-0000-000000000000"}},
+            "valid non-zero UUID",
+        ),
     ],
 )
 def test_parameter_problems_refuse(params, expected):
@@ -480,12 +486,9 @@ def test_secondary_meter_requires_exact_declared_primary_meter(line_id, failure)
     alias = line["primary_meter"]
     region = line.get("meter_region", PLAN["region"])
     records = list(RECORDS)
-    regional_rows = [
-        r for r in records if _matches_meter(r, line["meter"], region)
-    ]
+    regional_rows = [r for r in records if _matches_meter(r, line["meter"], region)]
     alias_rows = [
-        r for r in records
-        if _matches_meter(r, alias, alias["armRegionName"])
+        r for r in records if _matches_meter(r, alias, alias["armRegionName"])
     ]
     assert regional_rows and alias_rows
     if failure == "missing":
@@ -576,7 +579,10 @@ def test_fetch_reads_only_the_retail_prices_api_and_follows_pages():
     ]
     assert all("currencyCode=USD" in u and "Consumption" in u for u in first)
     assert all(
-        any(f"serviceName eq '{service}'" in f and f"armRegionName eq '{region}'" in f for f in filters)
+        any(
+            f"serviceName eq '{service}'" in f and f"armRegionName eq '{region}'" in f
+            for f in filters
+        )
         for service, region in scopes
     )
     assert any("armRegionName eq ''" in f for f in filters)
