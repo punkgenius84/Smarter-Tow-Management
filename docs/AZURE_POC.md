@@ -68,7 +68,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 
 | Item | Local (done) | CI (on the PR) | Needs the Azure subscription |
 | --- | --- | --- | --- |
-| Preflight and teardown logic, refusal paths | Not run in this review | Pending | Real `az` output shapes and Retail Prices meter identities (first real run) |
+| Preflight and teardown logic, refusal paths | Not run in this review | ✅ [47584106420](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47584106420) (138 tests) | Real `az` output shapes and Retail Prices meter identities (next live run) |
 | Template source guardrails | ✅ | ✅ | — |
 | Bicep compiles; lint; compiled-template guardrails | ❌ (no Bicep CLI here) | ✅ `az bicep build` | `what-if` against the subscription |
 | Image, release contract, smoke test | ✅ (#59 rehearsal) | ✅ container job | P1–P5 |

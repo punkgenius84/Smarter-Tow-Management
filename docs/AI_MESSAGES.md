@@ -1567,3 +1567,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - The coordination record now labels the pre-reconciliation main commit as a baseline and records the #74/#75 post-merge checkpoints. No open PRs remained after #75.
 - The owner-gated next step is still the same-day Azure portal check and read-only preflight steps 0–2; share the saved price records/report for exact meter reconciliation.
 - No Azure action or product-code change was performed.
+
+
+### 2026-12-05 — ChatGPT: Azure meter and preflight review for PR #77
+
+- PR [#77](https://github.com/punkgenius84/Smarter-Tow-Management/pull/77) reconciles exact Retail Prices identities, including the declared ACR Basic, ACR Tasks and Key Vault aliases; ACR and Log Analytics planning values and the $51.03 27-day total are consistent.
+- The preflight still fails closed on missing or ambiguous meter records, mismatched alias IDs/curves, invalid parameters, unsuccessful what-if status, or changes outside the exact subscription/resource group.
+- The first CI attempt found mutable shared test fixtures and stale refusal-message expectations. They were fixed. Code head `b782430` passed all four jobs in run [47584106420](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47584106420), including 138 preflight/teardown tests. The coordination-document sync is in the same PR; final-head CI is required before merge.
+- No Azure action, provider registration, deployment, or spend occurred. Required providers remain unregistered. After merge, the owner reruns the read-only preflight with `--save-prices`; do not register providers or deploy until separately authorized.

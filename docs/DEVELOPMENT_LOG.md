@@ -246,9 +246,10 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - This documentation follow-up made no product-code, Azure, deployment, provider-selection, or spending changes. The next checkpoint remains the owner's same-day portal check and read-only preflight steps 0–2.
 
 
-## 2026-12-05 — Azure preflight meter reconciliation started
+## 2026-12-05 — Azure preflight meter reconciliation reviewed
 
-- The owner supplied the read-only Cloud Shell preflight report. It refused and created no resources; the live exact-meter checks and provider-registration checks did not pass.
-- ChatGPT is taking over the exact-meter follow-up at the owner's request on `fix/azure-poc-exact-meter-match`.
-- Planned scope: map each cost line only to a precise current Retail Prices record; allow non-primary East US 2 candidates only when explicitly cross-checked against a declared canonical primary record with the same meter ID and complete tier-price curve; validate real, narrow operator parameters and exact what-if subscription/resource-group scope.
-- No Azure action, provider registration, deployment, or spend is included.
+- PR [#77](https://github.com/punkgenius84/Smarter-Tow-Management/pull/77) corrects the PostgreSQL storage and Private DNS identities and declares exact secondary-to-primary aliases for ACR Basic, ACR Tasks and Key Vault Operations. The existing Log Analytics ingestion price remains $2.76/GB, distinct from the $2.30/GB Data Analyzed meter. The documented 27-day worst-case total remains about $51.03.
+- Meter matching remains fail-closed. Ordinary lines require exact primary records; declared aliases require exact identities, explicit primary/secondary flags, the same plan-declared meter ID and complete tier curve. The preflight still uses the canonical primary price. What-if must report explicit `Succeeded` and every change must fall under the exact subscription and PoC resource group.
+- The first CI attempt exposed test fixture mutation and stale assertions; those were corrected. Implementation head `b782430` passed exact-head CI run [47584106420](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47584106420): all four jobs passed, including Ruff and 138 Azure preflight/teardown tests. This coordination-document update is included in the PR and runs through CI again.
+- Local tests were not run in this workspace. No Azure action, provider registration, deployment, or spend was performed. The latest owner report says required providers are unregistered.
+- After PR #77 merges, the owner should rerun the read-only preflight from reviewed main with the temporary password supplied through the environment and `--save-prices`. It may still refuse on provider registration; no registration or create/deploy action is authorized by this PR.
