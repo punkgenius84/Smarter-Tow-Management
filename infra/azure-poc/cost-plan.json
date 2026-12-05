@@ -81,7 +81,7 @@
       "monthly_free_quantity": 180000,
       "source": "Free grant verified (Microsoft Learn, container-apps/billing); active rate from prior list price; page shows '$-'",
       "free_benefit": "180,000 vCPU-s, 360,000 GiB-s, 2M requests per subscription per month; minReplicas 0",
-      "planning_price": 0.000024,
+      "planning_price": 2.4e-05,
       "meter": {
         "serviceName": "Azure Container Apps",
         "productName": "Azure Container Apps",
@@ -101,7 +101,7 @@
       "monthly_free_quantity": 360000,
       "source": "As above",
       "free_benefit": "See vCPU line",
-      "planning_price": 0.000003,
+      "planning_price": 3e-06,
       "meter": {
         "serviceName": "Azure Container Apps",
         "productName": "Azure Container Apps",
