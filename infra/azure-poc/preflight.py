@@ -224,13 +224,15 @@ def fetch_price_records(fetch: Fetcher, plan: dict) -> list[dict]:
             scopes.add((primary["serviceName"], primary["armRegionName"]))
     records = []
     for service, region in sorted(scopes):
-        query = urllib.parse.urlencode({
-            "currencyCode": "USD",
-            "$filter": (
-                f"serviceName eq '{service}' and armRegionName eq '{region}' "
-                "and priceType eq 'Consumption'"
-            ),
-        })
+        query = urllib.parse.urlencode(
+            {
+                "currencyCode": "USD",
+                "$filter": (
+                    f"serviceName eq '{service}' and armRegionName eq '{region}' "
+                    "and priceType eq 'Consumption'"
+                ),
+            }
+        )
         url: str | None = f"{RETAIL_PRICES_URL}?{query}"
         pages = 0
         while url:
@@ -253,9 +255,13 @@ def _record_problems(record, meter, region, today, *, require_primary=True):
     if record.get("currencyCode") != "USD":
         problems.append(f"currencyCode {record.get('currencyCode')!r}, not 'USD'")
     if record.get("armRegionName") != region:
-        problems.append(f"armRegionName {record.get('armRegionName')!r}, not {region!r}")
+        problems.append(
+            f"armRegionName {record.get('armRegionName')!r}, not {region!r}"
+        )
     if record.get("type") != "Consumption":
-        problems.append(f"type {record.get('type')!r}, not 'Consumption' (pay-as-you-go)")
+        problems.append(
+            f"type {record.get('type')!r}, not 'Consumption' (pay-as-you-go)"
+        )
     if record.get("unitOfMeasure") != meter["unitOfMeasure"]:
         problems.append(
             f"unitOfMeasure {record.get('unitOfMeasure')!r}, not {meter['unitOfMeasure']!r}"
@@ -266,7 +272,10 @@ def _record_problems(record, meter, region, today, *, require_primary=True):
     elif not require_primary and flag is not False:
         problems.append("not marked as an explicitly secondary meter region")
 
-    for field_name, label in (("retailPrice", "retailPrice"), ("tierMinimumUnits", "tierMinimumUnits")):
+    for field_name, label in (
+        ("retailPrice", "retailPrice"),
+        ("tierMinimumUnits", "tierMinimumUnits"),
+    ):
         value = record.get(field_name)
         valid = not isinstance(value, bool) and isinstance(value, (int, float))
         try:
@@ -275,7 +284,9 @@ def _record_problems(record, meter, region, today, *, require_primary=True):
             valid = False
         if not valid:
             if label == "retailPrice":
-                problems.append("retailPrice is not a non-negative number (or is non-finite)")
+                problems.append(
+                    "retailPrice is not a non-negative number (or is non-finite)"
+                )
             else:
                 problems.append("tierMinimumUnits is not a finite non-negative number")
     try:
@@ -290,11 +301,15 @@ def _record_problems(record, meter, region, today, *, require_primary=True):
 
 
 def _identity(record):
-    return tuple(record.get(k) for k in ("serviceName", "productName", "skuName", "meterName"))
+    return tuple(
+        record.get(k) for k in ("serviceName", "productName", "skuName", "meterName")
+    )
 
 
 def _tier_curve(rows):
-    return sorted((float(row["tierMinimumUnits"]), float(row["retailPrice"])) for row in rows)
+    return sorted(
+        (float(row["tierMinimumUnits"]), float(row["retailPrice"])) for row in rows
+    )
 
 
 def prices_from_records(plan, records, today, report):
@@ -305,11 +320,19 @@ def prices_from_records(plan, records, today, report):
     prices, evidence = {}, []
 
     def exact(meter, region):
-        wanted = (meter["serviceName"], meter["productName"], meter["skuName"], meter["meterName"])
+        wanted = (
+            meter["serviceName"],
+            meter["productName"],
+            meter["skuName"],
+            meter["meterName"],
+        )
         return [
-            r for r in records
-            if isinstance(r, dict) and _identity(r) == wanted
-            and r.get("currencyCode") == "USD" and r.get("type") == "Consumption"
+            r
+            for r in records
+            if isinstance(r, dict)
+            and _identity(r) == wanted
+            and r.get("currencyCode") == "USD"
+            and r.get("type") == "Consumption"
             and r.get("armRegionName") == region
         ]
 
@@ -318,10 +341,14 @@ def prices_from_records(plan, records, today, report):
         region = line.get("meter_region", plan["region"])
         regional = exact(meter, region)
         if not regional:
-            near = sorted({
-                f"{r.get('productName')} / {r.get('skuName')} / {r.get('meterName')} [{r.get('unitOfMeasure')}]"
-                for r in records if isinstance(r, dict) and r.get("serviceName") == meter["serviceName"]
-            })[:8]
+            near = sorted(
+                {
+                    f"{r.get('productName')} / {r.get('skuName')} / {r.get('meterName')} [{r.get('unitOfMeasure')}]"
+                    for r in records
+                    if isinstance(r, dict)
+                    and r.get("serviceName") == meter["serviceName"]
+                }
+            )[:8]
             report.refuse(
                 f"No exact USD pay-as-you-go {region or 'Global'} price record for "
                 f"'{line['id']}' ({meter['productName']} / {meter['skuName']} / "
@@ -332,10 +359,15 @@ def prices_from_records(plan, records, today, report):
 
         primary = line.get("primary_meter")
         if primary:
-            target_problems = sorted({
-                p for r in regional
-                for p in _record_problems(r, meter, region, today, require_primary=False)
-            })
+            target_problems = sorted(
+                {
+                    p
+                    for r in regional
+                    for p in _record_problems(
+                        r, meter, region, today, require_primary=False
+                    )
+                }
+            )
             primary_region = primary["armRegionName"]
             canonical = exact(primary, primary_region)
             if not canonical:
@@ -344,10 +376,15 @@ def prices_from_records(plan, records, today, report):
                     f"USD pay-as-you-go {primary_region or 'Global'} record."
                 )
                 continue
-            primary_problems = sorted({
-                p for r in canonical
-                for p in _record_problems(r, primary, primary_region, today, require_primary=True)
-            })
+            primary_problems = sorted(
+                {
+                    p
+                    for r in canonical
+                    for p in _record_problems(
+                        r, primary, primary_region, today, require_primary=True
+                    )
+                }
+            )
             if target_problems or primary_problems:
                 report.refuse(
                     f"Price records for '{line['id']}' rejected: "
@@ -374,16 +411,25 @@ def prices_from_records(plan, records, today, report):
                 continue
             rows, priced_region = canonical, primary_region
         else:
-            problems = sorted({
-                p for r in regional
-                for p in _record_problems(r, meter, region, today, require_primary=True)
-            })
+            problems = sorted(
+                {
+                    p
+                    for r in regional
+                    for p in _record_problems(
+                        r, meter, region, today, require_primary=True
+                    )
+                }
+            )
             if problems:
-                report.refuse(f"Price record for '{line['id']}' rejected: {'; '.join(problems)}.")
+                report.refuse(
+                    f"Price record for '{line['id']}' rejected: {'; '.join(problems)}."
+                )
                 continue
             ids = {r["meterId"] for r in regional}
             if len(ids) != 1:
-                report.refuse(f"Ambiguous price for '{line['id']}': {len(ids)} different meters.")
+                report.refuse(
+                    f"Ambiguous price for '{line['id']}': {len(ids)} different meters."
+                )
                 continue
             rows, priced_region = regional, region
 
@@ -391,21 +437,29 @@ def prices_from_records(plan, records, today, report):
         units = meter.get("units_per_measure")
         try:
             valid_units = (
-                not isinstance(units, bool) and isinstance(units, (int, float))
-                and math.isfinite(float(units)) and units > 0
+                not isinstance(units, bool)
+                and isinstance(units, (int, float))
+                and math.isfinite(float(units))
+                and units > 0
             )
         except (OverflowError, TypeError, ValueError):
             valid_units = False
         if not valid_units:
-            report.refuse(f"Plan line '{line['id']}' has invalid units_per_measure; refusing.")
+            report.refuse(
+                f"Plan line '{line['id']}' has invalid units_per_measure; refusing."
+            )
             continue
         price = float(top["retailPrice"]) / float(units)
         if not math.isfinite(price) or price <= 0:
-            report.refuse(f"Price for '{line['id']}' is zero or invalid in every tier; can't bound cost.")
+            report.refuse(
+                f"Price for '{line['id']}' is zero or invalid in every tier; can't bound cost."
+            )
             continue
         prices[line["id"]] = price
         evidence.append(
-            f"{line['id']}: " + "$" + f"{top['retailPrice']} per {top['unitOfMeasure']} "
+            f"{line['id']}: "
+            + "$"
+            + f"{top['retailPrice']} per {top['unitOfMeasure']} "
             f"(primary region {priced_region or 'Global'}, meterId {top['meterId']}, "
             f"effective {str(top['effectiveStartDate'])[:10]})"
         )
@@ -582,7 +636,8 @@ def check_what_if(what_if, report, subscription, suffix):
     group = f"stm-poc-{suffix}-rg" if isinstance(suffix, str) else ""
     scope = (
         f"/subscriptions/{subscription}/resourceGroups/{group}".casefold()
-        if isinstance(subscription, str) and subscription and group else ""
+        if isinstance(subscription, str) and subscription and group
+        else ""
     )
     rows = []
     for change in changes:
@@ -601,9 +656,15 @@ def check_what_if(what_if, report, subscription, suffix):
                 "NoChange and Ignore are allowed. Stop and get the change re-reviewed."
             )
         if resource_type not in ALLOWED_RESOURCE_TYPES:
-            report.refuse(f"Unreviewed resource type in plan: {resource_type or 'unknown'}.")
+            report.refuse(
+                f"Unreviewed resource type in plan: {resource_type or 'unknown'}."
+            )
         allowed_skus = ALLOWED_SKUS.get(resource_type)
-        if allowed_skus is not None and change_type in ("Create", "Modify") and sku not in allowed_skus:
+        if (
+            allowed_skus is not None
+            and change_type in ("Create", "Modify")
+            and sku not in allowed_skus
+        ):
             report.refuse(f"Unreviewed SKU for {resource_type}: {sku or 'unknown'}.")
         rid = resource_id.casefold() if isinstance(resource_id, str) else ""
         if not scope or not rid or not (rid == scope or rid.startswith(scope + "/")):
@@ -669,7 +730,9 @@ def check_parameters(parameters, region, report):
         cidrs = []
     for cidr in cidrs:
         if not isinstance(cidr, str) or "/" not in cidr:
-            report.refuse("allowedIngressCidrs entries must be CIDR ranges like 203.0.113.7/32.")
+            report.refuse(
+                "allowedIngressCidrs entries must be CIDR ranges like 203.0.113.7/32."
+            )
             continue
         try:
             network = ipaddress.ip_network(cidr, strict=False)
@@ -677,11 +740,17 @@ def check_parameters(parameters, region, report):
             report.refuse(f"Ingress range {cidr!r} is not a valid IPv4 CIDR.")
             continue
         if not isinstance(network, ipaddress.IPv4Network):
-            report.refuse(f"Ingress range {cidr!r} must be a single public IPv4 host (/32).")
+            report.refuse(
+                f"Ingress range {cidr!r} must be a single public IPv4 host (/32)."
+            )
         elif network.prefixlen != 32:
-            report.refuse(f"Ingress range {cidr} is far too broad; use a single public IPv4 host (/32).")
+            report.refuse(
+                f"Ingress range {cidr} is far too broad; use a single public IPv4 host (/32)."
+            )
         elif not network.network_address.is_global:
-            report.refuse(f"Ingress range {cidr} is not a globally routable public IPv4 address.")
+            report.refuse(
+                f"Ingress range {cidr} is not a globally routable public IPv4 address."
+            )
 
     if "postgresAdminPassword" in values:
         report.refuse("The parameters file must not contain postgresAdminPassword.")
@@ -704,7 +773,9 @@ def check_parameters(parameters, region, report):
         return
     for email in emails:
         if not isinstance(email, str):
-            report.refuse("budgetContactEmails must contain valid non-example addresses.")
+            report.refuse(
+                "budgetContactEmails must contain valid non-example addresses."
+            )
             continue
         parts = email.split("@")
         if (
@@ -716,7 +787,9 @@ def check_parameters(parameters, region, report):
             or parts[1].startswith(".")
             or parts[1].endswith(".")
         ):
-            report.refuse("budgetContactEmails must contain valid non-example addresses.")
+            report.refuse(
+                "budgetContactEmails must contain valid non-example addresses."
+            )
             continue
         domain = parts[1].lower()
         if (
@@ -763,7 +836,9 @@ def preflight(
     if what_if is None:
         report.refuse("No what-if result to check.")
     else:
-        rows = check_what_if(what_if, report, subscription, _parameter_values(parameters).get('suffix'))
+        rows = check_what_if(
+            what_if, report, subscription, _parameter_values(parameters).get("suffix")
+        )
     return report, rows, total
 
 
