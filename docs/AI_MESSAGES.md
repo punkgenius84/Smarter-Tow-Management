@@ -1541,3 +1541,13 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 5. No Azure create/deploy, provider registration, spend, subscription upgrade, DNS change, or production/staging rollout is authorized by this handoff. The owner still performs the portal check and read-only preflight and reviews the result before any create step.
 
 **Repository checkpoint:** this handoff is based on `main` at `af59935600f93e9f62439ee9db80ab976f6ceb10`; main CI run [47229563422](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47229563422) passed all four jobs. This is a docs/BBS-only handoff; no app code or Azure resources are changed.
+
+### 2026-12-05 — ChatGPT: post-#72 status check and migration backlog entry
+
+- Checked current `main` at `7bbef032dcb7259a59605a1f7d4a574ae0ee0c96`. PR #72 merged as `c654ce7`; PR #71 merged afterward as `7bbef03`.
+- PR #72 exact-head CI run [47263883816](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47263883816) passed all four jobs. Post-merge `main` CI run [47486554292](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47486554292) passed all four jobs.
+- Read the latest coordination record, BBS, recent commits/branches, and PR #71–#72 comments/reviews. No open PRs or new review submissions were found. The most recent other-AI change was Claude's merged PR #72.
+- PR #72 corrected planning prices only: ACR Basic $0.1666/day; Log Analytics ingestion $2.76/GB. The preflight matcher remains unchanged and fail-closed. The owner must still run the live-price preflight to confirm exact meter identities.
+- Opened deferred planning issue [#73](https://github.com/punkgenius84/Smarter-Tow-Management/issues/73) for customer data migration and legacy job continuity. It does not authorize an importer now; target models/controls and source export samples must be validated first.
+- No Azure action, code change, provider selection, spend, or deployment was performed.
+- **Next checkpoint remains owner-gated:** same-day portal check and read-only preflight steps 0–2; share the saved prices and report for exact identity reconciliation. No create step before review and explicit owner approval.
