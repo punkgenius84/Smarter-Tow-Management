@@ -48,14 +48,14 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
   - all needed resource providers are registered;
   - the region is `eastus2`;
   - the teardown date is at least 2 days before the credit expires;
-  - **every line is priced from an exactly matching Retail Prices API record** (identity, USD, `eastus2`, pay-as-you-go, unit, effective date, single meter), and the worst case at those prices is at most 50% of the remaining credit;
+  - **every line is priced from exactly matching Retail Prices API records** (identity, USD, Consumption type, unit, current effective date, and primary status in its declared meter region; explicit aliases also require the declared shared meter ID and identical full tier curve), and the worst case at those prices is at most 50% of the remaining credit;
   - a person confirms they checked the portal today (`--confirm-portal-checked`);
   - the what-if preview explicitly reports `Succeeded`, contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the exact expected subscription and PoC resource group;
   - the parameters file has no password, uses a valid lowercase suffix and non-zero operator UUID, names a real budget-contact address, and restricts ingress to globally routable IPv4 host addresses (/32).
 - The template allows only `eastus2`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
 - The web app gets only the runtime database credential. The migrator and admin credentials exist only in the jobs that need them (ADR-0007).
 - `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags. It then purges the soft-deleted Key Vault. That vault is found by its exact resource-group path or its expected name, not by tags, which a deleted-vault record may not carry. If Azure's answer can't be read, it reports "not confirmed" rather than success.
-- `infra/azure-poc/tests/` checks all of the above: preflight and teardown tests locally, plus checks on the compiled template in CI.
+- `infra/azure-poc/tests/` covers these refusal paths; CI runs the preflight and teardown suites and checks the compiled template.
 
 **Procedural (the operator follows these; code can't enforce them):**
 - Synthetic data only. No real customer, company, phone, address, plate or VIN.
