@@ -232,3 +232,9 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **CI:** PR #72 exact-head run [47263883816](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47263883816) passed all four jobs. Current-main post-merge run [47486554292](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47486554292) passed all four jobs.
 - **Issue #73** records customer data migration and legacy job continuity as deferred follow-up work. No importer is implemented; do not begin it before target data controls and representative vendor exports are ready.
 - **Current gate:** no Azure resources have been created. The owner still needs to perform the same-day portal check and read-only preflight (steps 0–2), then share the saved price records and report. No Azure create/deploy action is authorized until the results and projected draw are reviewed and explicitly approved.
+
+## 2026-12-05 — Post-#72 status reconciliation merged (#74)
+
+- **PR #74** merged as `3e8ae7698c83942cc3826da9bbfa1792863c8152`; it reconciled the active-work table and recorded PRs #71–#72, current CI, owner-gated Azure status, and deferred issue #73.
+- **Post-merge CI:** [47562867432](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47562867432) passed Backend checks, Frontend build, Container release rehearsal, and Azure PoC template/guardrails.
+- No product code, Azure action, deployment, provider selection, or spend was performed. The next checkpoint remains the owner's same-day portal check and read-only preflight steps 0–2.
