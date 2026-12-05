@@ -1,5 +1,6 @@
 """Preflight refuses on anything uncertain and passes only a fully confirmed plan."""
 
+import copy
 import datetime as dt
 import json
 import sys
@@ -346,7 +347,7 @@ def test_credit_and_dates_refuse(overrides, expected):
                 "other",
                 rid=f"/subscriptions/{SUB}/resourceGroups/prod-rg/providers/Microsoft.KeyVault/vaults/other",
             ),
-            "outside the PoC resource group",
+            "outside the exact expected subscription and PoC resource group",
         ),
         (
             _change(
@@ -485,7 +486,7 @@ def test_secondary_meter_requires_exact_declared_primary_meter(line_id, failure)
     line = next(line for line in PLAN["lines"] if line["id"] == line_id)
     alias = line["primary_meter"]
     region = line.get("meter_region", PLAN["region"])
-    records = list(RECORDS)
+    records = copy.deepcopy(RECORDS)
     regional_rows = [r for r in records if _matches_meter(r, line["meter"], region)]
     alias_rows = [
         r for r in records if _matches_meter(r, alias, alias["armRegionName"])
