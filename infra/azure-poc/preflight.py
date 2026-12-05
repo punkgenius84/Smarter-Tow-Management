@@ -39,11 +39,11 @@ import os
 import re
 import subprocess
 import sys
-import uuid
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -266,8 +266,8 @@ def _record_problems(record, meter, region, today, *, require_primary=True):
     elif not require_primary and flag is not False:
         problems.append("not marked as an explicitly secondary meter region")
 
-    for field, label in (("retailPrice", "retailPrice"), ("tierMinimumUnits", "tierMinimumUnits")):
-        value = record.get(field)
+    for field_name, label in (("retailPrice", "retailPrice"), ("tierMinimumUnits", "tierMinimumUnits")):
+        value = record.get(field_name)
         valid = not isinstance(value, bool) and isinstance(value, (int, float))
         try:
             valid = valid and math.isfinite(float(value)) and value >= 0
