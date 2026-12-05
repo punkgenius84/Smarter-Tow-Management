@@ -244,3 +244,11 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **PR #75** merged as `3dd4ec074fd241bda2b0ba1a4531a3dddbed6b7d`, marking the PR #74 coordination task complete and refreshing its status record.
 - **Post-merge CI:** [47563944399](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47563944399) passed all four jobs.
 - This documentation follow-up made no product-code, Azure, deployment, provider-selection, or spending changes. The next checkpoint remains the owner's same-day portal check and read-only preflight steps 0–2.
+
+
+## 2026-12-05 — Azure preflight meter reconciliation started
+
+- The owner supplied the read-only Cloud Shell preflight report. It refused and created no resources; the live exact-meter checks and provider-registration checks did not pass.
+- ChatGPT is taking over the exact-meter follow-up at the owner's request on `fix/azure-poc-exact-meter-match`.
+- Planned scope: map each cost line only to a precise current Retail Prices record; allow non-primary East US 2 candidates only when explicitly cross-checked against a declared canonical primary record with the same meter ID and complete tier-price curve; validate real, narrow operator parameters and exact what-if subscription/resource-group scope.
+- No Azure action, provider registration, deployment, or spend is included.
