@@ -360,7 +360,7 @@ def test_credit_and_dates_refuse(overrides, expected):
             _change(
                 "Microsoft.KeyVault/vaults",
                 "other",
-                rid=f"/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/stm-poc-abc123-rg/providers/Microsoft.KeyVault/vaults/other",
+                rid="/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/stm-poc-abc123-rg/providers/Microsoft.KeyVault/vaults/other",
             ),
             "outside the PoC resource group",
         ),
