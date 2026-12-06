@@ -571,9 +571,36 @@ def check_credit(
     report: Report,
 ) -> float | None:
     margin = int(plan["expiry_margin_days"])
-    if remaining <= 0:
+    try:
+        valid_remaining = (
+            not isinstance(remaining, bool)
+            and isinstance(remaining, (int, float))
+            and math.isfinite(float(remaining))
+            and remaining > 0
+        )
+    except (OverflowError, TypeError, ValueError):
+        valid_remaining = False
+    if not valid_remaining:
         report.refuse(
-            "Remaining credit must be a positive amount read from the portal today."
+            "Remaining credit must be a finite positive amount read from the portal today."
+        )
+        return None
+
+    raw_fraction = plan.get("max_credit_fraction")
+    try:
+        valid_fraction = (
+            not isinstance(raw_fraction, bool)
+            and isinstance(raw_fraction, (int, float))
+            and math.isfinite(float(raw_fraction))
+        )
+        fraction = float(raw_fraction) if valid_fraction else math.nan
+        valid_fraction = valid_fraction and 0 < fraction <= 1
+    except (OverflowError, TypeError, ValueError):
+        valid_fraction = False
+        fraction = math.nan
+    if not valid_fraction:
+        report.refuse(
+            "Cost plan max_credit_fraction must be finite, greater than 0, and at most 1."
         )
         return None
     if expires <= today:
@@ -595,11 +622,14 @@ def check_credit(
         return None
     days = (teardown_by - today).days + 1
     total, _ = worst_case_cost(plan, days, prices)
-    ceiling = round(remaining * float(plan["max_credit_fraction"]), 2)
+    if not math.isfinite(total) or total < 0:
+        report.refuse("Worst-case cost is not a finite non-negative amount; refusing.")
+        return None
+    ceiling = round(float(remaining) * fraction, 2)
     if total > ceiling:
         report.refuse(
             f"Worst-case cost ${total:.2f} for {days} days exceeds the safety ceiling "
-            f"${ceiling:.2f} ({int(float(plan['max_credit_fraction']) * 100)}% of remaining credit)."
+            f"${ceiling:.2f} ({int(fraction * 100)}% of remaining credit)."
         )
     report.notes.append(
         f"Worst-case credit draw ${total:.2f} over {days} days (ceiling ${ceiling:.2f})."
