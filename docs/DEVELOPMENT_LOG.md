@@ -254,3 +254,9 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - The owner's initial Cloud Shell attempt stopped before what-if because `STM_POC_PG_ADMIN_PASSWORD` was unset; no resources were created. Separate read-only provider-state queries found required namespaces unregistered; no registration was performed.
 - Local tests were not run in this workspace. No Azure action, deployment, or spend was performed.
 - After PR #77 merges, the owner should rerun the read-only preflight from reviewed main with the temporary password supplied through the environment and `--save-prices`. It may still refuse on provider registration; no registration or create/deploy action is authorized by this PR.
+
+## 2026-12-06 — Azure PoC live preflight passed; Phase 1 approved
+
+- Owner's read-only preflight from `625be3f` (PR #77) refused first only on seven unregistered resource providers; the owner approved and performed registration (free, reversible, creates nothing).
+- Re-run **passed**: all ten price lines matched exact live Retail Prices records with the planned meter IDs; what-if `Succeeded` with 15 `Create` changes inside `stm-poc-wmxs6y-rg`; spending limit On; worst case $45.35 over 24 days vs. a $100.00 ceiling.
+- Owner approved **Phase 1 only** (core infrastructure, `deployApps=false`). Later steps each need separate approval; teardown by 2026-12-29.
