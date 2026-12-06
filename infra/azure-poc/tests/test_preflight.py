@@ -311,7 +311,9 @@ def test_non_finite_worst_case_cost_refuses():
     report, _, total = _run(plan=plan)
     assert not report.passed
     assert total is None
-    assert any("Worst-case cost is not a finite" in refusal for refusal in report.refusals)
+    assert any(
+        "Worst-case cost is not a finite" in refusal for refusal in report.refusals
+    )
 
 
 @pytest.mark.parametrize(
