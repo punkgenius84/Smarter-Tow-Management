@@ -254,3 +254,12 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - The owner's initial Cloud Shell attempt stopped before what-if because `STM_POC_PG_ADMIN_PASSWORD` was unset; no resources were created. Separate read-only provider-state queries found required namespaces unregistered; no registration was performed.
 - Local tests were not run in this workspace. No Azure action, deployment, or spend was performed.
 - After PR #77 merges, the owner should rerun the read-only preflight from reviewed main with the temporary password supplied through the environment and `--save-prices`. It may still refuse on provider registration; no registration or create/deploy action is authorized by this PR.
+
+
+## 2026-12-06 — PR #77 merged; Azure PoC remains owner-gated
+
+- PR [#77](https://github.com/punkgenius84/Smarter-Tow-Management/pull/77) merged into `main` as `625be3fa5a0529ab8d861798ae44a3549a3ea66a` after the exact reviewed head `a41f4a5` passed all four CI jobs in run [47711534897](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47711534897).
+- Post-merge CI run [47713085997](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47713085997) was still running at this log update. Frontend build, Azure PoC template/guardrails, and Container release rehearsal had passed; Backend checks remained in progress.
+- The merged changes include corrected PostgreSQL/Private DNS identities, explicit canonical primary aliases for ACR and Key Vault meters, exact meter/tier validation, exact what-if subscription/resource-group scope, and finite credit-ceiling validation with regression coverage.
+- **No Azure resources, provider registrations, deployments, DNS changes, subscription changes, or spending occurred.** The PoC remains prepared, not deployed.
+- **Next gate:** the owner checks the free-trial offer, spending limit, current remaining credit and expiry in the portal, then runs the documented read-only preflight from main commit `625be3f` with the temporary password provided only through `STM_POC_PG_ADMIN_PASSWORD` and `--save-prices`. Share the printed report and saved price records. Do not register providers or run create/deploy/teardown until separately authorized.
