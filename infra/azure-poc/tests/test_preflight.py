@@ -1,8 +1,10 @@
 """Preflight refuses on anything uncertain and passes only a fully confirmed plan."""
 
+import copy
 import datetime as dt
 import json
 import sys
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -18,9 +20,9 @@ TEARDOWN = dt.date(2026, 12, 29)
 PARAMS = {
     "parameters": {
         "suffix": {"value": "abc123"},
-        "allowedIngressCidrs": {"value": ["203.0.113.7/32"]},
+        "allowedIngressCidrs": {"value": ["8.8.8.8/32"]},
         "operatorPrincipalId": {"value": "11111111-1111-1111-1111-111111111111"},
-        "budgetContactEmails": {"value": ["owner@example.test"]},
+        "budgetContactEmails": {"value": ["billing@towcompany.com"]},
         "budgetStartDate": {"value": "2026-12-01"},
     }
 }
@@ -48,41 +50,101 @@ PLAN = pf.load_plan()
 
 
 def _record(line, **changes):
-    """A synthetic, test-only Retail Prices record exactly matching a plan line's meter."""
+    """A synthetic, test-only Retail Prices record matching one line meter."""
     meter = line["meter"]
+    primary = line.get("primary_meter")
     record = {
         "currencyCode": "USD",
-        "armRegionName": "eastus2",
+        "armRegionName": line.get("meter_region", "eastus2"),
         "type": "Consumption",
-        "isPrimaryMeterRegion": True,
+        "isPrimaryMeterRegion": primary is None,
         "serviceName": meter["serviceName"],
         "productName": meter["productName"],
         "skuName": meter["skuName"],
         "meterName": meter["meterName"],
         "unitOfMeasure": meter["unitOfMeasure"],
         "retailPrice": line["planning_price"],
+        "tierMinimumUnits": 0,
         "effectiveStartDate": "2026-01-01T00:00:00Z",
-        "meterId": f"meter-{meter['serviceName']}-{meter['meterName']}",
+        "meterId": (
+            primary["meterId"]
+            if primary
+            else f"meter-{meter['serviceName']}-{meter['meterName']}"
+        ),
     }
     record.update(changes)
     return record
 
 
-RECORDS = [_record(line) for line in PLAN["lines"] if line["id"] != "pitr-drill-server"]
+def _primary_meter_record(line, **changes):
+    """Synthetic canonical primary record for a declared exact meter alias."""
+    primary = line["primary_meter"]
+    record = {
+        "currencyCode": "USD",
+        "armRegionName": primary["armRegionName"],
+        "type": "Consumption",
+        "isPrimaryMeterRegion": True,
+        "serviceName": primary["serviceName"],
+        "productName": primary["productName"],
+        "skuName": primary["skuName"],
+        "meterName": primary["meterName"],
+        "unitOfMeasure": primary["unitOfMeasure"],
+        "retailPrice": line["planning_price"],
+        "tierMinimumUnits": 0,
+        "effectiveStartDate": "2026-01-01T00:00:00Z",
+        "meterId": primary["meterId"],
+    }
+    record.update(changes)
+    return record
+
+
+def _matches_meter(record, meter, region):
+    return (
+        all(
+            record.get(k) == meter.get(k)
+            for k in ("serviceName", "productName", "skuName", "meterName")
+        )
+        and record.get("armRegionName") == region
+    )
+
+
+def _plan_records():
+    records = []
+    for line in PLAN["lines"]:
+        if line["id"] == "pitr-drill-server":
+            continue
+        records.append(_record(line))
+        if line.get("primary_meter"):
+            records.append(_primary_meter_record(line))
+    return records
+
+
+RECORDS = _plan_records()
 
 
 def _records(line_id, **changes):
-    """RECORDS with the record for one line changed; changes=None removes it."""
+    """RECORDS with a line and its declared primary record replaced."""
     target = next(line for line in PLAN["lines"] if line["id"] == line_id)
+    region = target.get("meter_region", "eastus2")
     keep = [
         r
         for r in RECORDS
-        if r["meterName"] != target["meter"]["meterName"]
-        or r["productName"] != target["meter"]["productName"]
+        if not _matches_meter(r, target["meter"], region)
+        and not (
+            target.get("primary_meter")
+            and _matches_meter(
+                r,
+                target["primary_meter"],
+                target["primary_meter"]["armRegionName"],
+            )
+        )
     ]
     if changes.get("_remove"):
         return keep
-    return [*keep, _record(target, **changes)]
+    replacements = [_record(target, **changes)]
+    if target.get("primary_meter"):
+        replacements.append(_primary_meter_record(target))
+    return [*keep, *replacements]
 
 
 GOOD_WHAT_IF = {
@@ -217,6 +279,10 @@ def test_portal_confirmation_is_required():
         ),
         ({"expires": dt.date(2026, 12, 2)}, "already expired"),
         ({"remaining": 0.0}, "positive amount"),
+        ({"remaining": float("nan")}, "finite positive amount"),
+        ({"remaining": float("inf")}, "finite positive amount"),
+        ({"remaining": float("-inf")}, "finite positive amount"),
+        ({"remaining": True}, "finite positive amount"),
         ({"remaining": 60.0}, "exceeds the safety ceiling"),
         ({"teardown_by": dt.date(2026, 12, 3)}, "must be in the future"),
     ],
@@ -224,6 +290,30 @@ def test_portal_confirmation_is_required():
 def test_credit_and_dates_refuse(overrides, expected):
     report, _, _ = _run(**overrides)
     assert any(expected in r for r in report.refusals), report.refusals
+
+
+@pytest.mark.parametrize(
+    "fraction",
+    [float("nan"), float("inf"), float("-inf"), -0.1, 0.0, 1.01, True],
+)
+def test_invalid_credit_safety_fraction_refuses(fraction):
+    plan = copy.deepcopy(PLAN)
+    plan["max_credit_fraction"] = fraction
+    report, _, total = _run(plan=plan)
+    assert not report.passed
+    assert total is None
+    assert any("max_credit_fraction" in refusal for refusal in report.refusals)
+
+
+def test_non_finite_worst_case_cost_refuses():
+    plan = copy.deepcopy(PLAN)
+    plan["lines"][0]["quantity_per_day"] = float("nan")
+    report, _, total = _run(plan=plan)
+    assert not report.passed
+    assert total is None
+    assert any(
+        "Worst-case cost is not a finite" in refusal for refusal in report.refusals
+    )
 
 
 @pytest.mark.parametrize(
@@ -285,7 +375,23 @@ def test_credit_and_dates_refuse(overrides, expected):
                 "other",
                 rid=f"/subscriptions/{SUB}/resourceGroups/prod-rg/providers/Microsoft.KeyVault/vaults/other",
             ),
-            "outside the PoC resource group",
+            "outside the exact expected subscription and PoC resource group",
+        ),
+        (
+            _change(
+                "Microsoft.KeyVault/vaults",
+                "other",
+                rid=f"/subscriptions/{SUB}/resourceGroups/stm-poc-other-rg/providers/Microsoft.KeyVault/vaults/other",
+            ),
+            "outside the exact expected subscription and PoC resource group",
+        ),
+        (
+            _change(
+                "Microsoft.KeyVault/vaults",
+                "other",
+                rid="/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/stm-poc-abc123-rg/providers/Microsoft.KeyVault/vaults/other",
+            ),
+            "outside the exact expected subscription and PoC resource group",
         ),
     ],
 )
@@ -296,7 +402,13 @@ def test_unreviewed_plan_changes_refuse(change, expected):
 
 
 @pytest.mark.parametrize(
-    "what_if", [None, {"status": "Failed", "changes": []}, {"changes": []}]
+    "what_if",
+    [
+        None,
+        {"status": "Failed", "changes": []},
+        {"changes": []},
+        {"changes": GOOD_WHAT_IF["changes"]},
+    ],
 )
 def test_missing_or_failed_what_if_refuses(what_if):
     report, _, _ = _run(what_if=what_if)
@@ -309,12 +421,24 @@ def test_missing_or_failed_what_if_refuses(what_if):
         ({"allowedIngressCidrs": {"value": []}}, "operator's IP ranges"),
         ({"allowedIngressCidrs": {"value": ["0.0.0.0/0"]}}, "far too broad"),
         ({"allowedIngressCidrs": {"value": ["203.0.113.7"]}}, "must be CIDR"),
+        ({"allowedIngressCidrs": {"value": ["8.8.8.8/8"]}}, "single public IPv4 host"),
+        ({"allowedIngressCidrs": {"value": ["203.0.113.7/32"]}}, "globally routable"),
+        ({"allowedIngressCidrs": {"value": ["not-an-ip/32"]}}, "valid IPv4 CIDR"),
         (
             {"postgresAdminPassword": {"value": "x" * 20}},
             "must not contain postgresAdminPassword",
         ),
         ({"budgetContactEmails": {"value": []}}, "budgetContactEmails"),
+        (
+            {"budgetContactEmails": {"value": ["owner@example.test"]}},
+            "non-example address",
+        ),
         ({"location": {"value": "westeurope"}}, "doesn't match --region"),
+        ({"suffix": {"value": "CHANGEME"}}, "3-8 lowercase letters or digits"),
+        (
+            {"operatorPrincipalId": {"value": "00000000-0000-0000-0000-000000000000"}},
+            "valid non-zero UUID",
+        ),
     ],
 )
 def test_parameter_problems_refuse(params, expected):
@@ -360,8 +484,16 @@ def test_only_the_reviewed_region_is_allowed():
             _records("aca-vcpu", isPrimaryMeterRegion=False),
             "not the primary meter region",
         ),
+        (
+            _records("aca-vcpu", isPrimaryMeterRegion=None),
+            "not the primary meter region",
+        ),
         (_records("aca-vcpu", retailPrice="0.1"), "not a non-negative number"),
         (_records("aca-vcpu", retailPrice=-1), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=float("nan")), "not a non-negative number"),
+        (_records("aca-vcpu", retailPrice=float("inf")), "not a non-negative number"),
+        (_records("aca-vcpu", tierMinimumUnits=float("nan")), "tierMinimumUnits"),
+        (_records("aca-vcpu", tierMinimumUnits=float("inf")), "tierMinimumUnits"),
         (_records("aca-vcpu", retailPrice=0), "zero in every tier"),
         (_records("aca-vcpu", meterId=""), "no meterId"),
     ],
@@ -371,6 +503,42 @@ def test_mismatched_or_doubtful_price_records_refuse(records, expected):
     assert not report.passed
     assert total is None
     assert any(expected in r for r in report.refusals), report.refusals
+
+
+@pytest.mark.parametrize("line_id", ["acr-basic", "acr-tasks", "keyvault-ops"])
+@pytest.mark.parametrize(
+    "failure",
+    ["missing", "wrong-id", "agreed-wrong-id", "not-primary", "different-tier"],
+)
+def test_secondary_meter_requires_exact_declared_primary_meter(line_id, failure):
+    line = next(line for line in PLAN["lines"] if line["id"] == line_id)
+    alias = line["primary_meter"]
+    region = line.get("meter_region", PLAN["region"])
+    records = copy.deepcopy(RECORDS)
+    regional_rows = [r for r in records if _matches_meter(r, line["meter"], region)]
+    alias_rows = [
+        r for r in records if _matches_meter(r, alias, alias["armRegionName"])
+    ]
+    assert regional_rows and alias_rows
+    if failure == "missing":
+        records = [r for r in records if r not in alias_rows]
+    elif failure == "wrong-id":
+        for r in alias_rows:
+            r["meterId"] = "different-meter"
+    elif failure == "agreed-wrong-id":
+        for r in [*regional_rows, *alias_rows]:
+            r["meterId"] = "different-meter"
+    elif failure == "not-primary":
+        for r in alias_rows:
+            r["isPrimaryMeterRegion"] = False
+    elif failure == "different-tier":
+        for r in alias_rows:
+            r["retailPrice"] = float(r["retailPrice"]) + 0.00001
+
+    report, _, total = _run(price_records=records)
+    assert not report.passed
+    assert total is None
+    assert any(line_id in refusal for refusal in report.refusals)
 
 
 def test_records_from_an_unrelated_service_never_price_a_line():
@@ -422,13 +590,32 @@ def test_fetch_reads_only_the_retail_prices_api_and_follows_pages():
         return {"Items": [{"n": 1}], "NextPageLink": pf.RETAIL_PRICES_URL + "?page=2"}
 
     records = pf.fetch_price_records(fetch, PLAN)
-    services = {line["meter"]["serviceName"] for line in PLAN["lines"]}
-    assert len(records) == 2 * len(services)
+    scopes = {
+        (line["meter"]["serviceName"], line.get("meter_region", PLAN["region"]))
+        for line in PLAN["lines"]
+    }
+    scopes.update(
+        (line["primary_meter"]["serviceName"], line["primary_meter"]["armRegionName"])
+        for line in PLAN["lines"]
+        if line.get("primary_meter")
+    )
+    assert len(records) == 2 * len(scopes)
     assert all(u.startswith(pf.RETAIL_PRICES_URL) for u in urls)
     first = [u for u in urls if "page=2" not in u]
+    filters = [
+        urllib.parse.parse_qs(urllib.parse.urlsplit(u).query).get("$filter", [""])[0]
+        for u in first
+    ]
+    assert all("currencyCode=USD" in u and "Consumption" in u for u in first)
     assert all(
-        "currencyCode=USD" in u and "eastus2" in u and "Consumption" in u for u in first
+        any(
+            f"serviceName eq '{service}'" in f and f"armRegionName eq '{region}'" in f
+            for f in filters
+        )
+        for service, region in scopes
     )
+    assert any("armRegionName eq ''" in f for f in filters)
+    assert any("armRegionName eq 'Global'" in f for f in filters)
 
 
 @pytest.mark.parametrize(
@@ -558,9 +745,16 @@ def test_pagination_accepts_the_apis_port_443_links_and_refuses_lookalikes():
             "NextPageLink": "https://prices.azure.com:443/api/retail/prices?$skip=100",
         }
 
-    assert len(pf.fetch_price_records(fetch, PLAN)) == 2 * len(
-        {line["meter"]["serviceName"] for line in PLAN["lines"]}
+    scopes = {
+        (line["meter"]["serviceName"], line.get("meter_region", PLAN["region"]))
+        for line in PLAN["lines"]
+    }
+    scopes.update(
+        (line["primary_meter"]["serviceName"], line["primary_meter"]["armRegionName"])
+        for line in PLAN["lines"]
+        if line.get("primary_meter")
     )
+    assert len(pf.fetch_price_records(fetch, PLAN)) == 2 * len(scopes)
 
     def lookalike(url):
         return {

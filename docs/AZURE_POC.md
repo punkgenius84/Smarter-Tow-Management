@@ -36,7 +36,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 | PITR drill: a second B1ms for up to 6 h/day | Standard_B1ms | $2.75 | Not covered |
 | **Total worst case** | | **≈ $51.03** | Expected actual with free benefits: a few dollars |
 
-\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. **These are planning estimates only** (researched 2026-12-02, mostly from third parties because Microsoft's pricing pages render prices client-side; Log Analytics and ACR were corrected on 2026-12-04 from the East US 2 Retail Prices API figures in the owner's handoff, PR #71). **The preflight never uses them.** It prices every line from Microsoft's public [Retail Prices API](https://prices.azure.com/api/retail/prices), fetched read-only on the operator's machine. It only ever talks to `https://prices.azure.com/api/retail/prices` (checked on the parsed URL: https, exact host, port 443, exact path, no userinfo), follows no redirects, and refuses any page link or response from anywhere else. Each line names its exact price record: service, product, SKU, meter and unit of measure. The record must also be in USD, in `eastus2`, pay-as-you-go (`Consumption`), in effect today, the primary meter region, and a single meter ID. Anything else is a refusal; there's no way to type in a price. Tiered meters use their highest tier, so a free first tier can't understate the worst case. It then refuses if the worst case at those prices exceeds **50% of the remaining credit** ($100 at $200).
+\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. **These are planning estimates only** (researched 2026-12-02, mostly from third parties because Microsoft's pricing pages render prices client-side; Log Analytics and ACR planning prices were corrected on 2026-12-04 from the owner's handoff, PR #71. Exact meter identities were reconciled against the public API on 2026-12-05). **The preflight never uses them.** It prices every line from Microsoft's public [Retail Prices API](https://prices.azure.com/api/retail/prices), fetched read-only on the operator's machine. It only ever talks to `https://prices.azure.com/api/retail/prices` (checked on the parsed URL: https, exact host, port 443, exact path, no userinfo), follows no redirects, and refuses any page link or response from anywhere else. Each line names its exact price record: service, product, SKU, meter and unit of measure. Records must be USD, pay-as-you-go (`Consumption`), effective today, and in the line's declared meter region (East US 2 by default; Private DNS uses the global record whose region field is blank). Ordinary lines require a primary record. ACR Basic, ACR Tasks and Key Vault Operations explicitly name their East US 2 secondary identity and canonical Global primary identity; preflight requires the exact records, primary/secondary flags, a shared meter ID and the same complete tier-price curve, then uses the canonical primary price. Any missing or changed evidence is a refusal; there is no manual price override. Tiered meters use their highest tier, so a free first tier can't understate the worst case. It then refuses if the worst case at those prices exceeds **50% of the remaining credit** ($100 at $200).
 
 **Why this can't charge the card:** a free account's spending limit is on by default and equals the credit. When the credit is used up, Azure disables the subscription instead of billing. The preflight refuses unless the spending limit reads `On`. **Never remove the spending limit or upgrade to pay-as-you-go for this PoC.** That's the owner's decision alone, and it's out of scope.
 
@@ -48,14 +48,14 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
   - all needed resource providers are registered;
   - the region is `eastus2`;
   - the teardown date is at least 2 days before the credit expires;
-  - **every line is priced from an exactly matching Retail Prices API record** (identity, USD, `eastus2`, pay-as-you-go, unit, effective date, single meter), and the worst case at those prices is at most 50% of the remaining credit;
+  - **every line is priced from exactly matching Retail Prices API records** (identity, USD, Consumption type, unit, current effective date, and primary status in its declared meter region; explicit aliases also require the declared shared meter ID and identical full tier curve), and the worst case at those prices is at most 50% of the remaining credit;
   - a person confirms they checked the portal today (`--confirm-portal-checked`);
-  - the what-if preview contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the PoC resource group;
-  - the parameters file has no password and no broad ingress range.
+  - the what-if preview explicitly reports `Succeeded`, contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the exact expected subscription and PoC resource group;
+  - the parameters file has no password, uses a valid lowercase suffix and non-zero operator UUID, names a real budget-contact address, and restricts ingress to globally routable IPv4 host addresses (/32).
 - The template allows only `eastus2`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
 - The web app gets only the runtime database credential. The migrator and admin credentials exist only in the jobs that need them (ADR-0007).
 - `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags. It then purges the soft-deleted Key Vault. That vault is found by its exact resource-group path or its expected name, not by tags, which a deleted-vault record may not carry. If Azure's answer can't be read, it reports "not confirmed" rather than success.
-- `infra/azure-poc/tests/` checks all of the above: 87 tests locally, plus checks on the compiled template in CI.
+- `infra/azure-poc/tests/` covers these refusal paths; CI runs the preflight and teardown suites and checks the compiled template.
 
 **Procedural (the operator follows these; code can't enforce them):**
 - Synthetic data only. No real customer, company, phone, address, plate or VIN.
@@ -68,7 +68,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 
 | Item | Local (done) | CI (on the PR) | Needs the Azure subscription |
 | --- | --- | --- | --- |
-| Preflight and teardown logic, refusal paths | ✅ 87 tests | ✅ | Real `az` output shapes and Retail Prices meter identities (first real run) |
+| Preflight and teardown logic, refusal paths | Not run in this review | ✅ [47584106420](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47584106420) (138 tests) | Real `az` output shapes and Retail Prices meter identities (next live run) |
 | Template source guardrails | ✅ | ✅ | — |
 | Bicep compiles; lint; compiled-template guardrails | ❌ (no Bicep CLI here) | ✅ `az bicep build` | `what-if` against the subscription |
 | Image, release contract, smoke test | ✅ (#59 rehearsal) | ✅ container job | P1–P5 |
@@ -84,8 +84,9 @@ The operator is the owner, or someone the owner names, signed in with an account
 ```bash
 cd Smarter-Tow-Management   # a clean checkout of the reviewed commit
 cp infra/azure-poc/poc.parameters.example.json infra/azure-poc/poc.parameters.json
-# Edit: suffix (3-8 lowercase letters/digits), your public IP as /32, your Entra object ID
-#   (az ad signed-in-user show --query id -o tsv), budget email, budgetStartDate 2026-12-01.
+# Edit: unique lowercase 3-8 character suffix; your globally routable public IPv4 as /32
+#   (not the sample documentation IP); your Entra object ID (az ad signed-in-user show --query id -o tsv);
+#   a real budget contact email (not an example/test address); budgetStartDate 2026-12-01.
 # poc.parameters.json is gitignored. It must not contain the password.
 ```
 

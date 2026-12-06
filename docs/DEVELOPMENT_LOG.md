@@ -244,3 +244,13 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - **PR #75** merged as `3dd4ec074fd241bda2b0ba1a4531a3dddbed6b7d`, marking the PR #74 coordination task complete and refreshing its status record.
 - **Post-merge CI:** [47563944399](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47563944399) passed all four jobs.
 - This documentation follow-up made no product-code, Azure, deployment, provider-selection, or spending changes. The next checkpoint remains the owner's same-day portal check and read-only preflight steps 0–2.
+
+
+## 2026-12-05 — Azure preflight meter reconciliation reviewed
+
+- PR [#77](https://github.com/punkgenius84/Smarter-Tow-Management/pull/77) corrects the PostgreSQL storage and Private DNS identities and declares exact secondary-to-primary aliases for ACR Basic, ACR Tasks and Key Vault Operations. The existing Log Analytics ingestion price remains $2.76/GB, distinct from the $2.30/GB Data Analyzed meter. The documented 27-day worst-case total remains about $51.03.
+- Meter matching remains fail-closed. Ordinary lines require exact primary records; declared aliases require exact identities, explicit primary/secondary flags, the same plan-declared meter ID and complete tier curve. The preflight still uses the canonical primary price. What-if must report explicit `Succeeded` and every change must fall under the exact subscription and PoC resource group.
+- The first CI attempt exposed test fixture mutation and stale assertions; those were corrected. Implementation head `b782430` passed exact-head CI run [47584106420](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47584106420): all four jobs passed, including Ruff and 138 Azure preflight/teardown tests. This coordination-document update is included in the PR and runs through CI again.
+- The owner's initial Cloud Shell attempt stopped before what-if because `STM_POC_PG_ADMIN_PASSWORD` was unset; no resources were created. Separate read-only provider-state queries found required namespaces unregistered; no registration was performed.
+- Local tests were not run in this workspace. No Azure action, deployment, or spend was performed.
+- After PR #77 merges, the owner should rerun the read-only preflight from reviewed main with the temporary password supplied through the environment and `--save-prices`. It may still refuse on provider registration; no registration or create/deploy action is authorized by this PR.
