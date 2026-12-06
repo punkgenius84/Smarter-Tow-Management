@@ -279,6 +279,10 @@ def test_portal_confirmation_is_required():
         ),
         ({"expires": dt.date(2026, 12, 2)}, "already expired"),
         ({"remaining": 0.0}, "positive amount"),
+        ({"remaining": float("nan")}, "finite positive amount"),
+        ({"remaining": float("inf")}, "finite positive amount"),
+        ({"remaining": float("-inf")}, "finite positive amount"),
+        ({"remaining": True}, "finite positive amount"),
         ({"remaining": 60.0}, "exceeds the safety ceiling"),
         ({"teardown_by": dt.date(2026, 12, 3)}, "must be in the future"),
     ],
@@ -286,6 +290,28 @@ def test_portal_confirmation_is_required():
 def test_credit_and_dates_refuse(overrides, expected):
     report, _, _ = _run(**overrides)
     assert any(expected in r for r in report.refusals), report.refusals
+
+
+@pytest.mark.parametrize(
+    "fraction",
+    [float("nan"), float("inf"), float("-inf"), -0.1, 0.0, 1.01, True],
+)
+def test_invalid_credit_safety_fraction_refuses(fraction):
+    plan = copy.deepcopy(PLAN)
+    plan["max_credit_fraction"] = fraction
+    report, _, total = _run(plan=plan)
+    assert not report.passed
+    assert total is None
+    assert any("max_credit_fraction" in refusal for refusal in report.refusals)
+
+
+def test_non_finite_worst_case_cost_refuses():
+    plan = copy.deepcopy(PLAN)
+    plan["lines"][0]["quantity_per_day"] = float("nan")
+    report, _, total = _run(plan=plan)
+    assert not report.passed
+    assert total is None
+    assert any("Worst-case cost is not a finite" in refusal for refusal in report.refusals)
 
 
 @pytest.mark.parametrize(
