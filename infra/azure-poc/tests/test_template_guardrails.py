@@ -265,6 +265,8 @@ def test_compiled_template_has_only_reviewed_types_and_no_marketplace_plans():
 def test_compiled_template_skus_and_settings():
     by_type = {}
     for r in _walk(_compiled()):
+        if r.get("existing"):  # Phase 2's read-only references to Phase 1 resources
+            continue
         by_type.setdefault(r["type"].lower(), []).append(r)
     (pg,) = by_type["microsoft.dbforpostgresql/flexibleservers"]
     assert pg["sku"] == {"name": "Standard_B1ms", "tier": "Burstable"}
@@ -281,6 +283,21 @@ def test_compiled_template_skus_and_settings():
     assert ingress["allowInsecure"] is False
     assert "ipSecurityRestrictions" in json.dumps(ingress)
     assert api["properties"]["template"]["scale"]["maxReplicas"] <= 1
+
+
+def test_compiled_phase2_deployment_only_creates_the_app_and_jobs():
+    deployments = [
+        r
+        for r in _walk(_compiled())
+        if r["type"].lower() == "microsoft.resources/deployments"
+    ]
+    (apps,) = [d for d in deployments if d.get("name") == "stm-poc-apps"]
+    assert "not(" not in json.dumps(apps.get("condition", ""))  # deployApps itself
+    nested = apps["properties"]["template"]
+    deployable = {r["type"].lower() for r in _walk(nested) if not r.get("existing")}
+    assert deployable == {"microsoft.app/containerapps", "microsoft.app/jobs"}
+    (poc,) = [d for d in deployments if d.get("name") == "stm-poc-resources"]
+    assert "not(" in json.dumps(poc.get("condition", ""))  # only when not deployApps
 
 
 def test_compiled_template_secure_password_has_no_default_and_no_open_ranges():
