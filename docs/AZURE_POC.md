@@ -47,7 +47,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 **Enforced in code:**
 - `preflight.py` refuses unless all of these hold:
   - the subscription is Enabled, on a free-trial offer (`quotaId` starts with `FreeTrial`) and its spending limit is `On`;
-  - all needed resource providers are registered;
+  - all eight resource providers the template uses are registered (App, Consumption, ContainerRegistry, DBforPostgreSQL, KeyVault, ManagedIdentity, Network, OperationalInsights; a test ties this list to the template's resource types);
   - the region is `centralus`;
   - `az postgres flexible-server list-skus` shows the subscription is **not restricted** in that region and offers PostgreSQL 16 and Burstable `Standard_B1ms` (what-if does not check regional offer restrictions);
   - the teardown date is at least 2 days before the credit expires;
@@ -175,7 +175,7 @@ Stop, leave things as they are, and report to the owner if any of these happens:
 
 1. P1: role ownership changes as a non-superuser admin on Azure PostgreSQL 16.
 2. Whether Container Apps can resolve Key Vault references with the vault's public endpoint left open (RBAC-only). Restricting the vault's network is a follow-up once P2 works.
-3. Whether Cost Management budgets can be created on a free-trial subscription. If step 3 fails only on the budget, the owner decides whether to continue; the spending limit still protects the card.
+3. Whether Cost Management budgets can be created on a free-trial subscription. Microsoft lists Free Trial (`FreeTrial_2014-09-01`) as a supported Cost Management offer and doesn't exclude budgets for it, so a failure is unlikely. If step 3 still fails only on the budget, ARM keeps the other resources; the owner decides whether to continue, and the spending limit still protects the card.
 4. P8: whether the ingress proxy addresses fall inside the apps subnet.
 5. Free-trial quotas (for example, a regional vCPU limit) for a Consumption environment.
 6. Whether the ten price-meter identities in `cost-plan.json` are exact. **Answered 2026-12-06:** the owner's live preflight from `625be3f` priced every line from exact live records with the planned meter IDs. Every future run still re-checks them and refuses on any change.
