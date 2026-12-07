@@ -106,20 +106,14 @@ STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscrip
   --teardown-by 2026-12-29 --save-prices poc-prices-$(date +%F).json \
   --confirm-portal-checked
 ```
-**Never `export` the password.** `PGPW` stays an unexported shell variable. The `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python …` prefix puts it only in the preflight's own environment, and the preflight strips it from every child process it starts, `az` and `git` alike (a test enforces that every `subprocess.run` passes the scrubbed environment; the what-if gets the password through a 0600 temp file). `printf` is a shell builtin, so writing the temp parameters file starts no process. Run `unset PGPW` when finished.
+**Never `export` the password.** `PGPW` stays an unexported shell variable. The `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python …` prefix puts it only in the preflight's own environment, and the preflight strips it from every child process it starts, `az` and `git` alike (a test enforces that every `subprocess.run` passes the scrubbed environment; the what-if gets the password through a 0600 temp file). The create step (`deploy.sh`) prompts for the password itself. Run `unset PGPW` after the preflight.
 
 **Deployment names are unique and never reused:** `stm-poc-phase<N>-centralus-<suffix>`. The preflight refuses any other name, and any name that already exists in the subscription's deployment history (read-only `az deployment sub list`).
 Send the printed plan and worst-case draw to the owner. **Stop unless it says `PREFLIGHT PASSED`** and the owner says go.
 
-**Step 3. Phase 1 deploy (core infrastructure, no apps).**
+**Step 3. Phase 1 deploy (core infrastructure, no apps).** Done on 2026-12-07 as `stm-poc-phase1-centralus-a83b6f`. For a new suffix, after a passing Phase 1 preflight and the owner's go:
 ```bash
-umask 077; secret=$(mktemp)   # keeps the password off the command line and out of history
-printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$PGPW" > "$secret"
-az deployment sub create --subscription <id> --location centralus --name stm-poc-phase1-centralus-<suffix> \
-  --template-file infra/azure-poc/main.bicep \
-  --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \
-  --parameters deployApps=false
-rm -f "$secret"
+bash infra/azure-poc/deploy.sh 1 <suffix>
 ```
 
 **Step 4. Secrets** (Key Vault only). Never put a credential in a file in the repo, a command argument, shell history, logs, an issue, a PR or chat. The PostgreSQL admin password is the **existing** one the owner set at Phase 1; the owner types it at the prompt. Never invent or reuse a password for it. If it's lost, stop: resetting it is an Azure change that needs separate approval.
@@ -160,15 +154,16 @@ On top of the Phase 1 checks, it refuses unless all of these hold:
 
 Any `Modify`, `Delete` or `Unsupported`, any extra or missing create, a create outside Central US or outside `stm-poc-<suffix>-rg`, or a reused deployment name is a refusal. Azure sometimes reports `Modify` noise on existing resources; if so, stop and get it reviewed. Don't edit the guard to get past it. Send the output to the owner, and only after their explicit go:
 ```bash
-umask 077; secret=$(mktemp)
-printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$PGPW" > "$secret"
-az deployment sub create --subscription <id> --location centralus --name stm-poc-phase2-centralus-<suffix> \
-  --template-file infra/azure-poc/main.bicep \
-  --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \
-  --parameters deployApps=true imageTag="$TAG"
-rm -f "$secret"
+bash infra/azure-poc/deploy.sh 2 <suffix> "$TAG"
 ```
-If it fails, don't rerun it under the same name: stop and report the error.
+`deploy.sh`:
+- runs with `set -euo pipefail` and exits non-zero if `az deployment sub create` fails;
+- refuses bad arguments and an empty password before any Azure call;
+- unsets any inherited `STM_POC_PG_ADMIN_PASSWORD` and prompts into an unexported variable;
+- JSON-encodes the password through stdin into a 0600 temp parameters file, so quotes or backslashes can't break it, and a `trap` removes that file on every exit;
+- uses the same deployment name, region and `deployApps`/`imageTag` values the preflight checked.
+
+`tests/test_deploy_script.py` runs it against a fake `az`. If it fails, don't rerun it under the same name: stop and report the error.
 
 **Step 7. Database roles and schema.**
 ```bash
