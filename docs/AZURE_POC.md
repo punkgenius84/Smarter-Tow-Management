@@ -1,6 +1,6 @@
 # Azure Proof of Concept (free trial, synthetic data only)
 
-- **Status:** Prepared, **not deployed**. Nothing exists in Azure. This document, `infra/azure-poc/` and its tests are the plan. They are reviewed in a PR before anyone runs them.
+- **Status (2026-12-07):** **Nothing deployed.** The first Phase 1 attempt in East US 2 failed on PostgreSQL (region restricted for this subscription) and left a partial, empty resource group, `stm-poc-wmxs6y-rg`. With the owner's approval, it was deleted in the owner's Cloud Shell on 2026-12-07: `teardown.py --execute` deleted the group and purged Key Vault `stmpocwmxs6ykv`, and `--verify-gone` reported both gone. The Central US redeploy uses a **new suffix**, because the deleted Log Analytics workspace stays soft-deleted for up to 14 days. This document, `infra/azure-poc/` and its tests are the plan; they are reviewed in a PR before anyone runs them.
 - **Approval:** The owner approved using the Azure free trial for a bounded PoC (relayed on issue #57, 2026-12-02). Portal evidence: **US$200.00 credit remaining, expiring 31 December 2026**. Running any create/deploy step still needs the owner's go-ahead on the exact plan below. The plan, cost and stop rules here are what they approve.
 - **Not production.** Single zone, no HA, 7-day PITR, no custom domain, ingress limited to the operator's IP. It proves our release contract and runbooks on real Azure; it doesn't meet ADR-0009 and isn't Phase 1. Don't claim redundancy, backups, RPO/RTO or uptime from it.
 - **Related:** `HOSTING_COMPARISON.md` §5, `DEPLOYMENT.md`, `operations/RUNBOOKS.md`, ADR-0009.
@@ -20,7 +20,9 @@
 
 Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosting (same-origin routing needs a front door or a proxy container, which is follow-up work), email, payments, custom domain, real data.
 
-## 2. Resource plan (region `eastus2`)
+## 2. Resource plan (region `centralus`)
+
+> **Region moved 2026-12-06.** The first Phase 1 deploy in `eastus2` failed only on PostgreSQL: `az postgres flexible-server list-skus` showed this free-trial subscription is restricted from provisioning Flexible Server in East US 2 (also East US and West US 2). Central US and West US 3 were open; the owner chose Central US. The worst-case figures below were researched for East US 2; the preflight re-prices every line from live Central US records before any create.
 
 | Resource | SKU / size | Worst case over 27 days* | Free-account benefit |
 | --- | --- | --- | --- |
@@ -46,13 +48,14 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 - `preflight.py` refuses unless all of these hold:
   - the subscription is Enabled, on a free-trial offer (`quotaId` starts with `FreeTrial`) and its spending limit is `On`;
   - all needed resource providers are registered;
-  - the region is `eastus2`;
+  - the region is `centralus`;
+  - `az postgres flexible-server list-skus` shows the subscription is **not restricted** in that region and offers PostgreSQL 16 and Burstable `Standard_B1ms` (what-if does not check regional offer restrictions);
   - the teardown date is at least 2 days before the credit expires;
   - **every line is priced from exactly matching Retail Prices API records** (identity, USD, Consumption type, unit, current effective date, and primary status in its declared meter region; explicit aliases also require the declared shared meter ID and identical full tier curve), and the worst case at those prices is at most 50% of the remaining credit;
   - a person confirms they checked the portal today (`--confirm-portal-checked`);
   - the what-if preview explicitly reports `Succeeded`, contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the exact expected subscription and PoC resource group;
   - the parameters file has no password, uses a valid lowercase suffix and non-zero operator UUID, names a real budget-contact address, and restricts ingress to globally routable IPv4 host addresses (/32).
-- The template allows only `eastus2`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
+- The template allows only `centralus`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
 - The web app gets only the runtime database credential. The migrator and admin credentials exist only in the jobs that need them (ADR-0007).
 - `teardown.py` deletes nothing unless run with `--execute --confirm <exact group name>`. It refuses any group that isn't named `stm-poc-<suffix>-rg` with the PoC tags. It then purges the soft-deleted Key Vault. That vault is found by its exact resource-group path or its expected name, not by tags, which a deleted-vault record may not carry. If Azure's answer can't be read, it reports "not confirmed" rather than success.
 - `infra/azure-poc/tests/` covers these refusal paths; CI runs the preflight and teardown suites and checks the compiled template.
@@ -105,7 +108,7 @@ Send the printed plan and worst-case draw to the owner. **Stop unless it says `P
 ```bash
 umask 077; secret=$(mktemp)   # keeps the password off the command line and out of history
 printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$STM_POC_PG_ADMIN_PASSWORD" > "$secret"
-az deployment sub create --subscription <id> --location eastus2 --name stm-poc-phase1 \
+az deployment sub create --subscription <id> --location centralus --name stm-poc-phase1 \
   --template-file infra/azure-poc/main.bicep \
   --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \
   --parameters deployApps=false
@@ -175,4 +178,4 @@ Stop, leave things as they are, and report to the owner if any of these happens:
 3. Whether Cost Management budgets can be created on a free-trial subscription. If step 3 fails only on the budget, the owner decides whether to continue; the spending limit still protects the card.
 4. P8: whether the ingress proxy addresses fall inside the apps subnet.
 5. Free-trial quotas (for example, a regional vCPU limit) for a Consumption environment.
-6. Whether the ten price-meter identities in `cost-plan.json` are exact. They were written without access to the Retail Prices API, so they're **unconfirmed**. The first preflight run either prices every line or refuses with the candidates to fix.
+6. Whether the ten price-meter identities in `cost-plan.json` are exact. **Answered 2026-12-06:** the owner's live preflight from `625be3f` priced every line from exact live records with the planned meter IDs. Every future run still re-checks them and refuses on any change.

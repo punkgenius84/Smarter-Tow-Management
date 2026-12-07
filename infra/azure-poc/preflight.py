@@ -52,7 +52,11 @@ HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "main.bicep"
 COST_PLAN = HERE / "cost-plan.json"
 
-ALLOWED_REGIONS = frozenset({"eastus2"})
+ALLOWED_REGIONS = frozenset({"centralus"})
+# Must match the PostgreSQL server literals in modules/poc.bicep.
+POSTGRES_VERSION = "16"
+POSTGRES_EDITION = "Burstable"
+POSTGRES_SKU = "Standard_B1ms"
 REQUIRED_PROVIDERS = (
     "Microsoft.App",
     "Microsoft.ContainerRegistry",
@@ -561,6 +565,96 @@ def check_providers(run: Runner, subscription: str, report: Report) -> None:
             )
 
 
+def check_postgres_capability(
+    run: Runner, subscription: str, region: str, report: Report
+) -> None:
+    """Refuse unless this subscription may create the planned server in the region.
+
+    what-if does not check regional offer restrictions; a free trial can be blocked from
+    PostgreSQL Flexible Server in a region even though the preview succeeds.
+    """
+    try:
+        raw = run(
+            [
+                "postgres",
+                "flexible-server",
+                "list-skus",
+                "--location",
+                region,
+                "--subscription",
+                subscription,
+                "-o",
+                "json",
+            ]
+        )
+        capabilities = json.loads(raw)
+    except AZ_ERRORS:
+        report.refuse(
+            f"Can't read PostgreSQL Flexible Server capabilities for {region}; refusing."
+        )
+        return
+    if not isinstance(capabilities, list) or not capabilities:
+        report.refuse(
+            f"No PostgreSQL Flexible Server capabilities returned for {region}."
+        )
+        return
+    versions, skus, reasons, top_reasons = set(), set(), [], []
+    for capability in capabilities:
+        if not isinstance(capability, dict):
+            continue
+        reason = capability.get("reason")
+        if reason:
+            top_reasons.append(str(reason))
+        # A version, edition or SKU counts as offered only if its own entry carries no
+        # restriction reason; a non-empty nested reason is a restriction too.
+        for version in capability.get("supportedServerVersions") or []:
+            if isinstance(version, dict) and isinstance(version.get("name"), str):
+                if version.get("reason"):
+                    reasons.append(f"version {version['name']}: {version['reason']}")
+                else:
+                    versions.add(version["name"])
+        for edition in capability.get("supportedServerEditions") or []:
+            if not isinstance(edition, dict) or edition.get("name") != POSTGRES_EDITION:
+                continue
+            if edition.get("reason"):
+                reasons.append(f"{POSTGRES_EDITION} edition: {edition['reason']}")
+                continue
+            for sku in edition.get("supportedServerSkus") or []:
+                if isinstance(sku, dict) and isinstance(sku.get("name"), str):
+                    if sku.get("reason"):
+                        reasons.append(f"SKU {sku['name']}: {sku['reason']}")
+                    else:
+                        skus.add(sku["name"])
+    if top_reasons:
+        report.refuse(
+            f"PostgreSQL Flexible Server is restricted for this subscription in {region}: "
+            f"{top_reasons[0]}"
+        )
+        return
+    wanted = (
+        f"version {POSTGRES_VERSION}:",
+        f"{POSTGRES_EDITION} edition:",
+        f"SKU {POSTGRES_SKU}:",
+    )
+    for reason in reasons:
+        if reason.startswith(wanted):
+            report.refuse(
+                f"PostgreSQL {reason.split(':', 1)[0]} is restricted for this subscription "
+                f"in {region}: {reason.split(':', 1)[1].strip()}"
+            )
+            return
+    if POSTGRES_VERSION not in versions:
+        report.refuse(
+            f"PostgreSQL version {POSTGRES_VERSION} is not offered to this subscription "
+            f"in {region}."
+        )
+    if POSTGRES_SKU not in skus:
+        report.refuse(
+            f"PostgreSQL {POSTGRES_EDITION} {POSTGRES_SKU} is not offered to this "
+            f"subscription in {region}."
+        )
+
+
 def check_credit(
     plan: dict,
     prices: dict[str, float] | None,
@@ -859,6 +953,7 @@ def preflight(
     check_parameters(parameters, region, report)
     check_subscription(run, subscription, report)
     check_providers(run, subscription, report)
+    check_postgres_capability(run, subscription, region, report)
     prices, evidence = prices_from_records(plan, price_records, today, report)
     report.notes.extend(f"price {line}" for line in evidence)
     total = check_credit(plan, prices, remaining, expires, teardown_by, today, report)
@@ -881,7 +976,7 @@ def main(
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--subscription", required=True)
-    parser.add_argument("--region", default="eastus2")
+    parser.add_argument("--region", default="centralus")
     parser.add_argument("--parameters", required=True, type=Path)
     parser.add_argument("--credit-remaining", required=True, type=float)
     parser.add_argument("--credit-expires", required=True, type=_date)

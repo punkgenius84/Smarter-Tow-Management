@@ -55,7 +55,7 @@ def _record(line, **changes):
     primary = line.get("primary_meter")
     record = {
         "currencyCode": "USD",
-        "armRegionName": line.get("meter_region", "eastus2"),
+        "armRegionName": line.get("meter_region", "centralus"),
         "type": "Consumption",
         "isPrimaryMeterRegion": primary is None,
         "serviceName": meter["serviceName"],
@@ -125,7 +125,7 @@ RECORDS = _plan_records()
 def _records(line_id, **changes):
     """RECORDS with a line and its declared primary record replaced."""
     target = next(line for line in PLAN["lines"] if line["id"] == line_id)
-    region = target.get("meter_region", "eastus2")
+    region = target.get("meter_region", "centralus")
     keep = [
         r
         for r in RECORDS
@@ -169,6 +169,28 @@ GOOD_WHAT_IF = {
 }
 
 
+def _pg_capabilities(
+    *, reason=None, versions=("15", "16", "17"), skus=("Standard_B1ms", "Standard_B2s")
+):
+    return [
+        {
+            "name": "FlexibleServerCapabilities",
+            "reason": reason,
+            "supportedServerVersions": [{"name": v} for v in versions],
+            "supportedServerEditions": [
+                {
+                    "name": "Burstable",
+                    "supportedServerSkus": [{"name": sku} for sku in skus],
+                },
+                {
+                    "name": "GeneralPurpose",
+                    "supportedServerSkus": [{"name": "Standard_D2ds_v5"}],
+                },
+            ],
+        }
+    ]
+
+
 class FakeAz:
     def __init__(
         self,
@@ -177,9 +199,13 @@ class FakeAz:
         limit="On",
         state="Enabled",
         providers=None,
+        pg_capabilities=None,
     ):
         self.quota, self.limit, self.state = quota, limit, state
         self.providers = providers or {}
+        self.pg_capabilities = (
+            pg_capabilities if pg_capabilities is not None else _pg_capabilities()
+        )
         self.calls = []
 
     def __call__(self, args):
@@ -197,6 +223,10 @@ class FakeAz:
             )
         if args[:2] == ["provider", "show"]:
             return self.providers.get(args[3], "Registered") + "\n"
+        if args[:3] == ["postgres", "flexible-server", "list-skus"]:
+            if isinstance(self.pg_capabilities, Exception):
+                raise self.pg_capabilities
+            return json.dumps(self.pg_capabilities)
         raise AssertionError(f"unexpected az call {args}")
 
 
@@ -204,7 +234,7 @@ def _run(fake=None, **overrides):
     kwargs = {
         "run": fake or FakeAz(),
         "subscription": SUB,
-        "region": "eastus2",
+        "region": "centralus",
         "parameters": PARAMS,
         "remaining": 200.0,
         "expires": EXPIRES,
@@ -234,8 +264,14 @@ def test_preflight_makes_only_read_only_az_calls():
     fake = FakeAz()
     _run(fake)
     verbs = {tuple(call[:2]) for call in fake.calls}
-    assert verbs <= {("account", "show"), ("rest", "--method"), ("provider", "show")}
+    assert verbs <= {
+        ("account", "show"),
+        ("rest", "--method"),
+        ("provider", "show"),
+        ("postgres", "flexible-server"),
+    }
     assert all(call[2] == "get" for call in fake.calls if call[0] == "rest")
+    assert all(call[2] == "list-skus" for call in fake.calls if call[0] == "postgres")
 
 
 @pytest.mark.parametrize(
@@ -459,7 +495,7 @@ def test_only_the_reviewed_region_is_allowed():
         ([], "No Retail Prices records"),
         (
             _records("pg-compute", _remove=True),
-            "No exact USD pay-as-you-go eastus2 price record for 'pg-compute'",
+            "No exact USD pay-as-you-go centralus price record for 'pg-compute'",
         ),
         (_records("pg-compute", skuName="B2S"), "for 'pg-compute'"),
         (_records("pg-compute", meterName="B1MS Reserved"), "for 'pg-compute'"),
@@ -654,7 +690,7 @@ def test_what_if_never_puts_the_password_on_the_command_line(tmp_path):
 
     params = tmp_path / "p.json"
     params.write_text(json.dumps(PARAMS))
-    pf.run_what_if(fake, SUB, "eastus2", params, "s3cret-password-value")
+    pf.run_what_if(fake, SUB, "centralus", params, "s3cret-password-value")
     assert "s3cret-password-value" not in " ".join(seen["args"])
     assert seen["mode"] == 0o600
     assert (
@@ -795,3 +831,112 @@ def test_a_response_from_another_url_is_refused(monkeypatch):
     monkeypatch.setattr(pf._OPENER, "open", lambda url, timeout: FakeResponse())
     with pytest.raises(ValueError):
         pf.http_fetch(pf.RETAIL_PRICES_URL)
+
+
+def test_postgres_capability_available_passes():
+    fake = FakeAz()
+    report, _, _ = _run(fake)
+    assert report.passed, report.refusals
+    call = next(
+        c for c in fake.calls if c[:3] == ["postgres", "flexible-server", "list-skus"]
+    )
+    assert call[call.index("--location") + 1] == "centralus"
+    assert call[call.index("--subscription") + 1] == SUB
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "expected"),
+    [
+        (
+            _pg_capabilities(
+                reason="Subscriptions are restricted from provisioning in this region.",
+                versions=(),
+                skus=(),
+            ),
+            "restricted for this subscription",
+        ),
+        (_pg_capabilities(versions=("15", "17")), "version 16 is not offered"),
+        (_pg_capabilities(skus=("Standard_B2s",)), "Standard_B1ms is not offered"),
+        ([], "No PostgreSQL Flexible Server capabilities"),
+        ({"unexpected": "shape"}, "No PostgreSQL Flexible Server capabilities"),
+        (RuntimeError("az failed"), "Can't read PostgreSQL Flexible Server"),
+    ],
+)
+def test_postgres_capability_refusals(capabilities, expected):
+    report, _, _ = _run(FakeAz(pg_capabilities=capabilities))
+    assert not report.passed
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_b1ms_in_another_edition_does_not_count():
+    caps = _pg_capabilities(skus=("Standard_B2s",))
+    caps[0]["supportedServerEditions"][1]["supportedServerSkus"].append(
+        {"name": "Standard_B1ms"}
+    )
+    report, _, _ = _run(FakeAz(pg_capabilities=caps))
+    assert any("Standard_B1ms is not offered" in r for r in report.refusals)
+
+
+def test_postgres_constants_match_template():
+    module = (pf.HERE / "modules" / "poc.bicep").read_text()
+    assert f"version: '{pf.POSTGRES_VERSION}'" in module
+    assert f"tier: '{pf.POSTGRES_EDITION}'" in module
+    assert f"name: '{pf.POSTGRES_SKU}'" in module
+
+
+def _with_nested_reason(path, reason="Restricted for this subscription."):
+    caps = _pg_capabilities()
+    cap = caps[0]
+    if path == "version":
+        next(v for v in cap["supportedServerVersions"] if v["name"] == "16")[
+            "reason"
+        ] = reason
+    elif path == "edition":
+        cap["supportedServerEditions"][0]["reason"] = reason
+    elif path == "sku":
+        next(
+            s
+            for s in cap["supportedServerEditions"][0]["supportedServerSkus"]
+            if s["name"] == "Standard_B1ms"
+        )["reason"] = reason
+    return caps
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("version", "PostgreSQL version 16 is restricted"),
+        ("edition", "PostgreSQL Burstable edition is restricted"),
+        ("sku", "PostgreSQL SKU Standard_B1ms is restricted"),
+    ],
+)
+def test_nested_reason_on_requested_entry_refuses(path, expected):
+    report, _, _ = _run(FakeAz(pg_capabilities=_with_nested_reason(path)))
+    assert not report.passed
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_nested_reason_on_unrequested_entries_is_ignored():
+    caps = _pg_capabilities()
+    cap = caps[0]
+    next(v for v in cap["supportedServerVersions"] if v["name"] == "15")["reason"] = "x"
+    next(
+        s
+        for s in cap["supportedServerEditions"][0]["supportedServerSkus"]
+        if s["name"] == "Standard_B2s"
+    )["reason"] = "x"
+    cap["supportedServerEditions"][1]["reason"] = "x"
+    report, _, _ = _run(FakeAz(pg_capabilities=caps))
+    assert report.passed, report.refusals
+
+
+def test_null_nested_reasons_pass():
+    caps = _pg_capabilities()
+    for v in caps[0]["supportedServerVersions"]:
+        v["reason"] = None
+    for e in caps[0]["supportedServerEditions"]:
+        e["reason"] = None
+        for sku in e["supportedServerSkus"]:
+            sku["reason"] = None
+    report, _, _ = _run(FakeAz(pg_capabilities=caps))
+    assert report.passed, report.refusals
