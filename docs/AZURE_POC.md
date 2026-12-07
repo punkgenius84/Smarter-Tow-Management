@@ -98,21 +98,23 @@ cp infra/azure-poc/poc.parameters.example.json infra/azure-poc/poc.parameters.js
 
 **Step 2. Preflight (read-only).** It also fetches today's prices from the Retail Prices API and saves the exact records it used (`--save-prices`); keep that file with the PoC log. If a price record doesn't match a line exactly, the preflight refuses and lists the candidate records for that service. Report them so the line's meter identity can be fixed in a reviewed commit; never loosen the match locally.
 ```bash
-read -rs STM_POC_PG_ADMIN_PASSWORD && export STM_POC_PG_ADMIN_PASSWORD   # 16+ chars, generated
-python infra/azure-poc/preflight.py --subscription <id> \
+read -rs -p "PostgreSQL admin password: " PGPW; echo   # 16+ chars; unexported shell variable
+STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscription <id> \
   --parameters infra/azure-poc/poc.parameters.json \
   --deployment-name stm-poc-phase1-centralus-<suffix> \
   --credit-remaining <from portal> --credit-expires 2026-12-31 \
   --teardown-by 2026-12-29 --save-prices poc-prices-$(date +%F).json \
   --confirm-portal-checked
 ```
+**Never `export` the password.** `PGPW` stays an unexported shell variable. The `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python …` prefix puts it only in the preflight's own environment, and the preflight strips it from every `az` child process (the what-if gets it through a 0600 temp file). `printf` is a shell builtin, so writing the temp parameters file starts no process. Run `unset PGPW` when finished.
+
 **Deployment names are unique and never reused:** `stm-poc-phase<N>-centralus-<suffix>`. The preflight refuses any other name, and any name that already exists in the subscription's deployment history (read-only `az deployment sub list`).
 Send the printed plan and worst-case draw to the owner. **Stop unless it says `PREFLIGHT PASSED`** and the owner says go.
 
 **Step 3. Phase 1 deploy (core infrastructure, no apps).**
 ```bash
 umask 077; secret=$(mktemp)   # keeps the password off the command line and out of history
-printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$STM_POC_PG_ADMIN_PASSWORD" > "$secret"
+printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$PGPW" > "$secret"
 az deployment sub create --subscription <id> --location centralus --name stm-poc-phase1-centralus-<suffix> \
   --template-file infra/azure-poc/main.bicep \
   --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \
@@ -128,10 +130,10 @@ bash infra/azure-poc/put-secrets.sh <suffix>
 - runs with `set -euo pipefail`, so any failed `az keyvault secret set` stops it with a non-zero exit, and it never reports success after a partial write;
 - refuses an empty password before touching Azure, and reads `postgresHost` from the Phase 1 deployment outputs;
 - generates every other value (`secrets.token_urlsafe`);
-- URL-encodes the admin password through **stdin**, so it never appears in any process's arguments;
+- prompts for the admin password into an **unexported** shell variable (any inherited `STM_POC_PG_ADMIN_PASSWORD` is unset first), and URL-encodes it through **stdin**, so it never appears in any child process's arguments or environment;
 - passes each value to `az` through a 0600 temp file, which a `trap` removes on every exit, along with the sensitive variables.
 
-`tests/test_put_secrets.py` runs it against a fake `az` to check failure propagation, cleanup, and that the password never reaches any process's arguments. If it stops partway, rerun it after fixing the cause: each run sets all eight secrets again with fresh generated values. The Phase 2 preflight checks that all eight secrets exist, are enabled and haven't expired; it reads metadata only, never values.
+`tests/test_put_secrets.py` runs it against a fake `az` to check failure propagation, cleanup, and that the password reaches no child process's arguments or environment. If it stops partway, rerun it after fixing the cause: each run sets all eight secrets again with fresh generated values. The Phase 2 preflight checks that all eight secrets exist, are enabled and haven't expired; it reads metadata only, never values.
 
 **Step 5. Build the image in Azure** from the merged, reviewed commit. The build context is `git archive HEAD backend`, so only committed files can enter the image; an untracked file under `backend/app/` can't.
 ```bash
@@ -143,7 +145,8 @@ rm -rf "$ctx"
 
 **Step 6. Phase 2 deploy (apps and jobs).** Run from the same clean checkout that step 5 built (`TAG=$(git rev-parse --short HEAD)`). First run the Phase 2 preflight (read-only):
 ```bash
-python infra/azure-poc/preflight.py --subscription <id> --phase 2 --image-tag "$TAG" \
+read -rs -p "PostgreSQL admin password: " PGPW; echo   # if not already set in this shell
+STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscription <id> --phase 2 --image-tag "$TAG" \
   --deployment-name stm-poc-phase2-centralus-<suffix> \
   --parameters infra/azure-poc/poc.parameters.json \
   --credit-remaining <from portal> --credit-expires 2026-12-31 \
@@ -158,7 +161,7 @@ On top of the Phase 1 checks, it refuses unless all of these hold:
 Any `Modify`, `Delete` or `Unsupported`, any extra or missing create, a create outside Central US or outside `stm-poc-<suffix>-rg`, or a reused deployment name is a refusal. Azure sometimes reports `Modify` noise on existing resources; if so, stop and get it reviewed. Don't edit the guard to get past it. Send the output to the owner, and only after their explicit go:
 ```bash
 umask 077; secret=$(mktemp)
-printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$STM_POC_PG_ADMIN_PASSWORD" > "$secret"
+printf '{"parameters":{"postgresAdminPassword":{"value":"%s"}}}' "$PGPW" > "$secret"
 az deployment sub create --subscription <id> --location centralus --name stm-poc-phase2-centralus-<suffix> \
   --template-file infra/azure-poc/main.bicep \
   --parameters @infra/azure-poc/poc.parameters.json --parameters @"$secret" \

@@ -17,6 +17,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "put-secrets.sh"
 PASSWORD = "p@ss:w/rd#?&% existing-admin-1234"
 FAKE_AZ = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$AZ_LOG"
+env >> "$AZ_ENV_LOG"
 if [[ "$1 $2 $3" == "deployment sub show" ]]; then
   [[ -n "${AZ_FAIL_SHOW:-}" ]] && exit 1
   echo "stm-poc-abc123-pg.postgres.database.azure.com"; exit 0
@@ -47,24 +48,26 @@ def harness(tmp_path):
     py = bin_dir / "python3"
     py.write_text(
         '#!/usr/bin/env bash\nprintf \'python3 %s\\n\' "$*" >> "$AZ_LOG"\n'
+        'env >> "$AZ_ENV_LOG"\n'
         f'exec {shutil.which("python3")} "$@"\n'
     )
     py.chmod(py.stat().st_mode | stat.S_IEXEC)
     store = tmp_path / "store"
     store.mkdir()
 
-    def run(*args, password=PASSWORD, stdin="", **extra):
+    def run(*args, stdin=PASSWORD + "\n", inherited=PASSWORD, **extra):
         env = {
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "AZ_LOG": str(tmp_path / "argv.log"),
+            "AZ_ENV_LOG": str(tmp_path / "env.log"),
             "AZ_FILES": str(tmp_path / "files.log"),
             "AZ_STORE": str(store),
             **extra,
         }
         env.pop("STM_POC_PG_ADMIN_PASSWORD", None)
-        if password is not None:
-            env["STM_POC_PG_ADMIN_PASSWORD"] = password
+        if inherited is not None:  # simulate an operator who exported it anyway
+            env["STM_POC_PG_ADMIN_PASSWORD"] = inherited
         result = subprocess.run(
             ["bash", str(SCRIPT), *args],
             env=env,
@@ -74,7 +77,9 @@ def harness(tmp_path):
             check=False,
         )
         log = tmp_path / "argv.log"
+        env_log = tmp_path / "env.log"
         files = tmp_path / "files.log"
+        harness.child_env = env_log.read_text() if env_log.exists() else ""
         return (
             result,
             log.read_text() if log.exists() else "",
@@ -82,6 +87,8 @@ def harness(tmp_path):
             store,
         )
 
+    harness = run
+    harness.child_env = ""
     return run
 
 
@@ -104,6 +111,9 @@ def test_writes_all_secrets_without_password_on_argv(harness):
     assert urllib.parse.quote(PASSWORD, safe="") in admin_url
     assert PASSWORD not in argv  # never an argument to az or python3
     assert "python3 -c" in argv  # the python3 wrapper really was used
+    assert harness.child_env  # children ran and their environments were recorded
+    assert PASSWORD not in harness.child_env  # not in any child's environment either
+    assert "STM_POC_PG_ADMIN_PASSWORD" not in harness.child_env
     assert "--vault-name stmpocabc123kv" in argv
     assert temp_files and not any(Path(f).exists() for f in temp_files)
     assert PASSWORD not in result.stdout + result.stderr
@@ -128,7 +138,7 @@ def test_unreadable_phase1_output_writes_nothing(harness):
 
 @pytest.mark.parametrize("stdin", ["\n", ""])
 def test_empty_password_refuses_before_any_az_call(harness, stdin):
-    result, argv, _, store = harness("abc123", password=None, stdin=stdin)
+    result, argv, _, store = harness("abc123", stdin=stdin)
     assert result.returncode != 0
     assert argv == "" and not list(store.iterdir())
 

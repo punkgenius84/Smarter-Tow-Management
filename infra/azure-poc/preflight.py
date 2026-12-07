@@ -4,8 +4,8 @@
 It never creates, changes or deletes anything. It runs only ``az`` read commands and
 ``az deployment sub what-if`` (a preview). Usage, from the repository root::
 
-    export STM_POC_PG_ADMIN_PASSWORD=...        # never passed on the command line
-    python infra/azure-poc/preflight.py \\
+    read -rs -p "PostgreSQL admin password: " PGPW; echo   # unexported shell variable
+    STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py \\
         --subscription <subscription-id> \\
         --parameters infra/azure-poc/poc.parameters.json \\
         --deployment-name stm-poc-phase1-centralus-<suffix> \\
@@ -113,6 +113,7 @@ REQUIRED_SECRETS = (
     "migrator-password",
 )
 IMAGE_REPOSITORY = "stm-api"
+PASSWORD_ENV = "STM_POC_PG_ADMIN_PASSWORD"
 # Metadata only: name and the current version's enabled/expiry state. Never the value.
 SECRET_METADATA_QUERY = (
     "[].{name:name, enabled:attributes.enabled, expires:attributes.expires}"
@@ -154,6 +155,11 @@ AZ_ERRORS = (RuntimeError, OSError, ValueError)
 Runner = Callable[[Sequence[str]], str]
 
 
+def _child_env() -> dict[str, str]:
+    """This process's environment minus the admin password: az never needs it there."""
+    return {k: v for k, v in os.environ.items() if k != PASSWORD_ENV}
+
+
 def az(args: Sequence[str]) -> str:
     """Run a read-only az command and return stdout. Raises on a non-zero exit."""
     result = subprocess.run(
@@ -161,7 +167,7 @@ def az(args: Sequence[str]) -> str:
         capture_output=True,
         text=True,
         check=False,
-        env=os.environ.copy(),
+        env=_child_env(),
     )
     if result.returncode != 0:
         raise RuntimeError(f"az {args[0]} {args[1] if len(args) > 1 else ''} failed")

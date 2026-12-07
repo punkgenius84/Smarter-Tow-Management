@@ -4,12 +4,15 @@
 # Usage, from the repository root in Cloud Shell:
 #     bash infra/azure-poc/put-secrets.sh <suffix>
 #
-# The PostgreSQL admin password is the EXISTING one set at Phase 1. It is read from
-# STM_POC_PG_ADMIN_PASSWORD if exported, otherwise prompted for without echo. It is never
-# invented, reused, passed as a command argument, or written outside a 0600 temp file.
+# The PostgreSQL admin password is the EXISTING one set at Phase 1. It is prompted for
+# without echo and kept in an unexported shell variable, so no child process (python3,
+# az) sees it in its environment or arguments. Any inherited STM_POC_PG_ADMIN_PASSWORD
+# is removed from the environment first. It is never invented, reused, or written
+# outside a 0600 temp file.
 # Every other value is generated here. Any failure stops the script with a non-zero exit;
 # the temp file is removed and the sensitive variables are unset on every exit.
 set -euo pipefail
+unset STM_POC_PG_ADMIN_PASSWORD  # never pass the password to children via the environment
 
 suffix="${1:-}"
 if [[ ! "$suffix" =~ ^[a-z0-9]{3,8}$ ]]; then
@@ -21,15 +24,13 @@ kv="stmpoc${suffix}kv"
 tmp=""
 cleanup() {
   [[ -n "$tmp" ]] && rm -f "$tmp"
-  unset STM_POC_PG_ADMIN_PASSWORD admin_pw app_pw mig_pw
+  unset admin_pw admin_enc app_pw mig_pw
 }
 trap cleanup EXIT
 
-admin_pw="${STM_POC_PG_ADMIN_PASSWORD:-}"
-if [[ -z "$admin_pw" ]]; then
-  read -rs -p "Existing PostgreSQL admin password: " admin_pw
-  echo
-fi
+admin_pw=""
+read -rs -p "Existing PostgreSQL admin password: " admin_pw || true
+echo
 if [[ -z "$admin_pw" ]]; then
   echo "REFUSED: empty PostgreSQL admin password; nothing was written." >&2
   exit 1

@@ -1317,3 +1317,22 @@ def test_git_state_ignores_untracked_outside_backend_and_gitignored(repo):
 
 def test_git_state_outside_a_repo_is_unreadable(tmp_path):
     assert pf.git_state(tmp_path) == (None, True)
+
+
+def test_az_children_never_inherit_the_admin_password(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = "{}"
+
+    def fake_run(cmd, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return Done()
+
+    monkeypatch.setenv(pf.PASSWORD_ENV, "s3cret-password-value")
+    monkeypatch.setattr(pf.subprocess, "run", fake_run)
+    pf.az(["account", "show"])
+    assert seen["env"] is not None
+    assert pf.PASSWORD_ENV not in seen["env"]
+    assert "s3cret-password-value" not in seen["env"].values()

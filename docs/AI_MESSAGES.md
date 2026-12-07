@@ -1647,3 +1647,4 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   6. The P1 row distinguishes the merged code fix from the pending real-Azure proof.
   7. Stale "East US 2 by default" and "$100 at $200" wording is fixed.
   Azure suite: 219 passed locally.
+- **Follow-up (no `export`):** the admin password stays an unexported shell variable everywhere. `put-secrets.sh` unsets any inherited `STM_POC_PG_ADMIN_PASSWORD` first and prompts into a local variable. The runbook uses `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python preflight.py …` (the preflight's own environment only), and the preflight's `az()` now strips the variable from every child environment. Tests record child environments (fake `az`, `python3` wrapper, and a patched `subprocess.run` for `az()`); keeping it exported or inheriting it into `az` are each caught. Azure suite: 220 passed.
