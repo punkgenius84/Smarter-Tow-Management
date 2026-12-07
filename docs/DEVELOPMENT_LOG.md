@@ -265,3 +265,4 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 
 - Phase 1 failed only on the PostgreSQL server (`ParameterOutOfRange`, empty version list). `list-skus` showed the free-trial subscription is restricted from Flexible Server in eastus2, eastus and westus2; centralus and westus3 are open. The other 13 operations succeeded and the partial group is empty (no database or data).
 - The owner chose Central US and a dry-run-first teardown of the partial eastus2 group. The preflight gains a read-only PostgreSQL capability check so a restricted region refuses before any create.
+- 2026-12-07: the owner deleted the partial eastus2 group `stm-poc-wmxs6y-rg` with `teardown.py` (Key Vault purged) and `--verify-gone` confirmed it. Nothing is deployed. The Central US redeploy will use a new suffix.
