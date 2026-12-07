@@ -598,28 +598,51 @@ def check_postgres_capability(
             f"No PostgreSQL Flexible Server capabilities returned for {region}."
         )
         return
-    versions, skus, reasons = set(), set(), []
+    versions, skus, reasons, top_reasons = set(), set(), [], []
     for capability in capabilities:
         if not isinstance(capability, dict):
             continue
         reason = capability.get("reason")
         if reason:
-            reasons.append(str(reason))
+            top_reasons.append(str(reason))
+        # A version, edition or SKU counts as offered only if its own entry carries no
+        # restriction reason; a non-empty nested reason is a restriction too.
         for version in capability.get("supportedServerVersions") or []:
             if isinstance(version, dict) and isinstance(version.get("name"), str):
-                versions.add(version["name"])
+                if version.get("reason"):
+                    reasons.append(f"version {version['name']}: {version['reason']}")
+                else:
+                    versions.add(version["name"])
         for edition in capability.get("supportedServerEditions") or []:
             if not isinstance(edition, dict) or edition.get("name") != POSTGRES_EDITION:
                 continue
+            if edition.get("reason"):
+                reasons.append(f"{POSTGRES_EDITION} edition: {edition['reason']}")
+                continue
             for sku in edition.get("supportedServerSkus") or []:
                 if isinstance(sku, dict) and isinstance(sku.get("name"), str):
-                    skus.add(sku["name"])
-    if reasons:
+                    if sku.get("reason"):
+                        reasons.append(f"SKU {sku['name']}: {sku['reason']}")
+                    else:
+                        skus.add(sku["name"])
+    if top_reasons:
         report.refuse(
             f"PostgreSQL Flexible Server is restricted for this subscription in {region}: "
-            f"{reasons[0]}"
+            f"{top_reasons[0]}"
         )
         return
+    wanted = (
+        f"version {POSTGRES_VERSION}:",
+        f"{POSTGRES_EDITION} edition:",
+        f"SKU {POSTGRES_SKU}:",
+    )
+    for reason in reasons:
+        if reason.startswith(wanted):
+            report.refuse(
+                f"PostgreSQL {reason.split(':', 1)[0]} is restricted for this subscription "
+                f"in {region}: {reason.split(':', 1)[1].strip()}"
+            )
+            return
     if POSTGRES_VERSION not in versions:
         report.refuse(
             f"PostgreSQL version {POSTGRES_VERSION} is not offered to this subscription "

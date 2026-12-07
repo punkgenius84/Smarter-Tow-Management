@@ -882,3 +882,61 @@ def test_postgres_constants_match_template():
     assert f"version: '{pf.POSTGRES_VERSION}'" in module
     assert f"tier: '{pf.POSTGRES_EDITION}'" in module
     assert f"name: '{pf.POSTGRES_SKU}'" in module
+
+
+def _with_nested_reason(path, reason="Restricted for this subscription."):
+    caps = _pg_capabilities()
+    cap = caps[0]
+    if path == "version":
+        next(v for v in cap["supportedServerVersions"] if v["name"] == "16")[
+            "reason"
+        ] = reason
+    elif path == "edition":
+        cap["supportedServerEditions"][0]["reason"] = reason
+    elif path == "sku":
+        next(
+            s
+            for s in cap["supportedServerEditions"][0]["supportedServerSkus"]
+            if s["name"] == "Standard_B1ms"
+        )["reason"] = reason
+    return caps
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("version", "PostgreSQL version 16 is restricted"),
+        ("edition", "PostgreSQL Burstable edition is restricted"),
+        ("sku", "PostgreSQL SKU Standard_B1ms is restricted"),
+    ],
+)
+def test_nested_reason_on_requested_entry_refuses(path, expected):
+    report, _, _ = _run(FakeAz(pg_capabilities=_with_nested_reason(path)))
+    assert not report.passed
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_nested_reason_on_unrequested_entries_is_ignored():
+    caps = _pg_capabilities()
+    cap = caps[0]
+    next(v for v in cap["supportedServerVersions"] if v["name"] == "15")["reason"] = "x"
+    next(
+        s
+        for s in cap["supportedServerEditions"][0]["supportedServerSkus"]
+        if s["name"] == "Standard_B2s"
+    )["reason"] = "x"
+    cap["supportedServerEditions"][1]["reason"] = "x"
+    report, _, _ = _run(FakeAz(pg_capabilities=caps))
+    assert report.passed, report.refusals
+
+
+def test_null_nested_reasons_pass():
+    caps = _pg_capabilities()
+    for v in caps[0]["supportedServerVersions"]:
+        v["reason"] = None
+    for e in caps[0]["supportedServerEditions"]:
+        e["reason"] = None
+        for sku in e["supportedServerSkus"]:
+            sku["reason"] = None
+    report, _, _ = _run(FakeAz(pg_capabilities=caps))
+    assert report.passed, report.refusals
