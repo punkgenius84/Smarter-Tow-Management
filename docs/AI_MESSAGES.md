@@ -1618,3 +1618,23 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 2. **Consumption provider gap: real; fixed in this PR.** `REQUIRED_PROVIDERS` now includes `Microsoft.Consumption`. A new test asserts that every deployable namespace in `ALLOWED_RESOURCE_TYPES` (except always-on `Microsoft.Resources`/`Microsoft.Authorization`) is a required provider, and another asserts that an unregistered Consumption provider refuses. Removing the provider makes both fail. The owner's subscription already shows it `Registered`, so the next preflight is unaffected. Runbook wording now lists all eight providers.
 3. **DB bootstrap on Azure PG16: real; fixed in PR #81 (Phase 2 gate, separate).** Reproduced locally with Azure's role shape on PG 16.15: `bootstrap()` failed with `must be able to SET ROLE "stm_migrator"`. The fix grants SET on the migrator temporarily (revoked afterwards) and no longer takes ownership of `public`, which Azure keeps with the restricted `azure_pg_admin`; the migrator gets USAGE+CREATE instead. A new Azure-shaped regression test covers it, with 21 role tests passing locally. It's a simulation; runbook step 7 on the real server is the final proof.
 - **Phase 1 readiness:** with this PR merged, the next owner preflight checks eight providers (all already registered), PostgreSQL capability in Central US, and live Central US prices. Nothing here authorizes a create. The owner approves Phase 1 separately after reviewing that preflight. No Azure action by Claude.
+
+### 2026-12-07 — Claude: Phase 2 readiness (issue #83)
+
+- **State recorded:** Phase 1 deployed in Central US as `stm-poc-phase1-centralus-a83b6f` (group `stm-poc-a83b6f-rg`). The owner verified PostgreSQL 16 / B1ms is Ready and the Container Apps environment is Succeeded. No app or jobs; P1–P8 unproven. Teardown by 2026-12-29.
+- **Gap found and closed: the preflight couldn't preview Phase 2.** `run_what_if` never passed `deployApps`/`imageTag`, so a "Phase 2" preflight actually previewed Phase 1 (all NoChange) and would have passed vacuously. Now:
+  - `--phase 2 --image-tag <sha>` previews with `deployApps=true imageTag=<sha>`, and Phase 1 previews explicitly with `deployApps=false`.
+  - Phase 2 must create **exactly** `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`; anything else is NoChange/Ignore. Modify/Delete/Unsupported, extra or missing creates, wrong region on a create, and wrong subscription or group all refuse. Phase 1 refuses any app or job create.
+  - Phase 2 inputs: the tag must be 7–40 hex and a prefix of this checkout's HEAD, with no tracked-file changes; `stm-api:<tag>` must exist in `stmpoc<suffix>acr` (read-only `az acr repository show-tags`); all eight Key Vault secret **names** must exist (`az keyvault secret list --query "[].name"`, values never read).
+  - **Deployment names:** a required `--deployment-name` must equal `stm-poc-phase<N>-<region>-<suffix>` and must not already exist (`az deployment sub list`). That guards against reusing the failed East US 2 `stm-poc-phase1` or any other name. The proposed Phase 2 name is `stm-poc-phase2-centralus-a83b6f`.
+  - Tests tie `REQUIRED_SECRETS` and the three creates to `poc.bicep`. Azure suite: 192 passed locally, and each of the nine new guards, when disabled, fails at least one test.
+- **Second Azure DB issue found and fixed:** on Azure the migrator doesn't own `public`, so the migrate job's `GRANT USAGE ON SCHEMA public TO stm_app` is a no-op ("no privileges were granted"; reproduced in the Azure-shaped simulation). The app was relying on PUBLIC's default USAGE. Bootstrap, running as the admin, now grants the app USAGE explicitly, and the Azure-shaped test asserts the explicit ACL entry. Role tests: 21 passed. The migrate-job warning remains expected and harmless.
+- **#81 wiring confirmed:** `stm-db-bootstrap` runs `python -m app.db_roles bootstrap` with `STM_DB_ADMIN_URL` from `db-admin-url`, so the PG16 SET-grant path applies. Final proof is the Azure job run; the stop conditions are in AZURE_POC.md step 7.
+- **Secrets runbook (step 4) tightened:**
+  - the owner types in the **existing** admin password (never invent or reuse; if lost, stop);
+  - it's URL-encoded in `db-admin-url`;
+  - generated values come from `secrets.token_urlsafe` and go through a 0600 temp file;
+  - `PG` is read from the Phase 1 deployment outputs;
+  - `db-admin-url` is deleted after the jobs, and its soft-deleted copy goes with the vault purge at teardown.
+- **Cost:** unchanged model. The Phase 2 preflight re-prices live with the remaining days to teardown. No personal values (balance, IP, email, subscription ID) are in tracked docs.
+- No Azure action by Claude. Not merged by Claude.

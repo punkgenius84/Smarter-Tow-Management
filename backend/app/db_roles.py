@@ -94,6 +94,10 @@ def bootstrap(
     conn.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
     conn.execute(text(f"REVOKE CREATE ON SCHEMA public FROM {_ident(app)}"))
     conn.execute(text(f"GRANT CONNECT ON DATABASE {_ident(database)} TO {_ident(app)}"))
+    # Grant schema USAGE here, as the admin: on Azure the migrator doesn't own public, so
+    # its later GRANT in apply_grants() is a no-op ("no privileges were granted") and the
+    # app would otherwise depend on PUBLIC's default USAGE.
+    conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {_ident(app)}"))
     # Objects created earlier by another role (e.g. a previous single-role setup) must be
     # owned by the migrator so the app role never owns anything.
     for (table,) in conn.execute(

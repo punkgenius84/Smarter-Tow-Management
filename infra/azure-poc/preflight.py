@@ -8,10 +8,14 @@ It never creates, changes or deletes anything. It runs only ``az`` read commands
     python infra/azure-poc/preflight.py \\
         --subscription <subscription-id> \\
         --parameters infra/azure-poc/poc.parameters.json \\
+        --deployment-name stm-poc-phase1-centralus-<suffix> \\
         --credit-remaining 200 --credit-expires 2026-12-31 \\
         --teardown-by 2026-12-29 \\
         --save-prices poc-prices.json \\
         --confirm-portal-checked
+
+Phase 2 adds ``--phase 2 --image-tag <commit-sha>`` and uses the
+``stm-poc-phase2-centralus-<suffix>`` deployment name.
 
 Prices come from Microsoft's public Retail Prices API, fetched read-only on the operator's
 machine (or from a saved API response with ``--prices-json``). Every line must match an
@@ -87,6 +91,29 @@ ALLOWED_RESOURCE_TYPES = frozenset(
         "microsoft.consumption/budgets",
     }
 )
+# Phase 2 must create exactly these (type, name) pairs and nothing else; all existing
+# Phase 1 infrastructure must preview as NoChange or Ignore.
+APP_RESOURCE_TYPES = frozenset({"microsoft.app/containerapps", "microsoft.app/jobs"})
+PHASE2_CREATES = frozenset(
+    {
+        ("microsoft.app/containerapps", "stm-api"),
+        ("microsoft.app/jobs", "stm-db-bootstrap"),
+        ("microsoft.app/jobs", "stm-db-migrate"),
+    }
+)
+# Key Vault secret names the Phase 2 app and jobs reference (only names are ever read).
+REQUIRED_SECRETS = (
+    "app-password",
+    "auth-csrf-key",
+    "auth-mfa-key",
+    "auth-rate-limit-key",
+    "database-url",
+    "db-admin-url",
+    "migration-database-url",
+    "migrator-password",
+)
+IMAGE_REPOSITORY = "stm-api"
+IMAGE_TAG_PATTERN = re.compile(r"[0-9a-f]{7,40}")
 # Reviewed SKUs per type. A what-if entry of these types with any other SKU is a refusal.
 ALLOWED_SKUS = {
     "microsoft.dbforpostgresql/flexibleservers": frozenset({"Standard_B1ms"}),
@@ -656,6 +683,152 @@ def check_postgres_capability(
         )
 
 
+def expected_deployment_name(phase: int, region: str, suffix: object) -> str | None:
+    """Unique per phase, region and suffix: never reuse a subscription deployment name."""
+    if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9]{3,8}", suffix):
+        return None
+    return f"stm-poc-phase{phase}-{region}-{suffix}"
+
+
+def check_deployment_name(
+    run: Runner,
+    subscription: str,
+    name: object,
+    phase: int,
+    region: str,
+    suffix: object,
+    report: Report,
+) -> None:
+    """Refuse unless the name is this phase's unique name and isn't already used.
+
+    A subscription deployment name that already exists (for example the failed East US 2
+    ``stm-poc-phase1``) can't be redeployed in another location, and reusing one hides
+    which run produced which resources.
+    """
+    expected = expected_deployment_name(phase, region, suffix)
+    if expected is None:
+        report.refuse("Can't derive the deployment name without a valid suffix.")
+        return
+    if name != expected:
+        report.refuse(
+            f"Deployment name must be {expected!r} for phase {phase} (got {name!r})."
+        )
+        return
+    try:
+        existing = json.loads(
+            run(
+                [
+                    "deployment",
+                    "sub",
+                    "list",
+                    "--subscription",
+                    subscription,
+                    "--query",
+                    f"[?name=='{expected}'].{{name:name,location:location}}",
+                    "-o",
+                    "json",
+                ]
+            )
+        )
+    except AZ_ERRORS:
+        report.refuse(
+            "Can't list subscription deployments to check the name; refusing."
+        )
+        return
+    if not isinstance(existing, list):
+        report.refuse("Unexpected deployment list output; refusing.")
+    elif existing:
+        location = (
+            existing[0].get("location") if isinstance(existing[0], dict) else None
+        )
+        report.refuse(
+            f"Deployment name {expected!r} is already used in this subscription "
+            f"(location {location!r}). Never reuse a deployment name; stop and review."
+        )
+
+
+def check_phase2_inputs(
+    run: Runner,
+    subscription: str,
+    suffix: object,
+    image_tag: object,
+    git_head: object,
+    git_dirty: bool,
+    report: Report,
+) -> None:
+    """Phase 2 only: the image is from this reviewed commit, and its secrets exist."""
+    if not isinstance(image_tag, str) or not IMAGE_TAG_PATTERN.fullmatch(image_tag):
+        report.refuse("Phase 2 needs --image-tag: the reviewed commit SHA (7-40 hex).")
+        return
+    if not isinstance(git_head, str) or not re.fullmatch(r"[0-9a-f]{40}", git_head):
+        report.refuse("Can't read this checkout's commit; refusing.")
+    elif not git_head.startswith(image_tag):
+        report.refuse(
+            f"Image tag {image_tag} is not this checkout's commit {git_head[:12]}; "
+            "build and preview from the same reviewed commit."
+        )
+    if git_dirty:
+        report.refuse(
+            "This checkout has uncommitted changes to tracked files; refusing."
+        )
+    if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9]{3,8}", suffix):
+        return
+    try:
+        tags = json.loads(
+            run(
+                [
+                    "acr",
+                    "repository",
+                    "show-tags",
+                    "--name",
+                    f"stmpoc{suffix}acr",
+                    "--repository",
+                    IMAGE_REPOSITORY,
+                    "--subscription",
+                    subscription,
+                    "-o",
+                    "json",
+                ]
+            )
+        )
+    except AZ_ERRORS:
+        tags = None
+    if not isinstance(tags, list) or image_tag not in tags:
+        report.refuse(
+            f"Image {IMAGE_REPOSITORY}:{image_tag} isn't in registry stmpoc{suffix}acr; "
+            "build it first (runbook step 5)."
+        )
+    try:
+        names = json.loads(
+            run(
+                [
+                    "keyvault",
+                    "secret",
+                    "list",
+                    "--vault-name",
+                    f"stmpoc{suffix}kv",
+                    "--subscription",
+                    subscription,
+                    "--query",
+                    "[].name",
+                    "-o",
+                    "json",
+                ]
+            )
+        )
+    except AZ_ERRORS:
+        names = None
+    if not isinstance(names, list):
+        report.refuse(f"Can't list secret names in stmpoc{suffix}kv; refusing.")
+        return
+    missing = [n for n in REQUIRED_SECRETS if n not in names]
+    if missing:
+        report.refuse(
+            f"Key Vault stmpoc{suffix}kv is missing secret(s): {', '.join(missing)} "
+            "(runbook step 4)."
+        )
+
+
 def check_credit(
     plan: dict,
     prices: dict[str, float] | None,
@@ -747,8 +920,12 @@ def _change_sku(change: dict) -> str | None:
     return None
 
 
-def check_what_if(what_if, report, subscription, suffix):
-    """Require a successful preview in the exact expected subscription/resource group."""
+def check_what_if(what_if, report, subscription, suffix, *, phase=1, region=None):
+    """Require a successful preview in the exact expected subscription/resource group.
+
+    Phase 1 must not create the app or jobs. Phase 2 must create exactly
+    ``PHASE2_CREATES`` and leave everything else NoChange or Ignore.
+    """
     if not isinstance(what_if, dict) or what_if.get("status") != "Succeeded":
         status = what_if.get("status") if isinstance(what_if, dict) else None
         report.refuse(
@@ -765,6 +942,7 @@ def check_what_if(what_if, report, subscription, suffix):
         else ""
     )
     rows = []
+    creates = set()
     for change in changes:
         if not isinstance(change, dict):
             report.refuse("what-if returned a malformed change entry.")
@@ -775,6 +953,14 @@ def check_what_if(what_if, report, subscription, suffix):
         name = resource_id.rsplit("/", 1)[-1] if isinstance(resource_id, str) else ""
         sku = _change_sku(change)
         rows.append((str(change_type), resource_type, name, sku or "-"))
+        if change_type == "Create":
+            creates.add((resource_type, name))
+            after = change.get("after") if isinstance(change.get("after"), dict) else {}
+            location = after.get("location")
+            if region and isinstance(location, str) and location.casefold() != region:
+                report.refuse(
+                    f"what-if would create {name} in {location}, not {region}."
+                )
         if change_type not in ALLOWED_CHANGE_TYPES:
             report.refuse(
                 f"what-if would {change_type} {resource_id or 'a resource'}; only Create, "
@@ -797,11 +983,37 @@ def check_what_if(what_if, report, subscription, suffix):
                 "Change outside the exact expected subscription and PoC resource group: "
                 f"{resource_id or 'unknown'}."
             )
+    if phase == 2:
+        unexpected = sorted(creates - PHASE2_CREATES)
+        missing = sorted(PHASE2_CREATES - creates)
+        if unexpected:
+            report.refuse(
+                "Phase 2 may create only the API app and the two jobs; it would also create: "
+                + ", ".join(f"{t} {n}" for t, n in unexpected)
+            )
+        if missing:
+            report.refuse(
+                "Phase 2 what-if doesn't create: "
+                + ", ".join(f"{t} {n}" for t, n in missing)
+            )
+    else:
+        apps = sorted((t, n) for t, n in creates if t in APP_RESOURCE_TYPES)
+        if apps:
+            report.refuse(
+                "Phase 1 must not create apps or jobs: " + ", ".join(n for _, n in apps)
+            )
     return rows
 
 
 def run_what_if(
-    run: Runner, subscription: str, region: str, parameters: Path, password: str
+    run: Runner,
+    subscription: str,
+    region: str,
+    parameters: Path,
+    password: str,
+    *,
+    phase: int = 1,
+    image_tag: str | None = None,
 ) -> dict:
     """Preview the deployment. The password goes in a 0600 temp file, never on argv."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -832,6 +1044,12 @@ def run_what_if(
                 f"@{parameters}",
                 "--parameters",
                 f"@{secret_file}",
+                "--parameters",
+                *(
+                    ["deployApps=true", f"imageTag={image_tag}"]
+                    if phase == 2
+                    else ["deployApps=false"]
+                ),
                 "--no-pretty-print",
                 "-o",
                 "json",
@@ -942,6 +1160,11 @@ def preflight(
     what_if: dict | None,
     price_records: list[dict] | None,
     plan: dict | None = None,
+    phase: int = 1,
+    deployment_name: str | None = None,
+    image_tag: str | None = None,
+    git_head: str | None = None,
+    git_dirty: bool = True,
 ) -> tuple[Report, list[tuple[str, str, str, str]], float | None]:
     report = Report()
     plan = plan or load_plan()
@@ -955,6 +1178,16 @@ def preflight(
     check_subscription(run, subscription, report)
     check_providers(run, subscription, report)
     check_postgres_capability(run, subscription, region, report)
+    suffix = _parameter_values(parameters).get("suffix")
+    if phase not in (1, 2):
+        report.refuse("Phase must be 1 or 2.")
+    check_deployment_name(
+        run, subscription, deployment_name, phase, region, suffix, report
+    )
+    if phase == 2:
+        check_phase2_inputs(
+            run, subscription, suffix, image_tag, git_head, git_dirty, report
+        )
     prices, evidence = prices_from_records(plan, price_records, today, report)
     report.notes.extend(f"price {line}" for line in evidence)
     total = check_credit(plan, prices, remaining, expires, teardown_by, today, report)
@@ -963,9 +1196,29 @@ def preflight(
         report.refuse("No what-if result to check.")
     else:
         rows = check_what_if(
-            what_if, report, subscription, _parameter_values(parameters).get("suffix")
+            what_if, report, subscription, suffix, phase=phase, region=region
         )
     return report, rows, total
+
+
+def git_state() -> tuple[str | None, bool]:
+    """(HEAD commit, tracked files dirty?) of this checkout; (None, True) if unreadable."""
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(HERE), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "-C", str(HERE), "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None, True
+    return head, bool(status)
 
 
 def _date(text: str) -> dt.date:
@@ -983,6 +1236,16 @@ def main(
     parser.add_argument("--credit-expires", required=True, type=_date)
     parser.add_argument("--teardown-by", required=True, type=_date)
     parser.add_argument("--confirm-portal-checked", action="store_true")
+    parser.add_argument("--phase", type=int, choices=(1, 2), default=1)
+    parser.add_argument(
+        "--deployment-name",
+        required=True,
+        help="The unique name the create step will use: stm-poc-phase<N>-<region>-<suffix>.",
+    )
+    parser.add_argument(
+        "--image-tag",
+        help="Phase 2: the reviewed commit SHA the image was built from (step 5).",
+    )
     parser.add_argument(
         "--prices-json",
         type=Path,
@@ -1027,7 +1290,13 @@ def main(
             return 1
         try:
             what_if = run_what_if(
-                run, args.subscription, args.region, args.parameters, password
+                run,
+                args.subscription,
+                args.region,
+                args.parameters,
+                password,
+                phase=args.phase,
+                image_tag=args.image_tag,
             )
         except AZ_ERRORS:
             print(
@@ -1036,6 +1305,7 @@ def main(
             )
             what_if = None
 
+    head, dirty = git_state()
     report, rows, total = preflight(
         run=run,
         subscription=args.subscription,
@@ -1048,6 +1318,11 @@ def main(
         portal_checked=args.confirm_portal_checked,
         what_if=what_if,
         price_records=price_records,
+        phase=args.phase,
+        deployment_name=args.deployment_name,
+        image_tag=args.image_tag,
+        git_head=head,
+        git_dirty=dirty,
     )
 
     if rows:

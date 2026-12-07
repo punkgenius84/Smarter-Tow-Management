@@ -266,3 +266,8 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - Phase 1 failed only on the PostgreSQL server (`ParameterOutOfRange`, empty version list). `list-skus` showed the free-trial subscription is restricted from Flexible Server in eastus2, eastus and westus2; centralus and westus3 are open. The other 13 operations succeeded and the partial group is empty (no database or data).
 - The owner chose Central US and a dry-run-first teardown of the partial eastus2 group. The preflight gains a read-only PostgreSQL capability check so a restricted region refuses before any create.
 - 2026-12-07: the owner deleted the partial eastus2 group `stm-poc-wmxs6y-rg` with `teardown.py` (Key Vault purged) and `--verify-gone` confirmed it. Nothing is deployed. The Central US redeploy will use a new suffix.
+
+## 2026-12-07 — Azure PoC Phase 1 deployed in Central US; Phase 2 readiness
+
+- Phase 1 succeeded as `stm-poc-phase1-centralus-a83b6f` (`stm-poc-a83b6f-rg`): PostgreSQL 16 / B1ms Ready, Container Apps environment Succeeded, no app or jobs. This verifies infrastructure only; P1–P8 are still unproven. Teardown by 2026-12-29.
+- Issue #83: the preflight now actually previews Phase 2 (`deployApps=true imageTag=<sha>`) and requires exactly three creates, an image tag matching the clean checkout and present in ACR, Key Vault secret names present, and a unique, unused deployment name. Bootstrap grants the app schema USAGE explicitly (the Azure migrator can't). The runbook steps 4–7 secrets and stop conditions are tightened.

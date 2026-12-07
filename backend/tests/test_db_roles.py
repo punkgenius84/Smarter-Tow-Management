@@ -220,6 +220,9 @@ def test_bootstrap_as_non_superuser_admin_with_restricted_public_owner(azure_sha
     assert one("SELECT has_schema_privilege('stm_az_migrator', 'public', 'CREATE')")
     assert not one("SELECT has_schema_privilege('stm_az_app', 'public', 'CREATE')")
     assert not one("SELECT has_schema_privilege('public', 'public', 'CREATE')")
+    # The app's USAGE is explicit, not inherited from PUBLIC's default.
+    acl = one("SELECT array_to_string(nspacl, ',') FROM pg_namespace WHERE nspname = 'public'")
+    assert any(entry.startswith("stm_az_app=U") for entry in acl.split(",")), acl
     # The temporary SET grant used to hand over ownership is gone again. (The creator keeps
     # PostgreSQL 16's automatic ADMIN membership, which allows neither SET nor INHERIT.)
     assert not one("SELECT pg_has_role('stm_az_admin', 'stm_az_migrator', 'SET')")
