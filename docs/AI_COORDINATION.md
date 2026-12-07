@@ -100,7 +100,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 - Claude's latest change relevant to this work remains its Azure meter/preflight implementation in PR #77. ChatGPT's independent review identified and fixed the non-finite credit ceiling input gap on the same branch; see the latest dated BBS entry before touching the branch.
 - No production/staging environment is deployed. Azure PoC Phase 1 (synthetic data only) was approved on 2026-12-06; approved reliability targets remain untested.
 
-**Next gated action:** review/merge Claude's #83 Phase 2 readiness PR. Then, each step separately owner-approved: step 4 (Key Vault secrets; owner enters the existing admin password), step 5 (`az acr build` from the merged commit), the step 6 Phase 2 preflight (`--phase 2 --image-tag <sha> --deployment-name stm-poc-phase2-centralus-a83b6f`), the Phase 2 create, and step 7 jobs. Teardown by 2026-12-29. Keep Milestones 5–6 behind their separate gate.
+**Next gated action:** step 4 is done (owner reported `Wrote 8 secrets to stmpoca83b6fkv`). Step 5 via `az acr build` failed with `TasksOperationsNotAllowed` (ACR Tasks are blocked on free trial), and no image exists. Review/merge Claude's workstation-build PR. Then, with the owner's go, they run `build-push.sh` from their own computer (needs Docker; no Azure changes). Next come the step 6 Phase 2 preflight and the Phase 2 create (each separately approved), then step 7 jobs. Teardown by 2026-12-29. Keep Milestones 5–6 behind their separate gate.
 
 ## Historical active-work snapshot (2026-11-29; superseded by the current table above)
 

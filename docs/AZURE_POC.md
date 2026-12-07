@@ -130,15 +130,43 @@ bash infra/azure-poc/put-secrets.sh <suffix> <subscription-id>
 
 `tests/test_put_secrets.py` runs it against a fake `az` to check failure propagation, cleanup, and that the password reaches no child process's arguments or environment. If it stops partway, rerun it after fixing the cause: each run sets all eight secrets again with fresh generated values. The Phase 2 preflight checks that all eight secrets exist, are enabled and haven't expired; it reads metadata only, never values.
 
-**Step 5. Build the image in Azure** from the merged, reviewed commit. The build context is `git archive HEAD backend`, so only committed files can enter the image; an untracked file under `backend/app/` can't.
-```bash
-TAG=$(git rev-parse --short HEAD); ctx=$(mktemp -d)
-git archive HEAD backend | tar -x -C "$ctx"
-az acr build --registry stmpoc<suffix>acr --image "stm-api:$TAG" "$ctx/backend"
-rm -rf "$ctx"
-```
+**Step 5. Build and push the image** from the merged, reviewed commit.
 
-**Step 6. Phase 2 deploy (apps and jobs).** Run from the same clean checkout that step 5 built (`TAG=$(git rev-parse --short HEAD)`). First run the Phase 2 preflight (read-only):
+`az acr build` (ACR Tasks) is **refused on free-trial subscriptions**: the owner's run on 2026-12-07 failed with `TasksOperationsNotAllowed`, and a read-only check confirmed no `stm-api` repository was created. Cloud Shell has no Docker daemon. **Don't upgrade the subscription** to get past this: it's outside the PoC approval. Instead, the image is built on the operator's own computer and pushed with their existing Entra sign-in.
+
+| | **A. Operator workstation (chosen)** | B. GitHub Actions with federated identity |
+|---|---|---|
+| Prerequisites | Git, Docker (Docker Desktop on Windows/macOS, or Docker Engine on Linux/WSL), Azure CLI; bash (Git Bash or WSL on Windows) | A workflow with `id-token: write`, a GitHub environment with owner approval, repo variables for client, tenant and subscription IDs |
+| Azure changes | **None.** The subscription Owner already has push on a registry in "RBAC Registry Permissions" mode | A new user-assigned identity, a federated credential trusting this repo, and an `AcrPush` role assignment (outside the Bicep/what-if guardrails unless the template changes) |
+| Secrets | None stored. `az acr login` puts a short-lived Entra token in Docker's credential store; the script logs out on exit | No secrets (OIDC), but a standing trust from GitHub to Azure that must be scoped and removed |
+| Cost | Nothing extra; the image (~150 MB) fits in Basic's included storage | GitHub Actions minutes; nothing in Azure |
+| Rollback / cleanup | `az acr repository delete --name stmpoc<suffix>acr --image stm-api:<tag>`; teardown removes the registry | Delete the identity, federated credential and role assignment; teardown only removes them if they're in the PoC group |
+| Main risk | Requires Docker on the owner's PC | More moving parts and a new CI trust path into Azure |
+
+Route A, after the owner's explicit go, from a fresh clone **on the operator's computer** (Git Bash or WSL on Windows):
+```bash
+git clone https://github.com/punkgenius84/Smarter-Tow-Management.git && cd Smarter-Tow-Management
+git checkout <merged-commit-sha>        # the exact reviewed main commit
+az login                                # owner account; then: az account set --subscription <id>
+bash infra/azure-poc/build-push.sh <suffix> <subscription-id> <merged-commit-sha>
+```
+`build-push.sh` refuses unless:
+- HEAD is exactly the given full commit, with no modified tracked files and no untracked files under `backend/`;
+- the active subscription matches;
+- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled and the expected login server;
+- Docker is running.
+
+It then:
+- builds `linux/amd64` from `git archive HEAD backend`, so only committed files go in;
+- signs in with `az acr login` (Entra, no registry password) and pushes `stm-api:<first 7 hex of the commit>`;
+- confirms that tag is listed in the registry;
+- logs Docker out and deletes the build context on every exit.
+
+It creates no Azure resources, identities, role assignments or secrets. `tests/test_build_push.py` runs it against a real temp git repo with fake `docker`/`az`. If the push fails with an authorization error, the registry may be in ABAC permissions mode, where Owner no longer grants push: stop and report, and don't add role assignments without approval.
+
+The Phase 2 preflight (step 6) still runs from the Cloud Shell checkout of the **same commit** and verifies the tag exists in the registry.
+
+**Step 6. Phase 2 deploy (apps and jobs).** Run from a clean Cloud Shell checkout of the same commit step 5 built (`TAG=$(git rev-parse --short=7 HEAD)`, matching the 7-character tag `build-push.sh` pushed). First run the Phase 2 preflight (read-only):
 ```bash
 read -rs -p "PostgreSQL admin password: " PGPW; echo   # if not already set in this shell
 STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscription <id> --phase 2 --image-tag "$TAG" \
