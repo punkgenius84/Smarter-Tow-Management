@@ -113,7 +113,25 @@ REQUIRED_SECRETS = (
     "migrator-password",
 )
 IMAGE_REPOSITORY = "stm-api"
+# Metadata only: name and the current version's enabled/expiry state. Never the value.
+SECRET_METADATA_QUERY = (
+    "[].{name:name, enabled:attributes.enabled, expires:attributes.expires}"
+)
 IMAGE_TAG_PATTERN = re.compile(r"[0-9a-f]{7,40}")
+# Location rules for Create entries: every other reviewed type must be in the region.
+GLOBAL_TYPES = frozenset(
+    {
+        "microsoft.network/privatednszones",
+        "microsoft.network/privatednszones/virtualnetworklinks",
+    }
+)
+LOCATIONLESS_TYPES = frozenset(
+    {
+        "microsoft.authorization/roleassignments",
+        "microsoft.consumption/budgets",
+        "microsoft.dbforpostgresql/flexibleservers/databases",
+    }
+)
 # Reviewed SKUs per type. A what-if entry of these types with any other SKU is a refusal.
 ALLOWED_SKUS = {
     "microsoft.dbforpostgresql/flexibleservers": frozenset({"Standard_B1ms"}),
@@ -755,6 +773,7 @@ def check_phase2_inputs(
     git_head: object,
     git_dirty: bool,
     report: Report,
+    today: dt.date,
 ) -> None:
     """Phase 2 only: the image is from this reviewed commit, and its secrets exist."""
     if not isinstance(image_tag, str) or not IMAGE_TAG_PATTERN.fullmatch(image_tag):
@@ -769,7 +788,8 @@ def check_phase2_inputs(
         )
     if git_dirty:
         report.refuse(
-            "This checkout has uncommitted changes to tracked files; refusing."
+            "This checkout has uncommitted changes, or untracked files under backend/ "
+            "that could enter the image; refusing."
         )
     if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9]{3,8}", suffix):
         return
@@ -810,7 +830,7 @@ def check_phase2_inputs(
                     "--subscription",
                     subscription,
                     "--query",
-                    "[].name",
+                    SECRET_METADATA_QUERY,
                     "-o",
                     "json",
                 ]
@@ -819,13 +839,36 @@ def check_phase2_inputs(
     except AZ_ERRORS:
         names = None
     if not isinstance(names, list):
-        report.refuse(f"Can't list secret names in stmpoc{suffix}kv; refusing.")
+        report.refuse(f"Can't list secret metadata in stmpoc{suffix}kv; refusing.")
         return
-    missing = [n for n in REQUIRED_SECRETS if n not in names]
+    usable, present = set(), set()
+    for entry in names:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            continue
+        present.add(entry["name"])
+        expires = entry.get("expires")
+        expired = False
+        if expires is not None:
+            try:
+                when = dt.datetime.fromisoformat(
+                    str(expires)
+                )  # Python 3.11+ accepts "Z"
+                expired = when.date() <= today
+            except ValueError:
+                expired = True
+        if entry.get("enabled") is True and not expired:
+            usable.add(entry["name"])
+    missing = [n for n in REQUIRED_SECRETS if n not in present]
+    unusable = [n for n in REQUIRED_SECRETS if n in present and n not in usable]
     if missing:
         report.refuse(
             f"Key Vault stmpoc{suffix}kv is missing secret(s): {', '.join(missing)} "
             "(runbook step 4)."
+        )
+    if unusable:
+        report.refuse(
+            f"Key Vault stmpoc{suffix}kv secret(s) not enabled or expired: "
+            f"{', '.join(unusable)}."
         )
 
 
@@ -957,9 +1000,19 @@ def check_what_if(what_if, report, subscription, suffix, *, phase=1, region=None
             creates.add((resource_type, name))
             after = change.get("after") if isinstance(change.get("after"), dict) else {}
             location = after.get("location")
-            if region and isinstance(location, str) and location.casefold() != region:
+            wanted = (
+                "global"
+                if resource_type in GLOBAL_TYPES
+                else None
+                if resource_type in LOCATIONLESS_TYPES
+                else region
+            )
+            if wanted and (
+                not isinstance(location, str) or location.casefold() != wanted
+            ):
                 report.refuse(
-                    f"what-if would create {name} in {location}, not {region}."
+                    f"what-if would create {name or resource_type} with location "
+                    f"{location!r}, not {wanted!r}."
                 )
         if change_type not in ALLOWED_CHANGE_TYPES:
             report.refuse(
@@ -1186,7 +1239,7 @@ def preflight(
     )
     if phase == 2:
         check_phase2_inputs(
-            run, subscription, suffix, image_tag, git_head, git_dirty, report
+            run, subscription, suffix, image_tag, git_head, git_dirty, report, today
         )
     prices, evidence = prices_from_records(plan, price_records, today, report)
     report.notes.extend(f"price {line}" for line in evidence)
@@ -1201,24 +1254,32 @@ def preflight(
     return report, rows, total
 
 
-def git_state() -> tuple[str | None, bool]:
-    """(HEAD commit, tracked files dirty?) of this checkout; (None, True) if unreadable."""
+def git_state(repo: Path = HERE) -> tuple[str | None, bool]:
+    """(HEAD commit, dirty?) of this checkout; (None, True) if unreadable.
+
+    Dirty means a modified tracked file anywhere, or any untracked file under backend/
+    (the image build context), so the image can't silently differ from HEAD. The
+    runbook also builds from ``git archive HEAD backend``, which holds tracked files only.
+    """
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
     try:
-        head = subprocess.run(
-            ["git", "-C", str(HERE), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "-C", str(HERE), "status", "--porcelain", "--untracked-files=no"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
+        head = git("rev-parse", "HEAD")
+        root = git("rev-parse", "--show-toplevel")
+        tracked = git("-C", root, "status", "--porcelain", "--untracked-files=no")
+        untracked = git(
+            "-C", root, "ls-files", "--others", "--exclude-standard", "--", "backend"
+        )
     except (OSError, subprocess.CalledProcessError):
         return None, True
-    return head, bool(status)
+    return head, bool(tracked or untracked)
 
 
 def _date(text: str) -> dt.date:

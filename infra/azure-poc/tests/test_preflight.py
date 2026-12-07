@@ -4,6 +4,8 @@ import copy
 import datetime as dt
 import json
 import re
+import shutil
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
@@ -30,8 +32,21 @@ PARAMS = {
 }
 
 
+_NO_LOCATION = {
+    "microsoft.authorization/roleassignments",
+    "microsoft.consumption/budgets",
+    "microsoft.dbforpostgresql/flexibleservers/databases",
+}
+_GLOBAL = {
+    "microsoft.network/privatednszones",
+    "microsoft.network/privatednszones/virtualnetworklinks",
+}
+
+
 def _change(rtype, name, sku=None, change="Create", rid=None, props_sku=None):
     after = {"type": rtype, "name": name}
+    if rtype.lower() not in _NO_LOCATION:
+        after["location"] = "global" if rtype.lower() in _GLOBAL else "centralus"
     if sku:
         after["sku"] = {"name": sku}
     if props_sku:  # Key Vault and Log Analytics keep their SKU under properties
@@ -213,7 +228,14 @@ class FakeAz:
         )
         self.deployments = deployments if deployments is not None else []
         self.acr_tags = acr_tags if acr_tags is not None else [HEAD[:12], "0" * 12]
-        self.secrets = secrets if secrets is not None else list(pf.REQUIRED_SECRETS)
+        self.secrets = (
+            secrets
+            if secrets is not None
+            else [
+                {"name": n, "enabled": True, "expires": None}
+                for n in pf.REQUIRED_SECRETS
+            ]
+        )
         self.calls = []
 
     def __call__(self, args):
@@ -312,7 +334,9 @@ def test_phase2_preflight_makes_only_read_only_az_calls():
         ("deployment", "sub", "list"),
     }
     kv = next(c for c in fake.calls if c[0] == "keyvault")
-    assert kv[kv.index("--query") + 1] == "[].name"  # names only, never values
+    query = kv[kv.index("--query") + 1]
+    assert query == pf.SECRET_METADATA_QUERY
+    assert "value" not in query.lower()  # metadata only, never secret values
 
 
 @pytest.mark.parametrize(
@@ -1119,7 +1143,7 @@ def test_phase2_create_in_wrong_region_refuses():
     wi = _phase2_what_if()
     wi["changes"][-1]["after"]["location"] = "eastus2"
     report, _, _ = _run(**{**PHASE2, "what_if": wi})
-    assert any("not centralus" in r for r in report.refusals), report.refusals
+    assert any("not 'centralus'" in r for r in report.refusals), report.refusals
 
 
 def test_phase1_must_not_create_apps():
@@ -1139,8 +1163,12 @@ def test_phase1_must_not_create_apps():
         ({"git_dirty": True}, {}, "uncommitted changes"),
         ({}, {"acr_tags": ["0" * 12]}, "isn't in registry"),
         ({}, {"acr_tags": RuntimeError("az failed")}, "isn't in registry"),
-        ({}, {"secrets": ["database-url"]}, "missing secret(s)"),
-        ({}, {"secrets": RuntimeError("az failed")}, "Can't list secret names"),
+        (
+            {},
+            {"secrets": [{"name": "database-url", "enabled": True}]},
+            "missing secret(s)",
+        ),
+        ({}, {"secrets": RuntimeError("az failed")}, "Can't list secret metadata"),
     ],
 )
 def test_phase2_input_refusals(overrides, fake_kwargs, expected):
@@ -1186,3 +1214,106 @@ def test_phase2_creates_match_template():
     for _, name in pf.PHASE2_CREATES:
         if name != "stm-api":
             assert f"name: '{name}'" in module
+
+
+def _secrets(**overrides):
+    rows = []
+    for name in pf.REQUIRED_SECRETS:
+        row = {"name": name, "enabled": True, "expires": None}
+        row.update(overrides.get(name, {}))
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"enabled": False},
+        {"enabled": None},
+        {"expires": "2026-12-01T00:00:00+00:00"},  # before TODAY
+        {"expires": "2026-12-03T23:00:00Z"},  # expires today
+        {"expires": "not-a-date"},
+    ],
+)
+def test_phase2_refuses_disabled_or_expired_secret(override):
+    fake = FakeAz(secrets=_secrets(**{"db-admin-url": override}))
+    report, _, _ = _run(fake, **PHASE2)
+    assert any(
+        "not enabled or expired" in r and "db-admin-url" in r for r in report.refusals
+    ), report.refusals
+
+
+def test_phase2_accepts_future_expiry():
+    fake = FakeAz(
+        secrets=_secrets(**{"db-admin-url": {"expires": "2027-01-31T00:00:00Z"}})
+    )
+    report, _, _ = _run(fake, **PHASE2)
+    assert report.passed, report.refusals
+
+
+@pytest.mark.parametrize("location", [None, "", 42, "eastus2", "Central US"])
+def test_phase2_create_without_exact_region_refuses(location):
+    wi = _phase2_what_if()
+    after = wi["changes"][-1]["after"]
+    if location is None:
+        after.pop("location")
+    else:
+        after["location"] = location
+    report, _, _ = _run(**{**PHASE2, "what_if": wi})
+    assert any("with location" in r for r in report.refusals), report.refusals
+
+
+def test_global_and_locationless_creates_follow_their_rules():
+    wi = copy.deepcopy(GOOD_WHAT_IF)
+    wi["changes"].append(_change("Microsoft.Network/privateDnsZones", "zone"))
+    wi["changes"].append(_change("Microsoft.Authorization/roleAssignments", "ra"))
+    assert _run(what_if=wi)[0].passed
+    wi["changes"][-2]["after"]["location"] = "centralus"
+    report, _, _ = _run(what_if=wi)
+    assert any("not 'global'" in r for r in report.refusals), report.refusals
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git required")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.invalid")
+    _git(tmp_path, "config", "user.name", "t")
+    (tmp_path / ".gitignore").write_text("backend/**/__pycache__/\n")
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "main.py").write_text("x = 1\n")
+    (tmp_path / "docs").mkdir()
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "init")
+    return tmp_path
+
+
+def test_git_state_clean(repo):
+    head, dirty = pf.git_state(repo)
+    assert head and len(head) == 40 and not dirty
+
+
+def test_git_state_untracked_app_file_is_dirty(repo):
+    (repo / "backend" / "app" / "sneaky.py").write_text("print('not in HEAD')\n")
+    assert pf.git_state(repo)[1] is True
+
+
+def test_git_state_modified_tracked_file_is_dirty(repo):
+    (repo / "backend" / "app" / "main.py").write_text("x = 2\n")
+    assert pf.git_state(repo)[1] is True
+
+
+def test_git_state_ignores_untracked_outside_backend_and_gitignored(repo):
+    (repo / "poc-prices-2026-12-07.json").write_text("{}")
+    (repo / "backend" / "app" / "__pycache__").mkdir()
+    (repo / "backend" / "app" / "__pycache__" / "m.pyc").write_bytes(b"x")
+    assert pf.git_state(repo)[1] is False
+
+
+def test_git_state_outside_a_repo_is_unreadable(tmp_path):
+    assert pf.git_state(tmp_path) == (None, True)

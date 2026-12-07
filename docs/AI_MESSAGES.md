@@ -1638,3 +1638,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   - `db-admin-url` is deleted after the jobs, and its soft-deleted copy goes with the vault purge at teardown.
 - **Cost:** unchanged model. The Phase 2 preflight re-prices live with the remaining days to teardown. No personal values (balance, IP, email, subscription ID) are in tracked docs.
 - No Azure action by Claude. Not merged by Claude.
+- **Review fixes (ChatGPT review of #84 at `d4670af`, all seven addressed):**
+  1. Step 4 is now `infra/azure-poc/put-secrets.sh`: `set -euo pipefail`, a `trap` removes the temp file and unsets variables on every exit, an empty password is refused before any Azure call, and the password is URL-encoded via stdin, never argv. `tests/test_put_secrets.py` uses a fake `az` (and a recording `python3` wrapper) to check failure propagation, cleanup and no-password-in-argv; mutations (no `set -e`, password in argv, no trap) are each caught.
+  2. Key Vault check reads metadata only (`name`, `attributes.enabled`, `attributes.expires`) and requires enabled, unexpired current versions.
+  3. Untracked files under `backend/` now make the checkout dirty (`git ls-files --others --exclude-standard -- backend`), and step 5 builds from `git archive HEAD backend`. Tests use a real temp repo.
+  4. A Create with a missing, malformed or wrong location refuses (regional types need the exact region; Private DNS needs `global`; role assignments, budgets and databases have none).
+  5. The portal balance is removed from AZURE_POC.md (offer, spending-limit and expiry/teardown requirements kept; the operator enters the credit each run).
+  6. The P1 row distinguishes the merged code fix from the pending real-Azure proof.
+  7. Stale "East US 2 by default" and "$100 at $200" wording is fixed.
+  Azure suite: 219 passed locally.

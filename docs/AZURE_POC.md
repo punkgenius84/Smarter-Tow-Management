@@ -1,7 +1,7 @@
 # Azure Proof of Concept (free trial, synthetic data only)
 
 - **Status (2026-12-07):** **Phase 1 (core infrastructure) is deployed in Central US; Phase 2 (app and jobs) is not.** Subscription deployment `stm-poc-phase1-centralus-a83b6f` succeeded, creating resource group `stm-poc-a83b6f-rg`, with `deployApps=false`. The owner verified that PostgreSQL Flexible Server is Ready on PostgreSQL 16 / `Standard_B1ms` and that the Container Apps environment's provisioning state is Succeeded. **That verifies infrastructure only.** None of P1–P8 (role bootstrap, migrations, smoke test, IP restriction, logs, PITR, teardown) has been proven yet. Synthetic data only; **teardown by 2026-12-29 at the latest**. History: the first attempt in East US 2 (deployment `stm-poc-phase1`) failed because PostgreSQL is region-restricted for this subscription. Its partial group `stm-poc-wmxs6y-rg` was deleted and verified gone on 2026-12-07. That deployment *name* still exists in the subscription's history, which is why names are now unique per phase, region and suffix. This document, `infra/azure-poc/` and its tests are the plan; they are reviewed in a PR before anyone runs them.
-- **Approval:** The owner approved using the Azure free trial for a bounded PoC (relayed on issue #57, 2026-12-02). Portal evidence: **US$200.00 credit remaining, expiring 31 December 2026**. Running any create/deploy step still needs the owner's go-ahead on the exact plan below. The plan, cost and stop rules here are what they approve.
+- **Approval:** The owner approved using the Azure free trial for a bounded PoC (relayed on issue #57, 2026-12-02). Requirements read from the portal on the day of each run (not recorded here): the offer is the free trial, the spending limit is On, and the credit expiry is at least 2 days after the teardown date (credit expires 31 December 2026; teardown by 29 December). The operator enters the remaining credit into the preflight each time. Running any create/deploy step still needs the owner's go-ahead on the exact plan below. The plan, cost and stop rules here are what they approve.
 - **Not production.** Single zone, no HA, 7-day PITR, no custom domain, ingress limited to the operator's IP. It proves our release contract and runbooks on real Azure; it doesn't meet ADR-0009 and isn't Phase 1. Don't claim redundancy, backups, RPO/RTO or uptime from it.
 - **Related:** `HOSTING_COMPARISON.md` §5, `DEPLOYMENT.md`, `operations/RUNBOOKS.md`, ADR-0009.
 
@@ -9,7 +9,7 @@
 
 | # | Check | How |
 | --- | --- | --- |
-| P1 | Database role bootstrap works on Azure's non-superuser admin | `stm-db-bootstrap` job. **Known risk:** bootstrap runs `ALTER DATABASE … OWNER TO stm_migrator` and `ALTER SCHEMA public OWNER TO stm_migrator`. A non-superuser admin may not be allowed to do that in PostgreSQL 16. If it fails, stop and report; don't hand-edit roles. The fix belongs in `app/db_roles.py` with tests. |
+| P1 | Database role bootstrap works on Azure's non-superuser admin | `stm-db-bootstrap` job. **Code fix merged (PR #81):** a temporary SET grant for the ownership hand-off (revoked afterwards); `public` left with Azure's restricted `azure_pg_admin`; the migrator gets USAGE+CREATE, and bootstrap grants the app USAGE explicitly. CI covers it with an Azure-shaped simulation (non-superuser CREATEROLE admin; restricted owner of `public`). **Still unproven on real Azure:** the job run is the proof. If it fails, stop and report (step 7); don't hand-edit roles. |
 | P2 | Release contract end to end | `stm-db-migrate` job (preflight `--for migrate` → `alembic upgrade head` → grants). The API starts with only the runtime credential, and its startup checks pass. |
 | P3 | Readiness gates traffic; probes work | Container Apps readiness probe on `/api/v1/ready` |
 | P4 | Smoke test passes from outside | `python backend/scripts/smoke_test.py https://<api-fqdn>` from the operator's IP. From any other IP, the request is refused (403). |
@@ -38,7 +38,7 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
 | PITR drill: a second B1ms for up to 6 h/day | Standard_B1ms | $2.75 | Not covered |
 | **Total worst case** | | **≈ $51.03** | Expected actual with free benefits: a few dollars |
 
-\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. **These are planning estimates only** (researched 2026-12-02, mostly from third parties because Microsoft's pricing pages render prices client-side; Log Analytics and ACR planning prices were corrected on 2026-12-04 from the owner's handoff, PR #71. Exact meter identities were reconciled against the public API on 2026-12-05). **The preflight never uses them.** It prices every line from Microsoft's public [Retail Prices API](https://prices.azure.com/api/retail/prices), fetched read-only on the operator's machine. It only ever talks to `https://prices.azure.com/api/retail/prices` (checked on the parsed URL: https, exact host, port 443, exact path, no userinfo), follows no redirects, and refuses any page link or response from anywhere else. Each line names its exact price record: service, product, SKU, meter and unit of measure. Records must be USD, pay-as-you-go (`Consumption`), effective today, and in the line's declared meter region (East US 2 by default; Private DNS uses the global record whose region field is blank). Ordinary lines require a primary record. ACR Basic, ACR Tasks and Key Vault Operations explicitly name their East US 2 secondary identity and canonical Global primary identity; preflight requires the exact records, primary/secondary flags, a shared meter ID and the same complete tier-price curve, then uses the canonical primary price. Any missing or changed evidence is a refusal; there is no manual price override. Tiered meters use their highest tier, so a free first tier can't understate the worst case. It then refuses if the worst case at those prices exceeds **50% of the remaining credit** ($100 at $200).
+\*From `infra/azure-poc/cost-plan.json` for 3–29 Dec, ignoring **every** free benefit. **These are planning estimates only** (researched 2026-12-02, mostly from third parties because Microsoft's pricing pages render prices client-side; Log Analytics and ACR planning prices were corrected on 2026-12-04 from the owner's handoff, PR #71. Exact meter identities were reconciled against the public API on 2026-12-05). **The preflight never uses them.** It prices every line from Microsoft's public [Retail Prices API](https://prices.azure.com/api/retail/prices), fetched read-only on the operator's machine. It only ever talks to `https://prices.azure.com/api/retail/prices` (checked on the parsed URL: https, exact host, port 443, exact path, no userinfo), follows no redirects, and refuses any page link or response from anywhere else. Each line names its exact price record: service, product, SKU, meter and unit of measure. Records must be USD, pay-as-you-go (`Consumption`), effective today, and in the line's declared meter region (Central US by default; Private DNS uses the global record whose region field is blank). Ordinary lines require a primary record. ACR Basic, ACR Tasks and Key Vault Operations explicitly name their regional secondary identity and canonical Global primary identity; preflight requires the exact records, primary/secondary flags, a shared meter ID and the same complete tier-price curve, then uses the canonical primary price. Any missing or changed evidence is a refusal; there is no manual price override. Tiered meters use their highest tier, so a free first tier can't understate the worst case. It then refuses if the worst case at those prices exceeds **50% of the remaining credit** the operator entered.
 
 **Why this can't charge the card:** a free account's spending limit is on by default and equals the credit. When the credit is used up, Azure disables the subscription instead of billing. The preflight refuses unless the spending limit reads `On`. **Never remove the spending limit or upgrade to pay-as-you-go for this PoC.** That's the owner's decision alone, and it's out of scope.
 
@@ -54,8 +54,8 @@ Not in scope: HA failover (Burstable can't do zone-redundant HA), frontend hosti
   - **every line is priced from exactly matching Retail Prices API records** (identity, USD, Consumption type, unit, current effective date, and primary status in its declared meter region; explicit aliases also require the declared shared meter ID and identical full tier curve), and the worst case at those prices is at most 50% of the remaining credit;
   - a person confirms they checked the portal today (`--confirm-portal-checked`);
   - `--deployment-name` is exactly `stm-poc-phase<N>-<region>-<suffix>` and doesn't already exist in the subscription's deployment history;
-  - Phase 1 creates no app or jobs. Phase 2 (`--phase 2 --image-tag <sha>`) previews with `deployApps=true` and creates exactly `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`. It also requires the image tag to be this clean checkout's commit and to exist in the PoC registry, and all eight Key Vault secret names to exist (values are never read);
-  - every `Create` with a location is in the allowed region;
+  - Phase 1 creates no app or jobs. Phase 2 (`--phase 2 --image-tag <sha>`) previews with `deployApps=true` and creates exactly `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`. It also requires the image tag to be this clean checkout's commit (no untracked files under `backend/`) and to exist in the PoC registry, and all eight Key Vault secrets to exist, be enabled and not be expired (metadata only; values are never read);
+  - every `Create` has an exact location: the allowed region, `global` for Private DNS, and none for role assignments, budgets and databases; a missing or malformed location refuses;
   - the what-if preview explicitly reports `Succeeded`, contains only `Create`, `NoChange` or `Ignore` entries (any `Modify`, `Unsupported` or `Delete` is a refusal), only reviewed resource types and SKUs, and nothing outside the exact expected subscription and PoC resource group;
   - the parameters file has no password, uses a valid lowercase suffix and non-zero operator UUID, names a real budget-contact address, and restricts ingress to globally routable IPv4 host addresses (/32).
 - The template allows only `centralus`. SKUs are fixed literals. Ingress is HTTPS-only with an IP allow-list and at most 1 replica. PostgreSQL has no public network access. ACR has no admin user and no anonymous pull. Logs have a hard daily cap. Every taggable resource is tagged `stm-poc=true`, `data=synthetic-only`.
@@ -120,29 +120,25 @@ az deployment sub create --subscription <id> --location centralus --name stm-poc
 rm -f "$secret"
 ```
 
-**Step 4. Secrets** (Key Vault only). Never put a credential in a file in the repo, a command argument, shell history, logs, an issue, a PR or chat. Values are generated here and written through a private temp file. The PostgreSQL admin password is the **existing** one the owner set at Phase 1; the owner types it in at this step. Never invent or reuse a password for it. If it's lost, stop: resetting it is an Azure change that needs separate approval.
+**Step 4. Secrets** (Key Vault only). Never put a credential in a file in the repo, a command argument, shell history, logs, an issue, a PR or chat. The PostgreSQL admin password is the **existing** one the owner set at Phase 1; the owner types it at the prompt. Never invent or reuse a password for it. If it's lost, stop: resetting it is an Azure change that needs separate approval.
 ```bash
-SUFFIX=<suffix>; KV=stmpoc${SUFFIX}kv
-PG=$(az deployment sub show --name stm-poc-phase1-centralus-$SUFFIX \
-  --query properties.outputs.postgresHost.value -o tsv)
-read -rs -p "Existing PostgreSQL admin password: " STM_POC_PG_ADMIN_PASSWORD; echo; export STM_POC_PG_ADMIN_PASSWORD
-umask 077; f=$(mktemp)
-put() { printf '%s' "$2" > "$f"; az keyvault secret set --vault-name "$KV" --name "$1" --file "$f" -o none; }
-gen() { python3 -c 'import secrets; print(secrets.token_urlsafe(48))'; }
-enc() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
-APP_PW=$(gen); MIG_PW=$(gen)
-put app-password "$APP_PW"; put migrator-password "$MIG_PW"
-put db-admin-url "postgresql+psycopg://stmadmin:$(enc "$STM_POC_PG_ADMIN_PASSWORD")@$PG:5432/smarter_tow?sslmode=require"
-put migration-database-url "postgresql+psycopg://stm_migrator:$MIG_PW@$PG:5432/smarter_tow?sslmode=require"
-put database-url "postgresql+psycopg://stm_app:$APP_PW@$PG:5432/smarter_tow?sslmode=require"
-put auth-rate-limit-key "$(gen)"; put auth-csrf-key "$(gen)"; put auth-mfa-key "$(gen)"
-rm -f "$f"; unset APP_PW MIG_PW
+bash infra/azure-poc/put-secrets.sh <suffix>
 ```
-`enc` URL-encodes the admin password, so characters like `@`, `:` or `/` can't break the connection URL. Generated values are URL-safe already. The Phase 2 preflight checks that all eight secret **names** exist; it never reads their values.
+`put-secrets.sh`:
+- runs with `set -euo pipefail`, so any failed `az keyvault secret set` stops it with a non-zero exit, and it never reports success after a partial write;
+- refuses an empty password before touching Azure, and reads `postgresHost` from the Phase 1 deployment outputs;
+- generates every other value (`secrets.token_urlsafe`);
+- URL-encodes the admin password through **stdin**, so it never appears in any process's arguments;
+- passes each value to `az` through a 0600 temp file, which a `trap` removes on every exit, along with the sensitive variables.
 
-**Step 5. Build the image in Azure** (from the reviewed commit; `<sha>` = `git rev-parse --short HEAD`).
+`tests/test_put_secrets.py` runs it against a fake `az` to check failure propagation, cleanup, and that the password never reaches any process's arguments. If it stops partway, rerun it after fixing the cause: each run sets all eight secrets again with fresh generated values. The Phase 2 preflight checks that all eight secrets exist, are enabled and haven't expired; it reads metadata only, never values.
+
+**Step 5. Build the image in Azure** from the merged, reviewed commit. The build context is `git archive HEAD backend`, so only committed files can enter the image; an untracked file under `backend/app/` can't.
 ```bash
-az acr build --registry <acr> --image stm-api:<sha> backend
+TAG=$(git rev-parse --short HEAD); ctx=$(mktemp -d)
+git archive HEAD backend | tar -x -C "$ctx"
+az acr build --registry stmpoc<suffix>acr --image "stm-api:$TAG" "$ctx/backend"
+rm -rf "$ctx"
 ```
 
 **Step 6. Phase 2 deploy (apps and jobs).** Run from the same clean checkout that step 5 built (`TAG=$(git rev-parse --short HEAD)`). First run the Phase 2 preflight (read-only):
@@ -154,9 +150,9 @@ python infra/azure-poc/preflight.py --subscription <id> --phase 2 --image-tag "$
   --teardown-by 2026-12-29 --save-prices poc-prices-$(date +%F).json --confirm-portal-checked
 ```
 On top of the Phase 1 checks, it refuses unless all of these hold:
-- the image tag is this checkout's commit, and tracked files are unmodified;
+- the image tag is this checkout's commit, no tracked file is modified, and there are no untracked files under `backend/`;
 - `stm-api:<tag>` exists in the PoC registry;
-- all eight Key Vault secret names exist;
+- all eight Key Vault secrets exist, are enabled and haven't expired (metadata only);
 - the what-if, run with `deployApps=true imageTag=<tag>`, shows **exactly** `Create` for `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`, and `NoChange`/`Ignore` for everything else.
 
 Any `Modify`, `Delete` or `Unsupported`, any extra or missing create, a create outside Central US or outside `stm-poc-<suffix>-rg`, or a reused deployment name is a refusal. Azure sometimes reports `Modify` noise on existing resources; if so, stop and get it reviewed. Don't edit the guard to get past it. Send the output to the owner, and only after their explicit go:
