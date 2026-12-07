@@ -153,3 +153,74 @@ def test_bootstrap_strips_preexisting_memberships(admin_conn) -> None:
         app_password=os.environ["STM_APP_PASSWORD"],
     )
     assert _problems_as(admin_conn, app_role()) == []
+
+
+# ------------------------------------------------- Azure Flexible Server-shaped bootstrap
+# Azure's administrator is a CREATEROLE/CREATEDB non-superuser in a restricted
+# azure_pg_admin role that owns schema public. Under PostgreSQL 16 it gets only ADMIN (no
+# SET) on roles it creates, so a plain ALTER ... OWNER TO <new role> fails. This rebuilds
+# that shape in a throwaway database and runs bootstrap as the simulated administrator.
+
+
+@pytest.fixture
+def azure_shaped_db():
+    from sqlalchemy.engine import make_url
+
+    name = "stm_azure_shape_test"
+    root = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
+    with root.connect() as conn:
+        conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+        conn.execute(text(f"CREATE DATABASE {name}"))
+    engine = create_engine(make_url(ADMIN_URL).set(database=name))
+    conn = engine.connect()
+    trans = conn.begin()
+    try:
+        yield conn, name
+    finally:
+        trans.rollback()
+        conn.close()
+        engine.dispose()
+        with root.connect() as c:
+            c.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+        root.dispose()
+
+
+@needs_admin
+def test_bootstrap_as_non_superuser_admin_with_restricted_public_owner(azure_shaped_db):
+    conn, name = azure_shaped_db
+    for sql in (
+        "CREATE ROLE stm_az_restricted NOLOGIN",
+        "CREATE ROLE stm_az_admin NOLOGIN CREATEROLE CREATEDB NOSUPERUSER",
+        "GRANT stm_az_restricted TO stm_az_admin",
+        f"ALTER DATABASE {name} OWNER TO stm_az_admin",
+        "ALTER SCHEMA public OWNER TO stm_az_restricted",
+        "SET LOCAL ROLE stm_az_admin",
+    ):
+        conn.execute(text(sql))
+    bootstrap(
+        conn,
+        database=name,
+        migrator="stm_az_migrator",
+        migrator_password="m-secret",
+        app="stm_az_app",
+        app_password="a-secret",
+    )
+    conn.execute(text("RESET ROLE"))
+
+    def one(sql: str):
+        return conn.execute(text(sql)).scalar_one()
+
+    assert one(f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{name}'") == (
+        "stm_az_migrator"
+    )
+    # public is left with its restricted owner; the migrator can still run migrations.
+    assert one("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'") == (
+        "stm_az_restricted"
+    )
+    assert one("SELECT has_schema_privilege('stm_az_migrator', 'public', 'CREATE')")
+    assert not one("SELECT has_schema_privilege('stm_az_app', 'public', 'CREATE')")
+    assert not one("SELECT has_schema_privilege('public', 'public', 'CREATE')")
+    # The temporary SET grant used to hand over ownership is gone again. (The creator keeps
+    # PostgreSQL 16's automatic ADMIN membership, which allows neither SET nor INHERIT.)
+    assert not one("SELECT pg_has_role('stm_az_admin', 'stm_az_migrator', 'SET')")
+    assert not one("SELECT pg_has_role('stm_az_admin', 'stm_az_migrator', 'USAGE')")
