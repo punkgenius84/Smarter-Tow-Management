@@ -20,7 +20,7 @@ printf 'az %s\n' "$*" >> "$LOG"
 nl=$'\n'; [[ -n "${CRLF:-}" ]] && nl=$'\r\n'
 case "$1 $2" in
   "account show") printf '%s%s' "$ACTIVE_SUB" "$nl"; exit 0;;
-  "acr show") printf '%s\t%s\t%s%s' "$ACR_RG" "$ACR_ADMIN" "$ACR_LOGIN" "$nl"; exit 0;;
+  "acr show") printf '%s\t%s\t%s\t%s%s' "$ACR_RG" "$ACR_ADMIN" "$ACR_LOGIN" "$ACR_MODE" "$nl"; exit 0;;
   "acr login") exit "${LOGIN_EXIT:-0}";;
   "acr repository")
     [[ -f "$PUSHED" ]] && while read -r t; do printf '%s%s' "$t" "$nl"; done < "$PUSHED"
@@ -88,6 +88,7 @@ def env_repo(tmp_path):
             "ACR_RG": "stm-poc-abc123-rg",
             "ACR_ADMIN": "false",
             "ACR_LOGIN": "stmpocabc123acr.azurecr.io",
+            "ACR_MODE": "LegacyRegistryPermissions",
             **extra,
         }
         result = subprocess.run(
@@ -180,6 +181,9 @@ def test_untracked_files_outside_backend_and_ignored_caches_are_fine(env_repo):
         ({"ACR_RG": "some-other-rg"}, "isn't in stm-poc-abc123-rg"),
         ({"ACR_ADMIN": "true"}, "admin user enabled"),
         ({"ACR_LOGIN": "evil.example.com"}, "unexpected login server"),
+        ({"ACR_MODE": "AbacRepositoryPermissions"}, "role assignment mode"),
+        ({"ACR_MODE": ""}, "role assignment mode is 'unknown'"),
+        ({"ACR_MODE": "None"}, "role assignment mode"),
         ({"DOCKER_INFO_EXIT": "1"}, "Docker isn't running"),
     ],
 )

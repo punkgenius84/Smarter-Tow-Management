@@ -9,8 +9,9 @@
 #     bash infra/azure-poc/build-push.sh <suffix> <subscription-id> <full-commit-sha>
 #
 # Safety: refuses unless HEAD is exactly <full-commit-sha> with no modified tracked files
-# and no untracked files under backend/; refuses if the active Azure subscription differs
-# or the registry has its admin user enabled. The build context is `git archive HEAD
+# and no untracked files under backend/; refuses if the active Azure subscription differs,
+# the registry has its admin user enabled, or its role assignment mode isn't
+# LegacyRegistryPermissions (where the subscription Owner has push). The build context is `git archive HEAD
 # backend` (committed files only). Login uses the operator's Entra identity via
 # `az acr login` (no registry password); the script logs Docker out of the registry and
 # removes the build context on every exit. It creates no Azure resources, identities,
@@ -55,8 +56,9 @@ fi
 acr="stmpoc${suffix}acr"
 rg="stm-poc-${suffix}-rg"
 acr_info=$(azv acr show --subscription "$subscription" --name "$acr" \
-  --query "[resourceGroup, adminUserEnabled, loginServer]" -o tsv | tr '\n\t' '  ')
-read -r acr_rg admin login <<< "$acr_info"
+  --query "[resourceGroup, adminUserEnabled, loginServer, roleAssignmentMode]" -o tsv |
+  tr '\n\t' '  ')
+read -r acr_rg admin login mode <<< "$acr_info"
 if [[ "${acr_rg,,}" != "$rg" ]]; then
   echo "REFUSED: registry ${acr} isn't in ${rg} (found ${acr_rg:-none})." >&2
   exit 1
@@ -66,6 +68,15 @@ if [[ "$admin" != "false" ]]; then
   exit 1
 fi
 [[ "$login" == "${acr}.azurecr.io" ]] || { echo "REFUSED: unexpected login server ${login}." >&2; exit 1; }
+# Owner's push permission holds only in "RBAC Registry Permissions" mode. In ABAC mode
+# (AbacRepositoryPermissions) Owner grants no data-plane access, and this script never
+# changes role assignments. A missing value (for example an old Azure CLI) also refuses.
+if [[ "${mode:-}" != "LegacyRegistryPermissions" ]]; then
+  echo "REFUSED: registry ${acr} role assignment mode is '${mode:-unknown}', not" \
+    "LegacyRegistryPermissions (RBAC Registry Permissions). Update Azure CLI (az upgrade) or" \
+    "check the registry's Properties in the portal; don't change role assignments here." >&2
+  exit 1
+fi
 
 docker info >/dev/null 2>&1 || { echo "REFUSED: Docker isn't running." >&2; exit 1; }
 

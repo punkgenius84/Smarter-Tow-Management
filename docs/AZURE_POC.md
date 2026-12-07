@@ -153,7 +153,7 @@ bash infra/azure-poc/build-push.sh <suffix> <subscription-id> <merged-commit-sha
 `build-push.sh` refuses unless:
 - HEAD is exactly the given full commit, with no modified tracked files and no untracked files under `backend/`;
 - the active subscription matches;
-- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled and the expected login server;
+- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled, the expected login server, and role assignment mode `LegacyRegistryPermissions` ("RBAC Registry Permissions", where the subscription Owner has push; ABAC mode or an unreadable mode refuses);
 - Docker is running.
 
 It then:
@@ -162,7 +162,7 @@ It then:
 - confirms that tag is listed in the registry;
 - logs Docker out and deletes the build context on every exit.
 
-It creates no Azure resources, identities, role assignments or secrets. `tests/test_build_push.py` runs it against a real temp git repo with fake `docker`/`az`. If the push fails with an authorization error, the registry may be in ABAC permissions mode, where Owner no longer grants push: stop and report, and don't add role assignments without approval.
+It creates no Azure resources, identities, role assignments or secrets. `tests/test_build_push.py` runs it against a real temp git repo with fake `docker`/`az`. If the script refuses on the role assignment mode, or the push still fails with an authorization error, stop and report. Don't add role assignments or change the registry's mode without approval. (The template doesn't set `roleAssignmentMode`; pinning it is a possible follow-up, but it would surface in the Phase 2 what-if.)
 
 The Phase 2 preflight (step 6) still runs from the Cloud Shell checkout of the **same commit** and verifies the tag exists in the registry.
 
