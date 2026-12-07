@@ -10,9 +10,9 @@ targetScope = 'subscription'
 
 @description('Region. Only regions reviewed for this PoC are allowed.')
 @allowed([
-  'eastus2'
+  'centralus'
 ])
-param location string = 'eastus2'
+param location string = 'centralus'
 
 @description('Short suffix that makes globally unique names (lowercase letters/digits, 3-8 chars).')
 @minLength(3)

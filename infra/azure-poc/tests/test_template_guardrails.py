@@ -124,7 +124,7 @@ def test_admin_password_is_secure_with_no_default():
 
 
 def test_region_is_restricted_and_everything_is_tagged_synthetic():
-    assert "@allowed([\n  'eastus2'\n])" in MAIN
+    assert "@allowed([\n  'centralus'\n])" in MAIN
     assert "data: 'synthetic-only'" in MAIN and "'stm-poc': 'true'" in MAIN
     taggable = re.findall(r"^resource (\w+) '([^@']+)@", MODULE, re.MULTILINE)
     untaggable = {
