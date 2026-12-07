@@ -1674,3 +1674,8 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   - `build-push.sh` is kept as the documented workstation fallback.
   - Tests: `test_image_build.py` has 29 (stateful fake az/gh plus static workflow checks); 10 mutations are each caught. Azure suite: 296 passed.
   - **Hash correction:** #84's merge commit is `de1b2b3e06381c5d1a46cce05caa775483f7d16d` (40 chars); a 39-char truncation caused the owner's earlier false "incorrect Git commit" stop.
+- **Review fixes (ChatGPT review of #85 at `03d15be`):**
+  1. **The federated credential subject now uses GitHub's immutable format:** `repo:punkgenius84@244138932/Smarter-Tow-Management@1469509261:ref:refs/heads/main`. The repo was created 2026-11-24, after the 2026-07-15 rollout. I verified the IDs and creation date with the GitHub API and the format in GitHub's and Microsoft's docs. The IDs are read live, and the script also refuses if the repo has a custom OIDC subject template.
+  2. **No reuse of an existing build identity:** if `stm-poc-<suffix>-build-id` exists, the script refuses before any write or cleanup trap and says to run the cleanup script first.
+  3. **No overwrite or deletion of pre-existing GitHub secrets:** if either `AZURE_POC_BUILD_CLIENT_ID` or `AZURE_POC_TENANT_ID` exists, it refuses before any Azure write.
+  Tests assert no create, delete, secret set/delete or dispatch on a collision, and that pre-existing state is untouched. Mutations (old subject, each collision check off, OIDC check off) are each caught. Azure suite: 298 passed.

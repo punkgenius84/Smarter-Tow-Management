@@ -8,7 +8,9 @@
 #   1. user-assigned identity stm-poc-<suffix>-build-id (tagged stm-poc=true), separate
 #      from the app's runtime identity;
 #   2. one federated credential on it trusting only GitHub OIDC tokens for this repo's
-#      main branch (no client secret or password anywhere);
+#      main branch, using GitHub's immutable subject format (repo:<owner>@<owner-id>/
+#      <repo>@<repo-id>:ref:refs/heads/main, read live from the GitHub API) because the
+#      repository was created after GitHub's 2026-07-15 rollout (no secret or password);
 #   3. one AcrPush role assignment for it, scoped to the PoC registry only;
 #   4. GitHub Actions secrets AZURE_POC_BUILD_CLIENT_ID and AZURE_POC_TENANT_ID, set from
 #      stdin (never printed).
@@ -20,7 +22,10 @@
 # exactly <full-commit-sha> and contains the workflow; the active subscription matches;
 # the registry is stmpoc<suffix>acr in stm-poc-<suffix>-rg with admin disabled and
 # role assignment mode LegacyRegistryPermissions (AcrPush is honoured only there; this
-# script never changes the registry's mode). The subscription ID is never printed.
+# script never changes the registry's mode); the repo uses GitHub's default OIDC subject
+# (no custom claim template); and neither the build identity nor the two GitHub secrets
+# already exist (they are reserved for this run; run image-build-cleanup.sh first if a
+# previous run left them). The subscription ID is never printed.
 # No subscription, offer or spending-limit setting is touched.
 set -euo pipefail
 
@@ -52,8 +57,13 @@ refuse() { echo "REFUSED: $*" >&2; exit 1; }
 
 # --- read-only checks; nothing is created until all pass ---------------------------
 gh auth status >/dev/null 2>&1 || refuse "GitHub CLI isn't signed in (gh auth login)."
-full_name=$(gh api "repos/${repo_slug}" --jq .full_name)
+repo_info=$(gh api "repos/${repo_slug}" --jq '"\(.full_name) \(.owner.login) \(.owner.id) \(.name) \(.id)"')
+read -r full_name owner_login owner_id repo_name repo_id <<< "$repo_info"
 [[ "${full_name,,}" == "${repo_slug,,}" ]] || refuse "unexpected repository ${full_name}."
+[[ "$owner_id" =~ ^[0-9]+$ && "$repo_id" =~ ^[0-9]+$ ]] || refuse "couldn't read the repository IDs."
+oidc_default=$(gh api "repos/${full_name}/actions/oidc/customization/sub" --jq .use_default)
+[[ "$oidc_default" == "true" ]] ||
+  refuse "this repo customizes its OIDC subject claim; the federated credential would not match."
 main_sha=$(gh api "repos/${full_name}/commits/main" --jq .sha)
 [[ "$main_sha" == "$expected" ]] ||
   refuse "main is at ${main_sha}, not the reviewed commit ${expected}."
@@ -75,7 +85,21 @@ read -r acr_id acr_rg admin login mode <<< "$acr_info"
   refuse "registry role assignment mode is '${mode:-unknown}'; AcrPush needs" \
     "LegacyRegistryPermissions. Stop: the ABAC route needs a separate owner decision."
 
-subject="repo:${full_name}:ref:refs/heads/main"
+# GitHub's immutable subject format (repositories created after 2026-07-15).
+subject="repo:${owner_login}@${owner_id}/${repo_name}@${repo_id}:ref:refs/heads/main"
+
+# Reserved names must not exist yet: this run owns everything it later cleans up.
+if azv identity show --subscription "$subscription" -g "$rg" -n "$identity" -o none 2>/dev/null; then
+  refuse "${identity} already exists (an earlier run?). Run image-build-cleanup.sh ${suffix}" \
+    "<subscription-id> first, then retry."
+fi
+existing_secrets=$(gh secret list --repo "$full_name" --json name --jq '.[].name')
+for name in AZURE_POC_BUILD_CLIENT_ID AZURE_POC_TENANT_ID; do
+  if grep -qx "$name" <<< "$existing_secrets"; then
+    refuse "GitHub secret ${name} already exists; it's reserved for this run. Run" \
+      "image-build-cleanup.sh first (or remove it), then retry."
+  fi
+done
 
 # --- from here on, always clean up on exit (also if the run is interrupted) ---------
 created=""
@@ -92,26 +116,18 @@ trap finish EXIT
 
 echo "Creating temporary build identity ${identity} in ${rg}..."
 created=1
-if ! azv identity show --subscription "$subscription" -g "$rg" -n "$identity" -o none 2>/dev/null; then
-  az identity create --subscription "$subscription" -g "$rg" -n "$identity" \
-    --location centralus --tags stm-poc=true data=synthetic-only purpose=image-build -o none
-fi
+az identity create --subscription "$subscription" -g "$rg" -n "$identity" \
+  --location centralus --tags stm-poc=true data=synthetic-only purpose=image-build -o none
 id_info=$(azv identity show --subscription "$subscription" -g "$rg" -n "$identity" \
   --query "[principalId, clientId, tenantId]" -o tsv | tr '\n\t' '  ')
 read -r principal client tenant <<< "$id_info"
 [[ "$principal" =~ $uuid && "$client" =~ $uuid && "$tenant" =~ $uuid ]] ||
   refuse "couldn't read the build identity's IDs."
 
-existing_subject=$(azv identity federated-credential show --subscription "$subscription" \
-  -g "$rg" --identity-name "$identity" -n "$fic" --query subject -o tsv 2>/dev/null || true)
-if [[ -z "$existing_subject" ]]; then
-  az identity federated-credential create --subscription "$subscription" -g "$rg" \
-    --identity-name "$identity" -n "$fic" \
-    --issuer https://token.actions.githubusercontent.com \
-    --subject "$subject" --audiences api://AzureADTokenExchange -o none
-elif [[ "$existing_subject" != "$subject" ]]; then
-  refuse "federated credential ${fic} exists with an unexpected subject."
-fi
+az identity federated-credential create --subscription "$subscription" -g "$rg" \
+  --identity-name "$identity" -n "$fic" \
+  --issuer https://token.actions.githubusercontent.com \
+  --subject "$subject" --audiences api://AzureADTokenExchange -o none
 
 assigned=$(azv role assignment list --subscription "$subscription" --scope "$acr_id" \
   --assignee "$principal" --role "$acr_push_role" --query "length(@)" -o tsv)

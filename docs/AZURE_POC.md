@@ -143,14 +143,16 @@ bash infra/azure-poc/image-build.sh <suffix> "$(az account show --query id -o ts
 `image-build.sh` refuses **before creating anything** unless:
 - `gh` is signed in, main's HEAD is exactly `$SHA`, and the workflow is on main;
 - the active subscription matches the one given;
-- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled, the expected login server, and role assignment mode `LegacyRegistryPermissions`. ABAC mode is a stop for a separate owner decision; the script never changes the mode.
+- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled, the expected login server, and role assignment mode `LegacyRegistryPermissions`. ABAC mode is a stop for a separate owner decision; the script never changes the mode;
+- the repo uses GitHub's default OIDC subject (no custom claim template);
+- the build identity and the GitHub secrets `AZURE_POC_BUILD_CLIENT_ID` / `AZURE_POC_TENANT_ID` **don't already exist**. These names are reserved for this run, so it never adopts, overwrites or deletes anything it didn't create. If an earlier run left them, run the cleanup script first.
 
 It then creates, temporarily:
 
 | Created | Scope | Why |
 |---|---|---|
 | User-assigned identity `stm-poc-<suffix>-build-id` (tagged `stm-poc=true`) | PoC resource group | A dedicated build identity, separate from the app's runtime identity `stm-poc-<suffix>-id` |
-| Federated credential `github-main`: issuer `https://token.actions.githubusercontent.com`, subject `repo:punkgenius84/Smarter-Tow-Management:ref:refs/heads/main` | That identity | Only this repo's main branch can sign in; no client secret or password exists |
+| Federated credential `github-main`: issuer `https://token.actions.githubusercontent.com`, subject `repo:punkgenius84@244138932/Smarter-Tow-Management@1469509261:ref:refs/heads/main` (GitHub's **immutable** format; the repo was created after GitHub's 2026-07-15 rollout, and the IDs are read live from the GitHub API) | That identity | Only this repo's main branch can sign in; no client secret or password exists |
 | `AcrPush` role assignment | The PoC registry only | Push and pull images; nothing else in Azure |
 | GitHub secrets `AZURE_POC_BUILD_CLIENT_ID`, `AZURE_POC_TENANT_ID` | This repo | Set from stdin; never printed. No subscription ID is stored anywhere |
 

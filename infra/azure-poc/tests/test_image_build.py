@@ -71,7 +71,9 @@ case "$1 $2" in
 esac
 if [[ "$1" == api ]]; then
   case "$2" in
-    repos/punkgenius84/Smarter-Tow-Management) echo "punkgenius84/Smarter-Tow-Management";;
+    repos/punkgenius84/Smarter-Tow-Management)
+      echo "punkgenius84/Smarter-Tow-Management punkgenius84 244138932 Smarter-Tow-Management 1469509261";;
+    */actions/oidc/customization/sub) echo "${OIDC_DEFAULT:-true}";;
     */commits/main) echo "$MAIN_SHA";;
     */contents/*) [[ -n "${NO_WORKFLOW:-}" ]] && exit 1; echo azure-poc-image.yml;;
     *) exit 98;;
@@ -142,9 +144,12 @@ def test_full_run_creates_dispatches_verifies_and_cleans_up(harness):
     assert (
         "identity create --subscription" in log and "-n stm-poc-abc123-build-id" in log
     )
+    # GitHub's immutable subject format (repo created after 2026-07-15), IDs read live.
     assert (
-        "--subject repo:punkgenius84/Smarter-Tow-Management:ref:refs/heads/main" in log
+        "--subject repo:punkgenius84@244138932/Smarter-Tow-Management@1469509261"
+        ":ref:refs/heads/main" in log
     )
+    assert "--subject repo:punkgenius84/Smarter-Tow-Management:" not in log
     assert "--issuer https://token.actions.githubusercontent.com" in log
     assert (
         f"--scope {ACR_ID}" in log
@@ -196,26 +201,44 @@ def test_secret_values_reach_gh_only_via_stdin(harness):
     assert not list(s.glob("secret-*"))  # cleanup ran on the error path
 
 
-def test_reruns_are_idempotent(harness):
-    s = harness.state
-    for f in ("identity", "role"):
-        (s / f).touch()
-    (s / "fic").write_text(
-        "repo:punkgenius84/Smarter-Tow-Management:ref:refs/heads/main\n"
-    )
-    result, _ = _setup(harness)
-    assert result.returncode == 0, result.stderr
-    assert not (s / "creates").exists()  # nothing created twice
+def _no_mutation(log):
+    for verb in (
+        "identity create",
+        "identity delete",
+        "federated-credential create",
+        "federated-credential delete",
+        "role assignment create",
+        "role assignment delete",
+        "secret set",
+        "secret delete",
+        "workflow run",
+    ):
+        assert verb not in log, verb
 
 
-def test_existing_fic_with_other_subject_refuses_and_cleans(harness):
+def test_existing_build_identity_refuses_without_touching_it(harness):
     s = harness.state
-    (s / "identity").touch()
+    (s / "identity").touch()  # left by an earlier run, or someone else's
+    (s / "role").touch()
     (s / "fic").write_text("repo:someone/else:ref:refs/heads/main\n")
     result, log = _setup(harness)
-    assert result.returncode == 1 and "unexpected subject" in result.stderr
-    assert "gh workflow run" not in log
-    assert not (s / "identity").exists()  # cleanup ran
+    assert result.returncode == 1 and "already exists" in result.stderr
+    assert "image-build-cleanup.sh abc123" in result.stderr
+    _no_mutation(log)
+    assert (s / "identity").exists() and (s / "role").exists() and (s / "fic").exists()
+
+
+@pytest.mark.parametrize("name", ["AZURE_POC_BUILD_CLIENT_ID", "AZURE_POC_TENANT_ID"])
+def test_existing_github_secret_refuses_before_any_azure_write(harness, name):
+    s = harness.state
+    (s / f"secret-{name}").write_text("pre-existing")
+    result, log = _setup(harness)
+    assert (
+        result.returncode == 1
+        and f"GitHub secret {name} already exists" in result.stderr
+    )
+    _no_mutation(log)
+    assert (s / f"secret-{name}").read_text() == "pre-existing"  # untouched
 
 
 @pytest.mark.parametrize(
@@ -233,6 +256,7 @@ def test_existing_fic_with_other_subject_refuses_and_cleans(harness):
         ({"ACR_LOGIN": "evil.example.com"}, "unexpected login server"),
         ({"ACR_MODE": "AbacRepositoryPermissions"}, "role assignment mode"),
         ({"ACR_MODE": ""}, "role assignment mode is 'unknown'"),
+        ({"OIDC_DEFAULT": "false"}, "customizes its OIDC subject claim"),
     ],
 )
 def test_preconditions_refuse_before_creating_anything(harness, extra, expected):
