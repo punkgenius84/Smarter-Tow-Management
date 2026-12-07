@@ -1679,3 +1679,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   2. **No reuse of an existing build identity:** if `stm-poc-<suffix>-build-id` exists, the script refuses before any write or cleanup trap and says to run the cleanup script first.
   3. **No overwrite or deletion of pre-existing GitHub secrets:** if either `AZURE_POC_BUILD_CLIENT_ID` or `AZURE_POC_TENANT_ID` exists, it refuses before any Azure write.
   Tests assert no create, delete, secret set/delete or dispatch on a collision, and that pre-existing state is untouched. Mutations (old subject, each collision check off, OIDC check off) are each caught. Azure suite: 298 passed.
+- **Review fixes 4–5 (ChatGPT, #85):**
+  - `image-build-cleanup.sh` prints `CLEAN` only when the identity is confirmed gone (via `ResourceNotFound`) and the secrets were checked and deleted.
+  - An unavailable `gh`, a failed secret delete, or any Azure lookup error other than `ResourceNotFound` makes it print `INCOMPLETE` with reasons and exit 1.
+  - Setup also classifies its collision lookup as present/absent/error, and refuses on error.
+  - Setup's EXIT trap turns a zero status into 1 when cleanup fails (an earlier non-zero status is kept), and prints `CLEANUP INCOMPLETE` and `STEP 5 NOT DONE`. `STEP 5 DONE` is printed only after a verified push **and** a `CLEAN` cleanup.
+  - The redundant FIC delete is dropped, since deleting the identity removes its federated credentials.
+  - The runbook spells out the retry: re-authenticate az and gh, run cleanup until CLEAN, then retry.
+  - Tests: 5 new; mutations each caught. Azure suite: 303 passed.

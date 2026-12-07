@@ -163,7 +163,11 @@ Next it dispatches `.github/workflows/azure-poc-image.yml` on main with the exac
 - exchanges its Entra token for a registry token at ACR's `/oauth2/exchange` (the build identity needs no ARM access or subscription);
 - pushes `stm-api:<first 7 hex>`, with retries while the role assignment propagates, and verifies the manifest.
 
-Finally the script verifies the tag with the owner's own `az`, and then **always** runs `image-build-cleanup.sh`, which deletes the role assignment, the federated credential, the identity and both GitHub secrets, and **keeps the image**. Cleanup also runs if the script errors or is interrupted after setup started. **If Cloud Shell disconnects, run it yourself**; it's idempotent:
+Finally the script verifies the tag with the owner's own `az`, and then **always** runs `image-build-cleanup.sh`, which deletes the role assignment, the identity (taking its federated credential with it) and both GitHub secrets, and **keeps the image**. Cleanup also runs if the script errors or is interrupted after setup started.
+- `STEP 5 DONE` prints only if the image is verified **and** cleanup printed `CLEAN`.
+- If cleanup can't confirm everything is gone, it prints `INCOMPLETE` with the reasons and exits non-zero. That happens if `gh` isn't signed in, or if an Azure lookup fails for any reason other than a confirmed `ResourceNotFound`. Setup then prints `CLEANUP INCOMPLETE` and `STEP 5 NOT DONE`, and exits non-zero even if the push worked.
+
+**Retrying after an interruption or dropped Cloud Shell:** setup refuses if the build identity or either secret already exists, and never adopts them. Re-authenticate (`az login`, `gh auth login`), then run the idempotent cleanup until it prints `CLEAN`, then retry setup:
 ```bash
 bash infra/azure-poc/image-build-cleanup.sh <suffix> "$(az account show --query id -o tsv)"
 ```

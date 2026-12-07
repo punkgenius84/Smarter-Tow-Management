@@ -54,6 +54,18 @@ acr_push_role="8311e382-0749-4cb8-b61a-304f252e45ec" # built-in AcrPush
 tag="${expected:0:7}"
 azv() { az "$@" | tr -d '\r'; }
 refuse() { echo "REFUSED: $*" >&2; exit 1; }
+# present | absent | error: only a confirmed ResourceNotFound counts as absent, so an
+# authorization or network failure is never mistaken for "doesn't exist".
+identity_state() {
+  local err
+  if err=$(az identity show --subscription "$subscription" -g "$rg" -n "$identity" -o none 2>&1); then
+    echo present
+  elif grep -q "ResourceNotFound" <<< "$err"; then
+    echo absent
+  else
+    echo error
+  fi
+}
 
 # --- read-only checks; nothing is created until all pass ---------------------------
 gh auth status >/dev/null 2>&1 || refuse "GitHub CLI isn't signed in (gh auth login)."
@@ -89,10 +101,13 @@ read -r acr_id acr_rg admin login mode <<< "$acr_info"
 subject="repo:${owner_login}@${owner_id}/${repo_name}@${repo_id}:ref:refs/heads/main"
 
 # Reserved names must not exist yet: this run owns everything it later cleans up.
-if azv identity show --subscription "$subscription" -g "$rg" -n "$identity" -o none 2>/dev/null; then
-  refuse "${identity} already exists (an earlier run?). Run image-build-cleanup.sh ${suffix}" \
-    "<subscription-id> first, then retry."
-fi
+case "$(identity_state)" in
+  absent) ;;
+  present)
+    refuse "${identity} already exists (an earlier run?). Re-authenticate az and gh, run" \
+      "image-build-cleanup.sh ${suffix} <subscription-id>, confirm it prints CLEAN, then retry." ;;
+  *) refuse "couldn't confirm whether ${identity} exists (authorization or network error)." ;;
+esac
 existing_secrets=$(gh secret list --repo "$full_name" --json name --jq '.[].name')
 for name in AZURE_POC_BUILD_CLIENT_ID AZURE_POC_TENANT_ID; do
   if grep -qx "$name" <<< "$existing_secrets"; then
@@ -103,12 +118,25 @@ done
 
 # --- from here on, always clean up on exit (also if the run is interrupted) ---------
 created=""
+verified=""
 finish() {
   status=$?
   if [[ -n "$created" ]]; then
     echo "Cleaning up the temporary build identity, role assignment and secrets..."
-    bash "${here}/image-build-cleanup.sh" "$suffix" "$subscription" ||
-      echo "WARNING: cleanup didn't finish; rerun image-build-cleanup.sh ${suffix} <subscription-id>." >&2
+    if ! bash "${here}/image-build-cleanup.sh" "$suffix" "$subscription"; then
+      echo "" >&2
+      echo "!!! CLEANUP INCOMPLETE: temporary build credentials may remain (identity" \
+        "${identity}, its AcrPush role, GitHub secrets). Re-authenticate az and gh and run:" >&2
+      echo "!!!   bash infra/azure-poc/image-build-cleanup.sh ${suffix} <subscription-id>" >&2
+      echo "!!! until it prints CLEAN." >&2
+      [[ "$status" == 0 ]] && status=1 # a cleanup failure never reports success
+    fi
+  fi
+  if [[ "$status" == 0 && -n "$verified" ]]; then
+    echo "STEP 5 DONE: stm-api:${tag} is in ${acr}; temporary credentials removed." \
+      "Use --image-tag ${tag} for the Phase 2 preflight."
+  else
+    echo "STEP 5 NOT DONE (exit ${status})." >&2
   fi
   exit "$status"
 }
@@ -163,4 +191,5 @@ gh run watch "$run_id" --repo "$full_name" --exit-status --interval 15 ||
 tags=$(azv acr repository show-tags --subscription "$subscription" --name "$acr" \
   --repository stm-api -o tsv)
 grep -qx "$tag" <<< "$tags" || refuse "stm-api:${tag} isn't in ${acr} after the run."
-echo "STEP 5 DONE: stm-api:${tag} is in ${acr}. Use --image-tag ${tag} for the Phase 2 preflight."
+echo "Verified stm-api:${tag} in ${acr}."
+verified=1

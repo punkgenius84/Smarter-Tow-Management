@@ -32,11 +32,18 @@ case "$1 $2" in
       printf '%s\t%s\t%s\t%s\t%s\n' "$ACR_ID" "$ACR_RG" "$ACR_ADMIN" "$ACR_LOGIN" "$ACR_MODE"
     else echo "$ACR_ID"; fi; exit 0;;
   "acr repository") [[ -f "$S/pushed" ]] && cat "$S/pushed"; exit 0;;
-  "identity show") [[ -f "$S/identity" ]] || exit 3
+  "identity show")
+    if [[ -n "${ID_SHOW_FORBIDDEN:-}" ]]; then
+      echo "ERROR: (AuthorizationFailed) The client does not have authorization" >&2; exit 1
+    fi
+    if [[ ! -f "$S/identity" ]]; then
+      echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.ManagedIdentity/userAssignedIdentities/x' was not found." >&2
+      exit 3
+    fi
     if [[ "$*" == *"principalId, clientId"* ]]; then printf '%s\t%s\t%s\n' "$PRINCIPAL" "$CLIENT" "$TENANT"
     elif [[ "$*" == *principalId* ]]; then echo "$PRINCIPAL"; fi; exit 0;;
   "identity create") touch "$S/identity"; echo create-identity >> "$S/creates"; exit 0;;
-  "identity delete") rm -f "$S/identity"; exit 0;;
+  "identity delete") rm -f "$S/identity" "$S/fic"; exit 0;;  # FICs go with the identity
 esac
 case "$1 $2 $3" in
   "identity federated-credential show") [[ -f "$S/fic" ]] || exit 3; cat "$S/fic"; exit 0;;
@@ -57,7 +64,9 @@ FAKE_GH = r"""#!/usr/bin/env bash
 printf 'gh %s\n' "$*" >> "$LOG"
 S="$STATE"
 case "$1 $2" in
-  "auth status") exit "${GH_AUTH_EXIT:-0}";;
+  "auth status")
+    [[ -n "${GH_AUTH_FAIL_AFTER_DISPATCH:-}" && -f "$S/dispatched" ]] && exit 1
+    exit "${GH_AUTH_EXIT:-0}";;
   "secret set") cat > "$S/secret-$3"; cp "$S/secret-$3" "$S/received-$3"; exit 0;;
   "secret list") for f in "$S"/secret-*; do [[ -e "$f" ]] && echo "${f##*/secret-}"; done; exit 0;;
   "secret delete") rm -f "$S/secret-$3"; exit 0;;
@@ -138,6 +147,7 @@ def test_full_run_creates_dispatches_verifies_and_cleans_up(harness):
     result, log = _setup(harness)
     assert result.returncode == 0, result.stderr
     assert "STEP 5 DONE: stm-api:de1b2b3" in result.stdout
+    assert result.stdout.index("CLEAN:") < result.stdout.index("STEP 5 DONE")
     assert "--image-tag de1b2b3" in result.stdout
     assert "https://github.com/x/actions/runs/4242" in result.stdout
     # Scope of what was created.
@@ -383,3 +393,50 @@ def test_workflow_builds_from_archive_and_verifies(wf):
         s for s in wf["jobs"]["build-push"]["steps"] if "checkout" in s.get("uses", "")
     )
     assert checkout["with"]["persist-credentials"] is False
+
+
+# --------------------------------------------- honest cleanup and status (review #85)
+
+
+def test_cleanup_without_gh_is_incomplete_not_clean(harness):
+    s = harness.state
+    (s / "identity").touch()
+    (s / "secret-AZURE_POC_TENANT_ID").write_text(TENANT)
+    result, _ = harness(CLEANUP, "abc123", SUB, GH_AUTH_EXIT="1")
+    assert result.returncode == 1
+    assert "CLEAN:" not in result.stdout and "INCOMPLETE" in result.stderr
+    assert "GitHub secrets" in result.stderr
+    assert not (s / "identity").exists()  # the Azure part still ran
+    assert (s / "secret-AZURE_POC_TENANT_ID").exists()
+
+
+def test_cleanup_forbidden_lookup_is_not_treated_as_gone(harness):
+    s = harness.state
+    (s / "identity").touch()
+    result, log = harness(CLEANUP, "abc123", SUB, ID_SHOW_FORBIDDEN="1")
+    assert result.returncode == 1 and "INCOMPLETE" in result.stderr
+    assert "CLEAN:" not in result.stdout
+    assert "identity delete" not in log and (s / "identity").exists()
+
+
+def test_setup_forbidden_identity_lookup_refuses_without_mutation(harness):
+    result, log = _setup(harness, ID_SHOW_FORBIDDEN="1")
+    assert result.returncode == 1 and "couldn't confirm whether" in result.stderr
+    _no_mutation(log)
+
+
+def test_cleanup_failure_after_successful_push_is_not_success(harness):
+    s = harness.state
+    result, _ = _setup(harness, GH_AUTH_FAIL_AFTER_DISPATCH="1")
+    assert (s / "pushed").exists()  # the image itself made it
+    assert result.returncode == 1
+    assert "STEP 5 DONE" not in result.stdout
+    assert "CLEANUP INCOMPLETE" in result.stderr and "STEP 5 NOT DONE" in result.stderr
+    assert any(s.glob("secret-*"))  # really left behind, and reported as such
+
+
+def test_cleanup_failure_keeps_an_earlier_failure_status(harness):
+    result, _ = _setup(harness, RUN_EXIT="1", GH_AUTH_FAIL_AFTER_DISPATCH="1")
+    assert result.returncode == 1
+    assert "failed; no image is assumed" in result.stderr
+    assert "CLEANUP INCOMPLETE" in result.stderr
