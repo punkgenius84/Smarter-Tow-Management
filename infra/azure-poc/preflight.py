@@ -59,6 +59,7 @@ POSTGRES_EDITION = "Burstable"
 POSTGRES_SKU = "Standard_B1ms"
 REQUIRED_PROVIDERS = (
     "Microsoft.App",
+    "Microsoft.Consumption",  # the resource-group budget
     "Microsoft.ContainerRegistry",
     "Microsoft.DBforPostgreSQL",
     "Microsoft.KeyVault",

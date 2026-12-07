@@ -940,3 +940,17 @@ def test_null_nested_reasons_pass():
             sku["reason"] = None
     report, _, _ = _run(FakeAz(pg_capabilities=caps))
     assert report.passed, report.refusals
+
+
+def test_every_template_resource_namespace_is_a_required_provider():
+    """A namespace the template deploys must be checked as Registered first."""
+    deployable = {t.split("/")[0] for t in pf.ALLOWED_RESOURCE_TYPES}
+    # Resource groups and role assignments are always available on a subscription.
+    always_on = {"microsoft.resources", "microsoft.authorization"}
+    required = {n.casefold() for n in pf.REQUIRED_PROVIDERS}
+    assert deployable - always_on <= required, deployable - always_on - required
+
+
+def test_unregistered_consumption_provider_refuses():
+    report, _, _ = _run(FakeAz(providers={"Microsoft.Consumption": "NotRegistered"}))
+    assert any("Microsoft.Consumption" in r for r in report.refusals), report.refusals
