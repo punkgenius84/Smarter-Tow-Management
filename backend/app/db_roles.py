@@ -82,8 +82,15 @@ def bootstrap(
         literal = conn.execute(text("SELECT quote_literal(:pw)"), {"pw": password}).scalar_one()
         conn.execute(text(f"{verb} ROLE {_ident(role)} WITH {attrs} PASSWORD {literal}"))
     _revoke_memberships(conn, app)
+    # PostgreSQL 16: changing an owner requires being able to SET ROLE to the new owner.
+    # A non-superuser admin (Azure Flexible Server's administrator) gets only ADMIN on
+    # roles it creates, not SET, so grant SET temporarily and drop it again below.
+    temporary_set = _grant_temporary_set(conn, migrator)
     conn.execute(text(f"ALTER DATABASE {_ident(database)} OWNER TO {_ident(migrator)}"))
-    conn.execute(text(f"ALTER SCHEMA public OWNER TO {_ident(migrator)}"))
+    # Don't take ownership of schema public: on Azure it stays owned by the restricted
+    # azure_pg_admin role. The migrator needs only USAGE and CREATE to run migrations;
+    # on vanilla PostgreSQL 15+ it owns public anyway via pg_database_owner.
+    conn.execute(text(f"GRANT USAGE, CREATE ON SCHEMA public TO {_ident(migrator)}"))
     conn.execute(text("REVOKE CREATE ON SCHEMA public FROM PUBLIC"))
     conn.execute(text(f"REVOKE CREATE ON SCHEMA public FROM {_ident(app)}"))
     conn.execute(text(f"GRANT CONNECT ON DATABASE {_ident(database)} TO {_ident(app)}"))
@@ -97,6 +104,27 @@ def bootstrap(
         text("SELECT sequencename FROM pg_sequences WHERE schemaname = 'public'")
     ):
         conn.execute(text(f"ALTER SEQUENCE public.{_ident(seq)} OWNER TO {_ident(migrator)}"))
+    if temporary_set:
+        conn.execute(text(f"REVOKE {_ident(migrator)} FROM CURRENT_USER"))
+
+
+def _grant_temporary_set(conn: Connection, role: str) -> bool:
+    """Let a non-superuser admin SET ROLE to ``role`` (needed to hand it ownership).
+
+    Returns True if a grant was added, so the caller can revoke it afterwards. Superusers
+    and admins that can already SET ROLE to it need nothing.
+    """
+    can_set = conn.execute(
+        text(
+            "SELECT rolsuper OR pg_has_role(current_user, :r, 'SET') "
+            "FROM pg_roles WHERE rolname = current_user"
+        ),
+        {"r": role},
+    ).scalar_one()
+    if can_set:
+        return False
+    conn.execute(text(f"GRANT {_ident(role)} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE"))
+    return True
 
 
 def _revoke_memberships(conn: Connection, role: str) -> None:
