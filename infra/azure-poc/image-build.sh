@@ -18,7 +18,8 @@
 # waits for it, verifies the tag in the registry, and runs image-build-cleanup.sh, which
 # removes 1-4 and keeps the image. If the shell drops, run the cleanup script yourself.
 #
-# Refuses before creating anything unless: args are valid; gh is signed in; main's HEAD is
+# Refuses before creating anything unless: args are valid; this local checkout (including
+# this script) is exactly <full-commit-sha> with no changes or untracked files; gh is signed in; main's HEAD is
 # exactly <full-commit-sha> and contains the workflow; the active subscription matches;
 # the registry is stmpoc<suffix>acr in stm-poc-<suffix>-rg with admin disabled and
 # role assignment mode LegacyRegistryPermissions (AcrPush is honoured only there; this
@@ -68,6 +69,17 @@ identity_state() {
 }
 
 # --- read-only checks; nothing is created until all pass ---------------------------
+# This script performs the Azure setup, so it must itself be the unmodified tracked
+# version at the reviewed commit: the local checkout is exactly <full-commit-sha> and clean
+# (no modified, staged or untracked files).
+root="$(cd "${here}/../.." && pwd)"
+local_head=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
+[[ "$local_head" == "$expected" ]] ||
+  refuse "this checkout is at ${local_head:-unknown}, not ${expected}; check out that commit."
+dirty=$(git -C "$root" status --porcelain 2>&1) || refuse "couldn't read this checkout's status."
+[[ -z "$dirty" ]] ||
+  refuse "this checkout has local changes or untracked files; use a clean clone of ${expected}" \
+    "(move files like poc-prices-*.json out of the repo)."
 gh auth status >/dev/null 2>&1 || refuse "GitHub CLI isn't signed in (gh auth login)."
 repo_info=$(gh api "repos/${repo_slug}" --jq '"\(.full_name) \(.owner.login) \(.owner.id) \(.name) \(.id)"')
 read -r full_name owner_login owner_id repo_name repo_id <<< "$repo_info"

@@ -4,6 +4,7 @@ GitHub.
 """
 
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -103,10 +104,26 @@ def harness(tmp_path):
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
     state = tmp_path / "state"
     state.mkdir()
+    # The setup script checks that its own checkout is exactly the reviewed commit and
+    # clean, so run copies of both scripts from a throwaway git repository.
+    repo = tmp_path / "repo"
+    (repo / "infra" / "azure-poc").mkdir(parents=True)
+    for script in (SETUP, CLEANUP):
+        shutil.copy(script, repo / "infra" / "azure-poc" / script.name)
+    git = ["git", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "config", "user.email", "t@example.invalid"], check=True)
+    subprocess.run([*git, "config", "user.name", "t"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "scripts"], check=True)
+    sha = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
     (tmp_path / "bin" / "sleep").write_text("#!/bin/sh\nexit 0\n")
     (tmp_path / "bin" / "sleep").chmod(0o755)
 
     def run(script, *args, **extra):
+        script = repo / "infra" / "azure-poc" / Path(script).name
         env = {
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -121,8 +138,8 @@ def harness(tmp_path):
             "PRINCIPAL": PRINCIPAL,
             "CLIENT": CLIENT,
             "TENANT": TENANT,
-            "MAIN_SHA": SHA,
-            "TAG": SHA[:7],
+            "MAIN_SHA": sha,
+            "TAG": sha[:7],
             **extra,
         }
         result = subprocess.run(
@@ -136,19 +153,22 @@ def harness(tmp_path):
         return result, (log.read_text() if log.exists() else "")
 
     run.state = state
+    run.repo = repo
+    run.sha = sha
     return run
 
 
 def _setup(harness, **extra):
-    return harness(SETUP, "abc123", SUB, SHA, **extra)
+    return harness(SETUP, "abc123", SUB, harness.sha, **extra)
 
 
 def test_full_run_creates_dispatches_verifies_and_cleans_up(harness):
     result, log = _setup(harness)
     assert result.returncode == 0, result.stderr
-    assert "STEP 5 DONE: stm-api:de1b2b3" in result.stdout
+    tag = harness.sha[:7]
+    assert f"STEP 5 DONE: stm-api:{tag}" in result.stdout
     assert result.stdout.index("CLEAN:") < result.stdout.index("STEP 5 DONE")
-    assert "--image-tag de1b2b3" in result.stdout
+    assert f"--image-tag {tag}" in result.stdout
     assert "https://github.com/x/actions/runs/4242" in result.stdout
     # Scope of what was created.
     assert (
@@ -167,7 +187,7 @@ def test_full_run_creates_dispatches_verifies_and_cleans_up(harness):
     )
     assert "--assignee-principal-type ServicePrincipal" in log
     assert (
-        f"gh workflow run azure-poc-image.yml --repo punkgenius84/Smarter-Tow-Management --ref main -f commit={SHA} -f suffix=abc123"
+        f"gh workflow run azure-poc-image.yml --repo punkgenius84/Smarter-Tow-Management --ref main -f commit={harness.sha} -f suffix=abc123"
         in log
     )
     # Cleanup ran: nothing temporary remains; the image stays.
@@ -178,7 +198,7 @@ def test_full_run_creates_dispatches_verifies_and_cleans_up(harness):
         and not (s / "role").exists()
     )
     assert not list(s.glob("secret-*"))
-    assert (s / "pushed").read_text().strip() == SHA[:7]
+    assert (s / "pushed").read_text().strip() == tag
     assert "acr repository delete" not in log
     assert "CLEAN:" in result.stdout
 
@@ -255,7 +275,7 @@ def test_existing_github_secret_refuses_before_any_azure_write(harness, name):
     ("extra", "expected"),
     [
         ({"GH_AUTH_EXIT": "1"}, "GitHub CLI isn't signed in"),
-        ({"MAIN_SHA": "f" * 40}, "not the reviewed commit"),
+        ({"MAIN_SHA": "f" * 40}, "not the reviewed commit"),  # remote main moved
         ({"NO_WORKFLOW": "1"}, "isn't on main"),
         (
             {"ACTIVE_SUB": "99999999-8888-7777-6666-555555555555"},
@@ -440,3 +460,43 @@ def test_cleanup_failure_keeps_an_earlier_failure_status(harness):
     assert result.returncode == 1
     assert "failed; no image is assumed" in result.stderr
     assert "CLEANUP INCOMPLETE" in result.stderr
+
+
+# ------------------------------------------ local checkout must be the reviewed commit
+
+
+def _assert_nothing_happened(log):
+    _no_mutation(log)
+    assert "az " not in log  # refused before reading any Azure metadata
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "modify-script",  # a tampered image-build.sh
+        "untracked",  # e.g. a stray poc-prices file
+        "staged",
+    ],
+)
+def test_dirty_local_checkout_refuses_before_any_azure_or_github_write(harness, change):
+    repo = harness.repo
+    if change == "modify-script":
+        script = repo / "infra" / "azure-poc" / "image-build.sh"
+        script.write_text(script.read_text() + "\n# tampered\n")
+    elif change == "untracked":
+        (repo / "poc-prices-2026-12-07.json").write_text("{}")
+    else:
+        (repo / "new.txt").write_text("x")
+        subprocess.run(["git", "-C", str(repo), "add", "new.txt"], check=True)
+    result, log = _setup(harness)
+    assert (
+        result.returncode == 1 and "local changes or untracked files" in result.stderr
+    )
+    _assert_nothing_happened(log)
+
+
+def test_local_checkout_at_another_commit_refuses(harness):
+    other = "0" * 40
+    result, log = harness(SETUP, "abc123", SUB, other, MAIN_SHA=other)
+    assert result.returncode == 1 and "this checkout is at" in result.stderr
+    _assert_nothing_happened(log)

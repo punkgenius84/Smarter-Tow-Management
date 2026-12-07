@@ -1687,3 +1687,8 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   - The redundant FIC delete is dropped, since deleting the identity removes its federated credentials.
   - The runbook spells out the retry: re-authenticate az and gh, run cleanup until CLEAN, then retry.
   - Tests: 5 new; mutations each caught. Azure suite: 303 passed.
+- **Final review items (ChatGPT on #85 at `85ade4f`):**
+  1. Action pins refreshed and verified with `git ls-remote`: `azure/login` v3.1.0 → `a641126d1b8aa4d1fa005f4f92df94a3a4c4c906` (peeled tag), `actions/checkout` v7.0.1 → `3d3c42e5aac5ba805825da76410c181273ba90b1`. Login v3 keeps `client-id`/`tenant-id`/`allow-no-subscriptions`; its change is Node 20→24.
+  2. `image-build.sh` now refuses, **before any gh or Azure call**, unless its own checkout (`${here}/../..`) is exactly the given SHA with an empty `git status --porcelain`, so a tampered or dirty local script can't do the Azure setup. Tests run the scripts from a throwaway git repo; a modified script, an untracked file, a staged file and a different local commit each refuse with no az/gh writes or dispatch. Mutations caught.
+  3. The AI_COORDINATION active-work table now lists PR #85 and the owner/Claude/ChatGPT responsibilities.
+  Azure suite: 307 passed.
