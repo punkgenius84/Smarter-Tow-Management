@@ -1260,6 +1260,14 @@ def preflight(
     return report, rows, total
 
 
+_SUBSCRIPTION_IN_ID = re.compile(r"(/subscriptions/)[0-9a-fA-F-]{36}", re.IGNORECASE)
+
+
+def redact(text: str) -> str:
+    """Blank subscription IDs in printed resource IDs (they're kept out of chats and logs)."""
+    return _SUBSCRIPTION_IN_ID.sub(r"\1<subscription>", text)
+
+
 def git_state(repo: Path = HERE) -> tuple[str | None, bool]:
     """(HEAD commit, dirty?) of this checkout; (None, True) if unreadable.
 
@@ -1398,7 +1406,7 @@ def main(
         for change, rtype, name, sku in rows:
             print(f"  {change:<10} {rtype:<55} {name:<40} {sku}")
     for note in report.notes:
-        print(f"note: {note}")
+        print(f"note: {redact(note)}")
     if report.passed:
         print(
             f"PREFLIGHT PASSED. Worst-case credit draw ${total:.2f}. Nothing was created."
@@ -1409,7 +1417,7 @@ def main(
         file=sys.stderr,
     )
     for refusal in report.refusals:
-        print(f"  - {refusal}", file=sys.stderr)
+        print(f"  - {redact(refusal)}", file=sys.stderr)
     return 1
 
 

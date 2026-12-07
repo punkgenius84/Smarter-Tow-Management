@@ -13,8 +13,36 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "main.bicep").read_text()
-MODULE = (ROOT / "modules" / "poc.bicep").read_text()
+POC = (ROOT / "modules" / "poc.bicep").read_text()
+APPS = (ROOT / "modules" / "apps.bicep").read_text()
+MODULE = POC + "\n" + APPS
 SOURCE = MAIN + "\n" + MODULE
+PHASE1_ONLY_TYPES = {
+    "microsoft.resources/resourcegroups",
+    "microsoft.operationalinsights/workspaces",
+    "microsoft.network/virtualnetworks",
+    "microsoft.network/privatednszones",
+    "microsoft.network/privatednszones/virtualnetworklinks",
+    "microsoft.dbforpostgresql/flexibleservers",
+    "microsoft.dbforpostgresql/flexibleservers/databases",
+    "microsoft.managedidentity/userassignedidentities",
+    "microsoft.containerregistry/registries",
+    "microsoft.keyvault/vaults",
+    "microsoft.authorization/roleassignments",
+    "microsoft.app/managedenvironments",
+    "microsoft.consumption/budgets",
+}
+
+
+def _declarations(text: str) -> list[tuple[str, str, bool]]:
+    """(symbol, type, is_existing) for every resource declaration in a Bicep file."""
+    return [
+        (name, rtype.lower(), bool(existing))
+        for name, rtype, existing in re.findall(
+            r"^resource (\w+) '([^@']+)@[^']+'( existing)?", text, re.MULTILINE
+        )
+    ]
+
 
 ALLOWED_TYPES = {
     "microsoft.resources/resourcegroups",
@@ -82,7 +110,7 @@ def test_api_ingress_is_https_only_ip_restricted_and_capped_at_one_replica():
     assert "ipSecurityRestrictions: [for (cidr, i) in allowedIngressCidrs" in api
     assert "action: 'Allow'" in api
     assert "minReplicas: 0" in api and "maxReplicas: 1" in api
-    assert "if (deployApps)" in api
+    assert "module apps 'modules/apps.bicep' = if (deployApps)" in MAIN
 
 
 def test_web_process_gets_only_the_runtime_database_credential():
@@ -126,16 +154,71 @@ def test_admin_password_is_secure_with_no_default():
 def test_region_is_restricted_and_everything_is_tagged_synthetic():
     assert "@allowed([\n  'centralus'\n])" in MAIN
     assert "data: 'synthetic-only'" in MAIN and "'stm-poc': 'true'" in MAIN
-    taggable = re.findall(r"^resource (\w+) '([^@']+)@", MODULE, re.MULTILINE)
     untaggable = {
         "microsoft.authorization/roleassignments",
         "microsoft.dbforpostgresql/flexibleservers/databases",
         "microsoft.consumption/budgets",
     }
-    for name, rtype in taggable:
-        if rtype.lower() in untaggable:
+    for name, rtype, existing in _declarations(MODULE):
+        if existing or rtype in untaggable:
             continue
         assert "tags: tags" in _resource_block(name), name
+
+
+# ------------------------------------------------- Phase 2 is apps-only (no redeploys)
+
+
+def test_phase2_module_deploys_only_the_app_and_jobs():
+    deployable = {(n, t) for n, t, existing in _declarations(APPS) if not existing}
+    assert deployable == {
+        ("api", "microsoft.app/containerapps"),
+        ("bootstrapJob", "microsoft.app/jobs"),
+        ("migrateJob", "microsoft.app/jobs"),
+    }
+
+
+def test_phase2_module_only_reads_phase1_resources():
+    referenced = {t for _, t, existing in _declarations(APPS) if existing}
+    assert referenced and referenced <= PHASE1_ONLY_TYPES
+    for _, rtype, existing in _declarations(APPS):
+        if rtype in PHASE1_ONLY_TYPES:
+            assert existing, f"Phase 2 must not deploy {rtype}"
+
+
+def test_phase1_module_has_no_apps_or_jobs():
+    types = {t for _, t, _ in _declarations(POC)}
+    assert not types & {"microsoft.app/containerapps", "microsoft.app/jobs"}
+    assert all(not existing for _, _, existing in _declarations(POC))
+
+
+def test_main_routes_phases_without_redeploying_phase1():
+    assert (
+        "resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (!deployApps)"
+        in MAIN
+    )
+    assert "module poc 'modules/poc.bicep' = if (!deployApps)" in MAIN
+    assert "module apps 'modules/apps.bicep' = if (deployApps)" in MAIN
+    assert MAIN.count("module ") == 2
+    assert all(not existing for _, _, existing in _declarations(MAIN))
+
+
+def test_phase2_existing_names_match_phase1_names():
+    for rtype, name in (
+        ("Microsoft.App/managedEnvironments", "'stm-poc-${suffix}-env'"),
+        ("Microsoft.ManagedIdentity/userAssignedIdentities", "'stm-poc-${suffix}-id'"),
+        ("Microsoft.ContainerRegistry/registries", "'stmpoc${suffix}acr'"),
+        ("Microsoft.KeyVault/vaults", "'stmpoc${suffix}kv'"),
+    ):
+        assert re.search(
+            rf"^resource \w+ '{re.escape(rtype)}@[^']+' = {{\n  name: {re.escape(name)}",
+            POC,
+            re.MULTILINE,
+        ), rtype
+        assert re.search(
+            rf"^resource \w+ '{re.escape(rtype)}@[^']+' existing = {{\n  name: {re.escape(name)}",
+            APPS,
+            re.MULTILINE,
+        ), rtype
 
 
 # ---------------------------------------------------------------- compiled-template checks

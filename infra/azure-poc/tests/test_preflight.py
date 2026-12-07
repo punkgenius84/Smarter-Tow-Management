@@ -1201,7 +1201,7 @@ def test_phase2_what_if_passes_deploy_apps_and_image_tag(tmp_path):
 
 
 def test_required_secrets_match_template():
-    module = (pf.HERE / "modules" / "poc.bicep").read_text()
+    module = (pf.HERE / "modules" / "apps.bicep").read_text()
     referenced = set(
         re.findall(r"kvSecret\(vault\.properties\.vaultUri, '([a-z0-9-]+)'", module)
     )
@@ -1209,7 +1209,7 @@ def test_required_secrets_match_template():
 
 
 def test_phase2_creates_match_template():
-    module = (pf.HERE / "modules" / "poc.bicep").read_text()
+    module = (pf.HERE / "modules" / "apps.bicep").read_text()
     assert "var appName = 'stm-api'" in module
     for _, name in pf.PHASE2_CREATES:
         if name != "stm-api":
@@ -1360,3 +1360,32 @@ def test_every_subprocess_call_in_preflight_passes_a_scrubbed_env():
     source = (pf.HERE / "preflight.py").read_text()
     calls = source.count("subprocess.run(")
     assert calls and source.count("env=_child_env()") == calls
+
+
+def test_phase2_what_if_with_only_the_three_creates_passes():
+    """The apps-only Phase 2 template previews nothing but the three new resources."""
+    creates = [
+        _change("Microsoft.App/containerApps", "stm-api"),
+        _change("Microsoft.App/jobs", "stm-db-bootstrap"),
+        _change("Microsoft.App/jobs", "stm-db-migrate"),
+    ]
+    report, rows, _ = _run(
+        **{**PHASE2, "what_if": {"status": "Succeeded", "changes": creates}}
+    )
+    assert report.passed, report.refusals
+    assert [r[0] for r in rows] == ["Create", "Create", "Create"]
+
+
+def test_printed_refusals_and_notes_redact_subscription_ids(capsys):
+    rid = (
+        "/subscriptions/66ffc4f9-e962-4f29-b5d5-b20ca22db326/resourceGroups/"
+        "stm-poc-a83b6f-rg/providers/Microsoft.Network/virtualNetworks/v"
+    )
+    assert pf.redact(f"what-if would Modify {rid}; stop") == (
+        "what-if would Modify /subscriptions/<subscription>/resourceGroups/"
+        "stm-poc-a83b6f-rg/providers/Microsoft.Network/virtualNetworks/v; stop"
+    )
+    assert pf.redact("no ids here") == "no ids here"
+    source = (pf.HERE / "preflight.py").read_text()
+    assert 'print(f"  - {redact(refusal)}", file=sys.stderr)' in source
+    assert 'print(f"note: {redact(note)}")' in source

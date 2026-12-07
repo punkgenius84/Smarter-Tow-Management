@@ -100,7 +100,7 @@ The reviewer should check correctness, maintainability, authorization, tenant sc
 - Claude's latest change relevant to this work is PR #85 (step 5 route and review fixes). See the latest dated BBS entries before touching it.
 - No production/staging environment is deployed. Azure PoC Phase 1 (synthetic data only) was approved on 2026-12-06; approved reliability targets remain untested.
 
-**Next gated action:** step 4 is done. Step 5 via `az acr build` failed (`TasksOperationsNotAllowed`; ACR Tasks are blocked on free trial) and no image exists. The owner has no Docker and prefers minimal input. Review/merge Claude's PR #85 (GitHub Actions OIDC route plus a workstation fallback). Then, with the owner's go, they run `image-build.sh <suffix> <sub> <main SHA>` in Cloud Shell; it creates a temporary build identity, federated credential, AcrPush assignment and GitHub secrets, dispatches the build, verifies the tag and cleans up. Next come the step 6 Phase 2 preflight and the Phase 2 create (each separately approved), then step 7 jobs. Teardown by 2026-12-29.
+**Next gated action:** step 5 is done (`stm-api:ef37954`; build credentials cleaned up). The step 6 read-only preflight refused on 7 Modify rows because Phase 2 redeployed Phase 1. Review/merge Claude's apps-only Phase 2 PR. Then, with the owner's go, rebuild the image at the new main SHA (`image-build.sh`) and rerun the Phase 2 preflight. The preview should show only the three creates. Phase 2 create and step 7 jobs each need separate approval. Teardown by 2026-12-29.
 
 ## Historical active-work snapshot (2026-11-29; superseded by the current table above)
 
