@@ -3,6 +3,9 @@
 import copy
 import datetime as dt
 import json
+import re
+import shutil
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
@@ -17,6 +20,7 @@ RG = f"/subscriptions/{SUB}/resourceGroups/stm-poc-abc123-rg"
 TODAY = dt.date(2026, 12, 3)
 EXPIRES = dt.date(2026, 12, 31)
 TEARDOWN = dt.date(2026, 12, 29)
+HEAD = "0123456789abcdef0123456789abcdef01234567"
 PARAMS = {
     "parameters": {
         "suffix": {"value": "abc123"},
@@ -28,8 +32,21 @@ PARAMS = {
 }
 
 
+_NO_LOCATION = {
+    "microsoft.authorization/roleassignments",
+    "microsoft.consumption/budgets",
+    "microsoft.dbforpostgresql/flexibleservers/databases",
+}
+_GLOBAL = {
+    "microsoft.network/privatednszones",
+    "microsoft.network/privatednszones/virtualnetworklinks",
+}
+
+
 def _change(rtype, name, sku=None, change="Create", rid=None, props_sku=None):
     after = {"type": rtype, "name": name}
+    if rtype.lower() not in _NO_LOCATION:
+        after["location"] = "global" if rtype.lower() in _GLOBAL else "centralus"
     if sku:
         after["sku"] = {"name": sku}
     if props_sku:  # Key Vault and Log Analytics keep their SKU under properties
@@ -200,11 +217,24 @@ class FakeAz:
         state="Enabled",
         providers=None,
         pg_capabilities=None,
+        deployments=None,
+        acr_tags=None,
+        secrets=None,
     ):
         self.quota, self.limit, self.state = quota, limit, state
         self.providers = providers or {}
         self.pg_capabilities = (
             pg_capabilities if pg_capabilities is not None else _pg_capabilities()
+        )
+        self.deployments = deployments if deployments is not None else []
+        self.acr_tags = acr_tags if acr_tags is not None else [HEAD[:12], "0" * 12]
+        self.secrets = (
+            secrets
+            if secrets is not None
+            else [
+                {"name": n, "enabled": True, "expires": None}
+                for n in pf.REQUIRED_SECRETS
+            ]
         )
         self.calls = []
 
@@ -223,6 +253,16 @@ class FakeAz:
             )
         if args[:2] == ["provider", "show"]:
             return self.providers.get(args[3], "Registered") + "\n"
+        if args[:3] == ["deployment", "sub", "list"]:
+            return json.dumps(self.deployments)
+        if args[:3] == ["acr", "repository", "show-tags"]:
+            if isinstance(self.acr_tags, Exception):
+                raise self.acr_tags
+            return json.dumps(self.acr_tags)
+        if args[:3] == ["keyvault", "secret", "list"]:
+            if isinstance(self.secrets, Exception):
+                raise self.secrets
+            return json.dumps(self.secrets)
         if args[:3] == ["postgres", "flexible-server", "list-skus"]:
             if isinstance(self.pg_capabilities, Exception):
                 raise self.pg_capabilities
@@ -243,6 +283,9 @@ def _run(fake=None, **overrides):
         "portal_checked": True,
         "what_if": GOOD_WHAT_IF,
         "price_records": RECORDS,
+        "deployment_name": "stm-poc-phase1-centralus-abc123",
+        "git_head": HEAD,
+        "git_dirty": False,
     }
     kwargs.update(overrides)
     return pf.preflight(**kwargs)
@@ -269,9 +312,31 @@ def test_preflight_makes_only_read_only_az_calls():
         ("rest", "--method"),
         ("provider", "show"),
         ("postgres", "flexible-server"),
+        ("deployment", "sub"),
+        ("acr", "repository"),
+        ("keyvault", "secret"),
     }
     assert all(call[2] == "get" for call in fake.calls if call[0] == "rest")
     assert all(call[2] == "list-skus" for call in fake.calls if call[0] == "postgres")
+    assert all(call[2] == "list" for call in fake.calls if call[0] == "deployment")
+
+
+def test_phase2_preflight_makes_only_read_only_az_calls():
+    fake = FakeAz()
+    report, _, _ = _run(fake, **PHASE2)
+    assert report.passed, report.refusals
+    reads = {
+        tuple(c[:3]) for c in fake.calls if c[0] in ("acr", "keyvault", "deployment")
+    }
+    assert reads == {
+        ("acr", "repository", "show-tags"),
+        ("keyvault", "secret", "list"),
+        ("deployment", "sub", "list"),
+    }
+    kv = next(c for c in fake.calls if c[0] == "keyvault")
+    query = kv[kv.index("--query") + 1]
+    assert query == pf.SECRET_METADATA_QUERY
+    assert "value" not in query.lower()  # metadata only, never secret values
 
 
 @pytest.mark.parametrize(
@@ -724,6 +789,8 @@ def test_cli_refuses_without_a_password_and_creates_nothing(
             "--teardown-by",
             "2026-12-29",
             "--confirm-portal-checked",
+            "--deployment-name",
+            "stm-poc-phase1-centralus-abc123",
             "--prices-json",
             str(prices),
         ],
@@ -954,3 +1021,342 @@ def test_every_template_resource_namespace_is_a_required_provider():
 def test_unregistered_consumption_provider_refuses():
     report, _, _ = _run(FakeAz(providers={"Microsoft.Consumption": "NotRegistered"}))
     assert any("Microsoft.Consumption" in r for r in report.refusals), report.refusals
+
+
+# ---------------------------------------------------------------- deployment names, phase 2
+
+
+def _phase2_what_if(*extra, drop=()):
+    unchanged = [{**c, "changeType": "NoChange"} for c in GOOD_WHAT_IF["changes"]]
+    creates = [
+        _change("Microsoft.App/containerApps", "stm-api"),
+        _change("Microsoft.App/jobs", "stm-db-bootstrap"),
+        _change("Microsoft.App/jobs", "stm-db-migrate"),
+    ]
+    creates = [c for c in creates if c["resourceId"].rsplit("/", 1)[-1] not in drop]
+    return {"status": "Succeeded", "changes": unchanged + creates + list(extra)}
+
+
+PHASE2 = {
+    "phase": 2,
+    "deployment_name": "stm-poc-phase2-centralus-abc123",
+    "image_tag": HEAD[:12],
+    "what_if": _phase2_what_if(),
+}
+
+
+def test_phase2_with_exact_creates_passes():
+    report, rows, _ = _run(**PHASE2)
+    assert report.passed, report.refusals
+    assert sum(1 for r in rows if r[0] == "Create") == 3
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"deployment_name": None}, "Deployment name must be"),
+        ({"deployment_name": "stm-poc-phase1"}, "Deployment name must be"),
+        (
+            {"deployment_name": "stm-poc-phase2-centralus-abc123"},
+            "Deployment name must be",
+        ),
+        ({"phase": 3}, "Phase must be 1 or 2"),
+    ],
+)
+def test_phase1_deployment_name_refusals(overrides, expected):
+    report, _, _ = _run(**overrides)
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_existing_deployment_name_refuses():
+    fake = FakeAz(
+        deployments=[{"name": "stm-poc-phase1-centralus-abc123", "location": "eastus2"}]
+    )
+    report, _, _ = _run(fake)
+    assert any("already used" in r and "eastus2" in r for r in report.refusals)
+
+
+def test_deployment_list_failure_refuses():
+    class Broken(FakeAz):
+        def __call__(self, args):
+            if args[:3] == ["deployment", "sub", "list"]:
+                raise RuntimeError("az failed")
+            return super().__call__(args)
+
+    report, _, _ = _run(Broken())
+    assert any("Can't list subscription deployments" in r for r in report.refusals)
+
+
+@pytest.mark.parametrize(
+    ("what_if", "expected"),
+    [
+        (_phase2_what_if(drop=("stm-db-migrate",)), "doesn't create"),
+        (
+            _phase2_what_if(_change("Microsoft.App/jobs", "stm-extra")),
+            "would also create",
+        ),
+        (
+            _phase2_what_if(
+                _change("Microsoft.KeyVault/vaults", "stmpocabc123kv", change="Modify")
+            ),
+            "only Create, NoChange and Ignore",
+        ),
+        (
+            _phase2_what_if(
+                _change("Microsoft.KeyVault/vaults", "stmpocabc123kv", change="Delete")
+            ),
+            "only Create, NoChange and Ignore",
+        ),
+        (
+            _phase2_what_if(
+                _change("Microsoft.App/jobs", "stm-x", change="Unsupported")
+            ),
+            "only Create, NoChange and Ignore",
+        ),
+        (
+            {
+                "status": "Succeeded",
+                "changes": [
+                    {
+                        **c,
+                        "resourceId": c["resourceId"].replace(
+                            "stm-poc-abc123-rg", "stm-poc-other-rg"
+                        ),
+                    }
+                    for c in _phase2_what_if()["changes"]
+                ],
+            },
+            "outside the exact expected",
+        ),
+        (
+            {"status": "Failed", "changes": _phase2_what_if()["changes"]},
+            "did not succeed",
+        ),
+    ],
+)
+def test_phase2_what_if_refusals(what_if, expected):
+    report, _, _ = _run(**{**PHASE2, "what_if": what_if})
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_phase2_create_in_wrong_region_refuses():
+    wi = _phase2_what_if()
+    wi["changes"][-1]["after"]["location"] = "eastus2"
+    report, _, _ = _run(**{**PHASE2, "what_if": wi})
+    assert any("not 'centralus'" in r for r in report.refusals), report.refusals
+
+
+def test_phase1_must_not_create_apps():
+    wi = copy.deepcopy(GOOD_WHAT_IF)
+    wi["changes"].append(_change("Microsoft.App/jobs", "stm-db-migrate"))
+    report, _, _ = _run(what_if=wi)
+    assert any("Phase 1 must not create apps" in r for r in report.refusals)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fake_kwargs", "expected"),
+    [
+        ({"image_tag": None}, {}, "needs --image-tag"),
+        ({"image_tag": "latest"}, {}, "needs --image-tag"),
+        ({"image_tag": "fedcba9876"}, {}, "is not this checkout's commit"),
+        ({"git_head": None}, {}, "Can't read this checkout's commit"),
+        ({"git_dirty": True}, {}, "uncommitted changes"),
+        ({}, {"acr_tags": ["0" * 12]}, "isn't in registry"),
+        ({}, {"acr_tags": RuntimeError("az failed")}, "isn't in registry"),
+        (
+            {},
+            {"secrets": [{"name": "database-url", "enabled": True}]},
+            "missing secret(s)",
+        ),
+        ({}, {"secrets": RuntimeError("az failed")}, "Can't list secret metadata"),
+    ],
+)
+def test_phase2_input_refusals(overrides, fake_kwargs, expected):
+    report, _, _ = _run(FakeAz(**fake_kwargs), **{**PHASE2, **overrides})
+    assert any(expected in r for r in report.refusals), report.refusals
+
+
+def test_phase2_what_if_passes_deploy_apps_and_image_tag(tmp_path):
+    seen = {}
+
+    def fake(args):
+        seen["args"] = list(args)
+        return json.dumps(GOOD_WHAT_IF)
+
+    params = tmp_path / "p.json"
+    params.write_text(json.dumps(PARAMS))
+    pf.run_what_if(
+        fake,
+        SUB,
+        "centralus",
+        params,
+        "s3cret-password-value",
+        phase=2,
+        image_tag="abc1234",
+    )
+    assert "deployApps=true" in seen["args"] and "imageTag=abc1234" in seen["args"]
+    pf.run_what_if(fake, SUB, "centralus", params, "s3cret-password-value")
+    assert "deployApps=false" in seen["args"]
+    assert not any(a.startswith("imageTag=") for a in seen["args"])
+
+
+def test_required_secrets_match_template():
+    module = (pf.HERE / "modules" / "poc.bicep").read_text()
+    referenced = set(
+        re.findall(r"kvSecret\(vault\.properties\.vaultUri, '([a-z0-9-]+)'", module)
+    )
+    assert referenced == set(pf.REQUIRED_SECRETS)
+
+
+def test_phase2_creates_match_template():
+    module = (pf.HERE / "modules" / "poc.bicep").read_text()
+    assert "var appName = 'stm-api'" in module
+    for _, name in pf.PHASE2_CREATES:
+        if name != "stm-api":
+            assert f"name: '{name}'" in module
+
+
+def _secrets(**overrides):
+    rows = []
+    for name in pf.REQUIRED_SECRETS:
+        row = {"name": name, "enabled": True, "expires": None}
+        row.update(overrides.get(name, {}))
+        rows.append(row)
+    return rows
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"enabled": False},
+        {"enabled": None},
+        {"expires": "2026-12-01T00:00:00+00:00"},  # before TODAY
+        {"expires": "2026-12-03T23:00:00Z"},  # expires today
+        {"expires": "not-a-date"},
+    ],
+)
+def test_phase2_refuses_disabled_or_expired_secret(override):
+    fake = FakeAz(secrets=_secrets(**{"db-admin-url": override}))
+    report, _, _ = _run(fake, **PHASE2)
+    assert any(
+        "not enabled or expired" in r and "db-admin-url" in r for r in report.refusals
+    ), report.refusals
+
+
+def test_phase2_accepts_future_expiry():
+    fake = FakeAz(
+        secrets=_secrets(**{"db-admin-url": {"expires": "2027-01-31T00:00:00Z"}})
+    )
+    report, _, _ = _run(fake, **PHASE2)
+    assert report.passed, report.refusals
+
+
+@pytest.mark.parametrize("location", [None, "", 42, "eastus2", "Central US"])
+def test_phase2_create_without_exact_region_refuses(location):
+    wi = _phase2_what_if()
+    after = wi["changes"][-1]["after"]
+    if location is None:
+        after.pop("location")
+    else:
+        after["location"] = location
+    report, _, _ = _run(**{**PHASE2, "what_if": wi})
+    assert any("with location" in r for r in report.refusals), report.refusals
+
+
+def test_global_and_locationless_creates_follow_their_rules():
+    wi = copy.deepcopy(GOOD_WHAT_IF)
+    wi["changes"].append(_change("Microsoft.Network/privateDnsZones", "zone"))
+    wi["changes"].append(_change("Microsoft.Authorization/roleAssignments", "ra"))
+    assert _run(what_if=wi)[0].passed
+    wi["changes"][-2]["after"]["location"] = "centralus"
+    report, _, _ = _run(what_if=wi)
+    assert any("not 'global'" in r for r in report.refusals), report.refusals
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("git required")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "config", "user.email", "t@example.invalid")
+    _git(tmp_path, "config", "user.name", "t")
+    (tmp_path / ".gitignore").write_text("backend/**/__pycache__/\n")
+    (tmp_path / "backend" / "app").mkdir(parents=True)
+    (tmp_path / "backend" / "app" / "main.py").write_text("x = 1\n")
+    (tmp_path / "docs").mkdir()
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "init")
+    return tmp_path
+
+
+def test_git_state_clean(repo):
+    head, dirty = pf.git_state(repo)
+    assert head and len(head) == 40 and not dirty
+
+
+def test_git_state_untracked_app_file_is_dirty(repo):
+    (repo / "backend" / "app" / "sneaky.py").write_text("print('not in HEAD')\n")
+    assert pf.git_state(repo)[1] is True
+
+
+def test_git_state_modified_tracked_file_is_dirty(repo):
+    (repo / "backend" / "app" / "main.py").write_text("x = 2\n")
+    assert pf.git_state(repo)[1] is True
+
+
+def test_git_state_ignores_untracked_outside_backend_and_gitignored(repo):
+    (repo / "poc-prices-2026-12-07.json").write_text("{}")
+    (repo / "backend" / "app" / "__pycache__").mkdir()
+    (repo / "backend" / "app" / "__pycache__" / "m.pyc").write_bytes(b"x")
+    assert pf.git_state(repo)[1] is False
+
+
+def test_git_state_outside_a_repo_is_unreadable(tmp_path):
+    assert pf.git_state(tmp_path) == (None, True)
+
+
+def test_az_children_never_inherit_the_admin_password(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = "{}"
+
+    def fake_run(cmd, **kwargs):
+        seen["env"] = kwargs.get("env")
+        return Done()
+
+    monkeypatch.setenv(pf.PASSWORD_ENV, "s3cret-password-value")
+    monkeypatch.setattr(pf.subprocess, "run", fake_run)
+    pf.az(["account", "show"])
+    assert seen["env"] is not None
+    assert pf.PASSWORD_ENV not in seen["env"]
+    assert "s3cret-password-value" not in seen["env"].values()
+
+
+def test_git_children_never_inherit_the_admin_password(repo, monkeypatch):
+    envs = []
+    real_run = subprocess.run
+
+    def recording_run(cmd, **kwargs):
+        envs.append(kwargs.get("env"))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setenv(pf.PASSWORD_ENV, "s3cret-password-value")
+    monkeypatch.setattr(pf.subprocess, "run", recording_run)
+    head, _ = pf.git_state(repo)
+    assert head and len(envs) == 4
+    for env in envs:
+        assert env is not None  # an explicit, scrubbed environment, never inherited
+        assert pf.PASSWORD_ENV not in env
+        assert "s3cret-password-value" not in env.values()
+
+
+def test_every_subprocess_call_in_preflight_passes_a_scrubbed_env():
+    source = (pf.HERE / "preflight.py").read_text()
+    calls = source.count("subprocess.run(")
+    assert calls and source.count("env=_child_env()") == calls
