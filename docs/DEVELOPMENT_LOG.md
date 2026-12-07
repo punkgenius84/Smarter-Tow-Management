@@ -276,3 +276,4 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 
 - Step 4 (Key Vault secrets) completed by the owner. Step 5 `az acr build` failed with `TasksOperationsNotAllowed`; no image exists. No subscription upgrade.
 - Added `infra/azure-poc/build-push.sh` (tested): build on the operator's machine from `git archive HEAD backend` and push with an Entra login. No Azure changes. The runbook compares this with a GitHub Actions/federated-identity alternative.
+- Step 5 default route switched to GitHub Actions with workload identity federation (`image-build.sh`, temporary build identity/FIC/AcrPush/secrets with automatic cleanup); `build-push.sh` kept as the workstation fallback.
