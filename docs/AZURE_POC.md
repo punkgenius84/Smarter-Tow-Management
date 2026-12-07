@@ -130,15 +130,58 @@ bash infra/azure-poc/put-secrets.sh <suffix> <subscription-id>
 
 `tests/test_put_secrets.py` runs it against a fake `az` to check failure propagation, cleanup, and that the password reaches no child process's arguments or environment. If it stops partway, rerun it after fixing the cause: each run sets all eight secrets again with fresh generated values. The Phase 2 preflight checks that all eight secrets exist, are enabled and haven't expired; it reads metadata only, never values.
 
-**Step 5. Build the image in Azure** from the merged, reviewed commit. The build context is `git archive HEAD backend`, so only committed files can enter the image; an untracked file under `backend/app/` can't.
-```bash
-TAG=$(git rev-parse --short HEAD); ctx=$(mktemp -d)
-git archive HEAD backend | tar -x -C "$ctx"
-az acr build --registry stmpoc<suffix>acr --image "stm-api:$TAG" "$ctx/backend"
-rm -rf "$ctx"
-```
+**Step 5. Build and push the image** from the merged, reviewed commit.
 
-**Step 6. Phase 2 deploy (apps and jobs).** Run from the same clean checkout that step 5 built (`TAG=$(git rev-parse --short HEAD)`). First run the Phase 2 preflight (read-only):
+`az acr build` (ACR Tasks) is **refused on free-trial subscriptions**: the owner's run on 2026-12-07 failed with `TasksOperationsNotAllowed`, and a read-only check confirmed no `stm-api` repository was created. Cloud Shell has no Docker daemon, and the owner prefers not to install Docker. **Don't upgrade the subscription**: it's outside the PoC approval. The default route builds in **GitHub Actions** and pushes with a short-lived, dedicated identity.
+
+**Default: GitHub Actions with workload identity federation.** After the owner's explicit go, run in Cloud Shell (it has `az` and `gh`; `gh auth login` first if needed), from a clean checkout of main:
+```bash
+cd ~/Smarter-Tow-Management && git pull --ff-only
+SHA=$(git rev-parse HEAD)                     # full 40-character main HEAD
+bash infra/azure-poc/image-build.sh <suffix> "$(az account show --query id -o tsv)" "$SHA"
+```
+`image-build.sh` refuses **before creating anything** unless:
+- `gh` is signed in, main's HEAD is exactly `$SHA`, and the workflow is on main;
+- the active subscription matches the one given;
+- the registry is `stmpoc<suffix>acr` in `stm-poc-<suffix>-rg`, with its admin user disabled, the expected login server, and role assignment mode `LegacyRegistryPermissions`. ABAC mode is a stop for a separate owner decision; the script never changes the mode;
+- the repo uses GitHub's default OIDC subject (no custom claim template);
+- the build identity and the GitHub secrets `AZURE_POC_BUILD_CLIENT_ID` / `AZURE_POC_TENANT_ID` **don't already exist**. These names are reserved for this run, so it never adopts, overwrites or deletes anything it didn't create. If an earlier run left them, run the cleanup script first.
+
+It then creates, temporarily:
+
+| Created | Scope | Why |
+|---|---|---|
+| User-assigned identity `stm-poc-<suffix>-build-id` (tagged `stm-poc=true`) | PoC resource group | A dedicated build identity, separate from the app's runtime identity `stm-poc-<suffix>-id` |
+| Federated credential `github-main`: issuer `https://token.actions.githubusercontent.com`, subject `repo:punkgenius84@244138932/Smarter-Tow-Management@1469509261:ref:refs/heads/main` (GitHub's **immutable** format; the repo was created after GitHub's 2026-07-15 rollout, and the IDs are read live from the GitHub API) | That identity | Only this repo's main branch can sign in; no client secret or password exists |
+| `AcrPush` role assignment | The PoC registry only | Push and pull images; nothing else in Azure |
+| GitHub secrets `AZURE_POC_BUILD_CLIENT_ID`, `AZURE_POC_TENANT_ID` | This repo | Set from stdin; never printed. No subscription ID is stored anywhere |
+
+Next it dispatches `.github/workflows/azure-poc-image.yml` on main with the exact SHA and prints the run URL, then waits for the run. The workflow:
+- is `workflow_dispatch` only, runs only on `refs/heads/main`, and refuses unless `GITHUB_SHA` equals the supplied commit;
+- has permissions `contents: read` and `id-token: write`, with actions pinned to commit SHAs;
+- builds `linux/amd64` from `git archive HEAD backend`;
+- exchanges its Entra token for a registry token at ACR's `/oauth2/exchange` (the build identity needs no ARM access or subscription);
+- pushes `stm-api:<first 7 hex>`, with retries while the role assignment propagates, and verifies the manifest.
+
+Finally the script verifies the tag with the owner's own `az`, and then **always** runs `image-build-cleanup.sh`, which deletes the role assignment, the identity (taking its federated credential with it) and both GitHub secrets, and **keeps the image**. Cleanup also runs if the script errors or is interrupted after setup started.
+- `STEP 5 DONE` prints only if the image is verified **and** cleanup printed `CLEAN`.
+- If cleanup can't confirm everything is gone, it prints `INCOMPLETE` with the reasons and exits non-zero. That happens if `gh` isn't signed in, or if an Azure lookup fails for any reason other than a confirmed `ResourceNotFound`. Setup then prints `CLEANUP INCOMPLETE` and `STEP 5 NOT DONE`, and exits non-zero even if the push worked.
+
+**Retrying after an interruption or dropped Cloud Shell:** setup refuses if the build identity or either secret already exists, and never adopts them. Re-authenticate (`az login`, `gh auth login`), then run the idempotent cleanup until it prints `CLEAN`, then retry setup:
+```bash
+bash infra/azure-poc/image-build-cleanup.sh <suffix> "$(az account show --query id -o tsv)"
+```
+No subscription, offer, spending limit or provider setting changes. The identity and assignment are free; the build uses a few minutes of GitHub Actions. None of this is part of the Bicep template, so the Phase 2 what-if still shows only the three approved creates. It's cleaned up before Phase 2 anyway, and teardown would remove it with the resource group. Tests: `tests/test_image_build.py` (stateful fake `az`/`gh`, plus static workflow checks).
+
+**Fallback: operator workstation.** If GitHub Actions can't be used, `build-push.sh` does the same build and push from the owner's own computer (needs Docker, Azure CLI and Git; no Azure changes):
+```bash
+bash infra/azure-poc/build-push.sh <suffix> <subscription-id> <full-commit-sha>
+```
+It applies the same commit, clean-tree, subscription, registry and role-mode checks, signs in with `az acr login` (Entra), verifies the tag, and logs out and deletes its build context on every exit. Tests: `tests/test_build_push.py`.
+
+The Phase 2 preflight (step 6) runs from a Cloud Shell checkout of the **same commit** and verifies the tag exists in the registry. Use the full 40-character SHA in exact-commit checks; a truncated value was the cause of an earlier false "incorrect Git commit" stop.
+
+**Step 6. Phase 2 deploy (apps and jobs).** Run from a clean Cloud Shell checkout of the same commit step 5 built (`TAG=$(git rev-parse --short=7 HEAD)`, matching the 7-character tag `build-push.sh` pushed). First run the Phase 2 preflight (read-only):
 ```bash
 read -rs -p "PostgreSQL admin password: " PGPW; echo   # if not already set in this shell
 STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscription <id> --phase 2 --image-tag "$TAG" \

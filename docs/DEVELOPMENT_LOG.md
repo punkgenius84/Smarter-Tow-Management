@@ -271,3 +271,9 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 
 - Phase 1 succeeded as `stm-poc-phase1-centralus-a83b6f` (`stm-poc-a83b6f-rg`): PostgreSQL 16 / B1ms Ready, Container Apps environment Succeeded, no app or jobs. This verifies infrastructure only; P1–P8 are still unproven. Teardown by 2026-12-29.
 - Issue #83: the preflight now actually previews Phase 2 (`deployApps=true imageTag=<sha>`) and requires exactly three creates, an image tag matching the clean checkout and present in ACR, Key Vault secret names present, and a unique, unused deployment name. Bootstrap grants the app schema USAGE explicitly (the Azure migrator can't). The runbook steps 4–7 secrets and stop conditions are tightened.
+
+## 2026-12-07 — Azure PoC step 5: ACR Tasks blocked on free trial; workstation build route
+
+- Step 4 (Key Vault secrets) completed by the owner. Step 5 `az acr build` failed with `TasksOperationsNotAllowed`; no image exists. No subscription upgrade.
+- Added `infra/azure-poc/build-push.sh` (tested): build on the operator's machine from `git archive HEAD backend` and push with an Entra login. No Azure changes. The runbook compares this with a GitHub Actions/federated-identity alternative.
+- Step 5 default route switched to GitHub Actions with workload identity federation (`image-build.sh`, temporary build identity/FIC/AcrPush/secrets with automatic cleanup); `build-push.sh` kept as the workstation fallback.

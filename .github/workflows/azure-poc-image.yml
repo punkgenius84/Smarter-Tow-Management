@@ -1,0 +1,119 @@
+# Azure PoC runbook step 5: build the API image from the exact merged commit on main and
+# push it to the PoC registry. Manual dispatch only (the owner-run bootstrap script starts
+# it). Signs in with GitHub OIDC -> a dedicated, short-lived build identity that holds only
+# AcrPush on the PoC registry; no client secret or password exists. Used because ACR Tasks
+# (`az acr build`) are refused on free-trial subscriptions.
+name: Azure PoC image (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the reviewed main commit to build (must be main's HEAD)
+        required: true
+        type: string
+      suffix:
+        description: PoC suffix (registry stmpoc<suffix>acr)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: azure-poc-image
+  cancel-in-progress: false
+
+jobs:
+  build-push:
+    name: Build and push stm-api
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMMIT: ${{ inputs.commit }}
+      SUFFIX: ${{ inputs.suffix }}
+    steps:
+      - name: Validate inputs (exact main HEAD only)
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be a full lowercase SHA"; exit 1; }
+          [[ "$SUFFIX" =~ ^[a-z0-9]{3,8}$ ]] || { echo "invalid suffix"; exit 1; }
+          if [[ "$GITHUB_SHA" != "$COMMIT" ]]; then
+            echo "Refusing: main is at $GITHUB_SHA, not the reviewed commit $COMMIT."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      - name: Confirm checkout is the reviewed commit
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$COMMIT" ]] || { echo "checkout mismatch"; exit 1; }
+
+      - name: Sign in to Azure (OIDC; no client secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_POC_BUILD_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_POC_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Build from committed files only
+        run: |
+          set -euo pipefail
+          ctx=$(mktemp -d)
+          git archive --format=tar HEAD backend | tar -x -C "$ctx"
+          image="stmpoc${SUFFIX}acr.azurecr.io/stm-api:${COMMIT:0:7}"
+          docker build --pull --platform linux/amd64 -t "$image" "$ctx/backend"
+          rm -rf "$ctx"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Push (Entra token -> registry token; retries cover role propagation)
+        env:
+          TENANT: ${{ secrets.AZURE_POC_TENANT_ID }}
+        run: |
+          set -euo pipefail
+          registry="stmpoc${SUFFIX}acr.azurecr.io"
+          work=$(mktemp -d); chmod 700 "$work"
+          trap 'rm -rf "$work"' EXIT
+          for attempt in 1 2 3 4 5; do
+            # ACR's documented exchange (what `az acr login` does): an Entra access token
+            # becomes a registry refresh token; the build identity needs no ARM access.
+            if az account get-access-token --tenant "$TENANT" \
+                 --resource https://management.azure.com/ --query accessToken -o tsv \
+                 > "$work/aad" 2>/dev/null \
+               && echo "::add-mask::$(cat "$work/aad")" \
+               && curl -fsS -X POST "https://${registry}/oauth2/exchange" \
+                    --data-urlencode grant_type=access_token \
+                    --data-urlencode "service=${registry}" \
+                    --data-urlencode "tenant=${TENANT}" \
+                    --data-urlencode "access_token@$work/aad" \
+                    | jq -er .refresh_token > "$work/refresh" \
+               && echo "::add-mask::$(cat "$work/refresh")" \
+               && docker login "$registry" -u 00000000-0000-0000-0000-000000000000 \
+                    --password-stdin < "$work/refresh" \
+               && docker push "$IMAGE"; then
+              pushed=1
+              break
+            fi
+            echo "Push attempt $attempt failed; waiting 30s for permissions to propagate."
+            sleep 30
+          done
+          [[ "${pushed:-}" == 1 ]] || { echo "Push failed after 5 attempts."; exit 1; }
+
+      - name: Verify the tag is in the registry
+        run: |
+          set -euo pipefail
+          docker manifest inspect "$IMAGE" > /dev/null
+          echo "Pushed and verified $IMAGE"
+
+      - name: Sign out
+        if: always()
+        run: |
+          docker logout "stmpoc${SUFFIX}acr.azurecr.io" || true
+          az logout || true
+          az account clear || true
