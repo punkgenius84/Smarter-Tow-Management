@@ -1274,6 +1274,7 @@ def git_state(repo: Path = HERE) -> tuple[str | None, bool]:
             capture_output=True,
             text=True,
             check=True,
+            env=_child_env(),
         ).stdout.strip()
 
     try:

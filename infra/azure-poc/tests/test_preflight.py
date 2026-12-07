@@ -1336,3 +1336,27 @@ def test_az_children_never_inherit_the_admin_password(monkeypatch):
     assert seen["env"] is not None
     assert pf.PASSWORD_ENV not in seen["env"]
     assert "s3cret-password-value" not in seen["env"].values()
+
+
+def test_git_children_never_inherit_the_admin_password(repo, monkeypatch):
+    envs = []
+    real_run = subprocess.run
+
+    def recording_run(cmd, **kwargs):
+        envs.append(kwargs.get("env"))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setenv(pf.PASSWORD_ENV, "s3cret-password-value")
+    monkeypatch.setattr(pf.subprocess, "run", recording_run)
+    head, _ = pf.git_state(repo)
+    assert head and len(envs) == 4
+    for env in envs:
+        assert env is not None  # an explicit, scrubbed environment, never inherited
+        assert pf.PASSWORD_ENV not in env
+        assert "s3cret-password-value" not in env.values()
+
+
+def test_every_subprocess_call_in_preflight_passes_a_scrubbed_env():
+    source = (pf.HERE / "preflight.py").read_text()
+    calls = source.count("subprocess.run(")
+    assert calls and source.count("env=_child_env()") == calls

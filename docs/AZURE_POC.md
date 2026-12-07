@@ -106,7 +106,7 @@ STM_POC_PG_ADMIN_PASSWORD="$PGPW" python infra/azure-poc/preflight.py --subscrip
   --teardown-by 2026-12-29 --save-prices poc-prices-$(date +%F).json \
   --confirm-portal-checked
 ```
-**Never `export` the password.** `PGPW` stays an unexported shell variable. The `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python …` prefix puts it only in the preflight's own environment, and the preflight strips it from every `az` child process (the what-if gets it through a 0600 temp file). `printf` is a shell builtin, so writing the temp parameters file starts no process. Run `unset PGPW` when finished.
+**Never `export` the password.** `PGPW` stays an unexported shell variable. The `STM_POC_PG_ADMIN_PASSWORD="$PGPW" python …` prefix puts it only in the preflight's own environment, and the preflight strips it from every child process it starts, `az` and `git` alike (a test enforces that every `subprocess.run` passes the scrubbed environment; the what-if gets the password through a 0600 temp file). `printf` is a shell builtin, so writing the temp parameters file starts no process. Run `unset PGPW` when finished.
 
 **Deployment names are unique and never reused:** `stm-poc-phase<N>-centralus-<suffix>`. The preflight refuses any other name, and any name that already exists in the subscription's deployment history (read-only `az deployment sub list`).
 Send the printed plan and worst-case draw to the owner. **Stop unless it says `PREFLIGHT PASSED`** and the owner says go.
