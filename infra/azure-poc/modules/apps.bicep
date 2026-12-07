@@ -11,6 +11,9 @@ param allowedIngressCidrs array
 param imageTag string
 
 var appName = 'stm-api'
+// Must equal poc.bicep's Container Apps subnet (the environment's proxies forward from it);
+// tests/test_template_guardrails.py checks the two literals match.
+var appsSubnetCidr = '10.40.0.0/27'
 
 // ---------------------------------------------------------------- Phase 1 (read-only)
 
