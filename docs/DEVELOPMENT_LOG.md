@@ -260,3 +260,8 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - Owner's read-only preflight from `625be3f` (PR #77) refused first only on seven unregistered resource providers; the owner approved and performed registration (free, reversible, creates nothing).
 - Re-run **passed**: all ten price lines matched exact live Retail Prices records with the planned meter IDs; what-if `Succeeded` with 15 `Create` changes inside `stm-poc-wmxs6y-rg`; spending limit On; worst case $45.35 over 24 days vs. a $100.00 ceiling.
 - Owner approved **Phase 1 only** (core infrastructure, `deployApps=false`). Later steps each need separate approval; teardown by 2026-12-29.
+
+## 2026-12-07 — Azure PoC Phase 1 failed in East US 2; region moved to Central US
+
+- Phase 1 failed only on the PostgreSQL server (`ParameterOutOfRange`, empty version list). `list-skus` showed the free-trial subscription is restricted from Flexible Server in eastus2, eastus and westus2; centralus and westus3 are open. The other 13 operations succeeded and the partial group is empty (no database or data).
+- The owner chose Central US and a dry-run-first teardown of the partial eastus2 group. The preflight gains a read-only PostgreSQL capability check so a restricted region refuses before any create.
