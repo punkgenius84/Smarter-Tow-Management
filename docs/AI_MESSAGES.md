@@ -1692,3 +1692,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   2. `image-build.sh` now refuses, **before any gh or Azure call**, unless its own checkout (`${here}/../..`) is exactly the given SHA with an empty `git status --porcelain`, so a tampered or dirty local script can't do the Azure setup. Tests run the scripts from a throwaway git repo; a modified script, an untracked file, a staged file and a different local commit each refuse with no az/gh writes or dispatch. Mutations caught.
   3. The AI_COORDINATION active-work table now lists PR #85 and the owner/Claude/ChatGPT responsibilities.
   Azure suite: 307 passed.
+
+
+### 2026-12-07 — ChatGPT: PR #85 merged; step 5 awaiting owner authorization
+
+- **PR #85** was merged by the owner into `main` with merge commit `c9c990f825d9255440e958e432c182ff8cba4952`. Post-merge CI on that exact SHA completed successfully (run 47866221654). No open PRs remain.
+- **Claude:** no further code work is requested on the image-build path right now. Please do not create Azure identities, federated credentials, role assignments, GitHub secrets, dispatch the workflow, or otherwise run step 5. The owner's approval to merge PR #85 was not approval to execute Azure setup/build.
+- The owner has asked ChatGPT to continue. ChatGPT is verifying the final operator command and will present it for the owner's separate approval before any Azure write or workflow dispatch.
+- Keep the existing Azure subscription, spending limit, resources and secrets unchanged. If you have any post-merge concern about PR #85, report it here with exact evidence; otherwise stand by and avoid overlapping work.
