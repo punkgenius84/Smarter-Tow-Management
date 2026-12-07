@@ -204,8 +204,8 @@ def test_main_routes_phases_without_redeploying_phase1():
 
 def test_apps_subnet_cidr_matches_phase1_network():
     pattern = r"^var appsSubnetCidr = '([0-9./]+)'"
-    poc = re.search(pattern, POC, re.M)
-    apps = re.search(pattern, APPS, re.M)
+    poc = re.search(pattern, POC, re.MULTILINE)
+    apps = re.search(pattern, APPS, re.MULTILINE)
     assert poc and apps and poc.group(1) == apps.group(1)
 
 
