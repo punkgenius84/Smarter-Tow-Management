@@ -60,33 +60,50 @@ var tags = {
   'teardown-by': '2026-12-29'
 }
 
-resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = {
+// Phase 1 (deployApps=false) creates the resource group and the shared infrastructure.
+// Phase 2 (deployApps=true) deploys ONLY the API app and the two jobs (modules/apps.bicep),
+// which reference the Phase 1 resources as `existing`. Phase 2 therefore never re-PUTs the
+// resource group, network, database, registry, vault, identity, environment, logs, budget
+// or role assignments, so it can't reset their server-side settings.
+resource rg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (!deployApps) {
   name: resourceGroupName
   location: location
   tags: tags
 }
 
-module poc 'modules/poc.bicep' = {
+module poc 'modules/poc.bicep' = if (!deployApps) {
   name: 'stm-poc-resources'
-  scope: rg
+  scope: resourceGroup(resourceGroupName)
+  dependsOn: [
+    rg
+  ]
   params: {
     location: location
     suffix: suffix
     tags: tags
-    allowedIngressCidrs: allowedIngressCidrs
     operatorPrincipalId: operatorPrincipalId
     postgresAdminLogin: postgresAdminLogin
     postgresAdminPassword: postgresAdminPassword
-    deployApps: deployApps
-    imageTag: imageTag
     budgetAmount: budgetAmount
     budgetContactEmails: budgetContactEmails
     budgetStartDate: budgetStartDate
   }
 }
 
-output resourceGroup string = rg.name
-output registryLoginServer string = poc.outputs.registryLoginServer
-output keyVaultName string = poc.outputs.keyVaultName
-output postgresHost string = poc.outputs.postgresHost
-output apiUrl string = poc.outputs.apiUrl
+module apps 'modules/apps.bicep' = if (deployApps) {
+  name: 'stm-poc-apps'
+  scope: resourceGroup(resourceGroupName)
+  params: {
+    location: location
+    suffix: suffix
+    tags: tags
+    allowedIngressCidrs: allowedIngressCidrs
+    imageTag: imageTag
+  }
+}
+
+output resourceGroup string = resourceGroupName
+output registryLoginServer string = deployApps ? 'see the Phase 1 deployment' : poc!.outputs.registryLoginServer
+output keyVaultName string = deployApps ? 'see the Phase 1 deployment' : poc!.outputs.keyVaultName
+output postgresHost string = deployApps ? 'see the Phase 1 deployment' : poc!.outputs.postgresHost
+output apiUrl string = deployApps ? apps!.outputs.apiUrl : 'not deployed (deployApps=false)'
