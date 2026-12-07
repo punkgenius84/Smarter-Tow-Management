@@ -15,11 +15,12 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "deploy.sh"
 PASSWORD = 'p"a\\ss:w/rd#?&% existing-admin-1234'
+SUB = "11111111-2222-3333-4444-555555555555"
 FAKE_AZ = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$AZ_LOG"
 env >> "$AZ_ENV_LOG"
 if [[ "$1 $2" == "account show" ]]; then
-  echo "00000000-0000-0000-0000-000000000001"; exit 0
+  echo "${AZ_ACTIVE_SUB}"; exit 0
 fi
 if [[ "$1 $2 $3" == "deployment sub create" ]]; then
   for arg in "$@"; do
@@ -70,6 +71,7 @@ def harness(tmp_path):
             "AZ_FILES": str(tmp_path / "files.log"),
             "AZ_STORE": str(store),
             "STM_POC_PG_ADMIN_PASSWORD": PASSWORD,  # inherited; must not reach children
+            "AZ_ACTIVE_SUB": SUB,
             **extra,
         }
         result = subprocess.run(
@@ -98,13 +100,14 @@ def harness(tmp_path):
 
 
 def test_phase2_create_passes_params_and_keeps_password_private(harness):
-    result, argv, child_env, temp_files, store = harness("2", "abc123", "0123abcd")
+    result, argv, child_env, temp_files, store = harness("2", "abc123", SUB, "0123abcd")
     assert result.returncode == 0, result.stderr
     create = next(
         line for line in argv.splitlines() if line.startswith("deployment sub")
     )
     assert "--name stm-poc-phase2-centralus-abc123" in create
     assert "--location centralus" in create
+    assert f"--subscription {SUB}" in create
     assert "deployApps=true imageTag=0123abcd" in create
     # The temp parameters file was valid JSON holding the exact password ...
     saved = json.loads((store / "secret.json").read_text())
@@ -117,7 +120,7 @@ def test_phase2_create_passes_params_and_keeps_password_private(harness):
 
 
 def test_phase1_create_uses_deploy_apps_false(harness):
-    result, argv, *_ = harness("1", "abc123")
+    result, argv, *_ = harness("1", "abc123", SUB)
     assert result.returncode == 0, result.stderr
     create = next(
         line for line in argv.splitlines() if line.startswith("deployment sub")
@@ -127,7 +130,9 @@ def test_phase1_create_uses_deploy_apps_false(harness):
 
 
 def test_failed_deployment_exits_non_zero_and_cleans_up(harness):
-    result, _, _, temp_files, _ = harness("2", "abc123", "0123abcd", AZ_CREATE_EXIT="1")
+    result, _, _, temp_files, _ = harness(
+        "2", "abc123", SUB, "0123abcd", AZ_CREATE_EXIT="1"
+    )
     assert result.returncode != 0
     assert "succeeded" not in result.stdout
     assert temp_files and not any(Path(f).exists() for f in temp_files)
@@ -135,9 +140,11 @@ def test_failed_deployment_exits_non_zero_and_cleans_up(harness):
 
 @pytest.mark.parametrize("stdin", ["\n", ""])
 def test_empty_password_refuses_before_any_az_call(harness, stdin):
-    result, argv, _, temp_files, _ = harness("2", "abc123", "0123abcd", stdin=stdin)
+    result, argv, _, temp_files, _ = harness(
+        "2", "abc123", SUB, "0123abcd", stdin=stdin
+    )
     assert result.returncode != 0
-    assert "deployment sub" not in argv and "account show" not in argv
+    assert "deployment sub" not in argv
     assert not temp_files
 
 
@@ -145,14 +152,34 @@ def test_empty_password_refuses_before_any_az_call(harness, stdin):
     "args",
     [
         (),
-        ("3", "abc123"),
-        ("1", "ABC"),
-        ("1", "abc123", "0123abcd"),  # phase 1 takes no tag
-        ("2", "abc123"),  # phase 2 needs a tag
-        ("2", "abc123", "latest"),
-        ("2", "abc123", "0123ABCD"),
+        ("3", "abc123", SUB),
+        ("1", "ABC", SUB),
+        ("1", "abc123"),  # subscription required
+        ("1", "abc123", "not-a-uuid"),
+        ("1", "abc123", "00000000-0000-0000-0000-000000000000"),
+        ("1", "abc123", SUB, "0123abcd"),  # phase 1 takes no tag
+        ("2", "abc123", SUB),  # phase 2 needs a tag
+        ("2", "abc123", SUB, "latest"),
+        ("2", "abc123", SUB, "0123ABCD"),
     ],
 )
 def test_bad_arguments_refuse_before_any_az_call(harness, args):
     result, argv, *_ = harness(*args)
     assert result.returncode == 2 and argv == ""
+
+
+def test_mismatched_active_subscription_refuses_before_any_create(harness):
+    other = "99999999-8888-7777-6666-555555555555"
+    result, argv, _, temp_files, _ = harness(
+        "2", "abc123", SUB, "0123abcd", AZ_ACTIVE_SUB=other
+    )
+    assert result.returncode != 0
+    assert "deployment sub create" not in argv
+    assert not temp_files  # refused before the password prompt or temp file
+    assert other in result.stderr and SUB in result.stderr
+
+
+def test_subscription_id_is_case_insensitive(harness):
+    result, argv, *_ = harness("1", "abc123", SUB.upper())
+    assert result.returncode == 0, result.stderr
+    assert f"--subscription {SUB}" in argv

@@ -2,7 +2,10 @@
 # Azure PoC runbook step 4: write the Phase 2 secrets to Key Vault. Owner-approved step.
 #
 # Usage, from the repository root in Cloud Shell:
-#     bash infra/azure-poc/put-secrets.sh <suffix>
+#     bash infra/azure-poc/put-secrets.sh <suffix> <subscription-id>
+#
+# The subscription is passed explicitly to every az call, and the script refuses if the
+# active Azure CLI subscription differs.
 #
 # The PostgreSQL admin password is the EXISTING one set at Phase 1. It is prompted for
 # without echo and kept in an unexported shell variable, so no child process (python3,
@@ -15,11 +18,22 @@ set -euo pipefail
 unset STM_POC_PG_ADMIN_PASSWORD  # never pass the password to children via the environment
 
 suffix="${1:-}"
-if [[ ! "$suffix" =~ ^[a-z0-9]{3,8}$ ]]; then
-  echo "usage: put-secrets.sh <suffix>   (3-8 lowercase letters or digits)" >&2
+subscription="${2:-}"
+subscription="${subscription,,}"
+uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+if [[ ! "$suffix" =~ ^[a-z0-9]{3,8}$ ]] || [[ ! "$subscription" =~ $uuid ]] ||
+  [[ "$subscription" == 00000000-0000-0000-0000-000000000000 ]]; then
+  echo "usage: put-secrets.sh <suffix> <subscription-id>" >&2
   exit 2
 fi
 kv="stmpoc${suffix}kv"
+
+active=$(az account show --query id -o tsv)
+if [[ "${active,,}" != "$subscription" ]]; then
+  echo "REFUSED: active Azure subscription ${active:-none} isn't ${subscription}." >&2
+  exit 1
+fi
+
 
 tmp=""
 cleanup() {
@@ -36,7 +50,8 @@ if [[ -z "$admin_pw" ]]; then
   exit 1
 fi
 
-pg=$(az deployment sub show --name "stm-poc-phase1-centralus-${suffix}" \
+pg=$(az deployment sub show --subscription "$subscription" \
+  --name "stm-poc-phase1-centralus-${suffix}" \
   --query properties.outputs.postgresHost.value -o tsv)
 if [[ -z "$pg" ]]; then
   echo "REFUSED: couldn't read postgresHost from the Phase 1 deployment." >&2
@@ -48,7 +63,8 @@ tmp=$(mktemp)
 
 put() { # name value: the value goes through the 0600 temp file, never argv
   printf '%s' "$2" > "$tmp"
-  az keyvault secret set --vault-name "$kv" --name "$1" --file "$tmp" -o none
+  az keyvault secret set --subscription "$subscription" --vault-name "$kv" --name "$1" \
+    --file "$tmp" -o none
   : > "$tmp"
 }
 gen() { python3 -c 'import secrets; print(secrets.token_urlsafe(48))'; }

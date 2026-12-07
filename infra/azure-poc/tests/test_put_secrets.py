@@ -15,9 +15,13 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "put-secrets.sh"
 PASSWORD = "p@ss:w/rd#?&% existing-admin-1234"
+SUB = "11111111-2222-3333-4444-555555555555"
 FAKE_AZ = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$AZ_LOG"
 env >> "$AZ_ENV_LOG"
+if [[ "$1 $2" == "account show" ]]; then
+  echo "${AZ_ACTIVE_SUB}"; exit 0
+fi
 if [[ "$1 $2 $3" == "deployment sub show" ]]; then
   [[ -n "${AZ_FAIL_SHOW:-}" ]] && exit 1
   echo "stm-poc-abc123-pg.postgres.database.azure.com"; exit 0
@@ -63,6 +67,7 @@ def harness(tmp_path):
             "AZ_ENV_LOG": str(tmp_path / "env.log"),
             "AZ_FILES": str(tmp_path / "files.log"),
             "AZ_STORE": str(store),
+            "AZ_ACTIVE_SUB": SUB,
             **extra,
         }
         env.pop("STM_POC_PG_ADMIN_PASSWORD", None)
@@ -93,7 +98,7 @@ def harness(tmp_path):
 
 
 def test_writes_all_secrets_without_password_on_argv(harness):
-    result, argv, temp_files, store = harness("abc123")
+    result, argv, temp_files, store = harness("abc123", SUB)
     assert result.returncode == 0, result.stderr
     assert sorted(p.name for p in store.iterdir()) == sorted(
         [
@@ -115,12 +120,17 @@ def test_writes_all_secrets_without_password_on_argv(harness):
     assert PASSWORD not in harness.child_env  # not in any child's environment either
     assert "STM_POC_PG_ADMIN_PASSWORD" not in harness.child_env
     assert "--vault-name stmpocabc123kv" in argv
+    assert all(
+        f"--subscription {SUB}" in line
+        for line in argv.splitlines()
+        if line.startswith(("keyvault", "deployment"))
+    )
     assert temp_files and not any(Path(f).exists() for f in temp_files)
     assert PASSWORD not in result.stdout + result.stderr
 
 
 def test_a_failed_secret_write_stops_the_script(harness):
-    result, _argv, temp_files, store = harness("abc123", AZ_FAIL_ON="db-admin-url")
+    result, _argv, temp_files, store = harness("abc123", SUB, AZ_FAIL_ON="db-admin-url")
     assert result.returncode != 0
     names = {p.name for p in store.iterdir()}
     assert "db-admin-url" not in names
@@ -130,7 +140,7 @@ def test_a_failed_secret_write_stops_the_script(harness):
 
 
 def test_unreadable_phase1_output_writes_nothing(harness):
-    result, argv, _, store = harness("abc123", AZ_FAIL_SHOW="1")
+    result, argv, _, store = harness("abc123", SUB, AZ_FAIL_SHOW="1")
     assert result.returncode != 0
     assert not list(store.iterdir())
     assert "keyvault secret set" not in argv
@@ -138,12 +148,33 @@ def test_unreadable_phase1_output_writes_nothing(harness):
 
 @pytest.mark.parametrize("stdin", ["\n", ""])
 def test_empty_password_refuses_before_any_az_call(harness, stdin):
-    result, argv, _, store = harness("abc123", stdin=stdin)
+    result, argv, _, store = harness("abc123", SUB, stdin=stdin)
     assert result.returncode != 0
-    assert argv == "" and not list(store.iterdir())
+    assert "deployment sub show" not in argv and "keyvault" not in argv
+    assert not list(store.iterdir())
 
 
-@pytest.mark.parametrize("suffix", ["", "ABC", "ab", "abc123456", "a;b"])
-def test_bad_suffix_refuses(harness, suffix):
-    result, argv, _, _ = harness(suffix)
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("",),
+        ("ABC", SUB),
+        ("ab", SUB),
+        ("abc123456", SUB),
+        ("a;b", SUB),
+        ("abc123",),
+        ("abc123", "not-a-uuid"),
+        ("abc123", "00000000-0000-0000-0000-000000000000"),
+    ],
+)
+def test_bad_arguments_refuse(harness, args):
+    result, argv, _, _ = harness(*args)
     assert result.returncode == 2 and argv == ""
+
+
+def test_mismatched_active_subscription_writes_nothing(harness):
+    other = "99999999-8888-7777-6666-555555555555"
+    result, argv, _, store = harness("abc123", SUB, AZ_ACTIVE_SUB=other)
+    assert result.returncode != 0
+    assert "keyvault" not in argv and "deployment" not in argv
+    assert not list(store.iterdir())

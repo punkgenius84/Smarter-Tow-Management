@@ -113,15 +113,16 @@ Send the printed plan and worst-case draw to the owner. **Stop unless it says `P
 
 **Step 3. Phase 1 deploy (core infrastructure, no apps).** Done on 2026-12-07 as `stm-poc-phase1-centralus-a83b6f`. For a new suffix, after a passing Phase 1 preflight and the owner's go:
 ```bash
-bash infra/azure-poc/deploy.sh 1 <suffix>
+bash infra/azure-poc/deploy.sh 1 <suffix> <subscription-id>
 ```
 
 **Step 4. Secrets** (Key Vault only). Never put a credential in a file in the repo, a command argument, shell history, logs, an issue, a PR or chat. The PostgreSQL admin password is the **existing** one the owner set at Phase 1; the owner types it at the prompt. Never invent or reuse a password for it. If it's lost, stop: resetting it is an Azure change that needs separate approval.
 ```bash
-bash infra/azure-poc/put-secrets.sh <suffix>
+bash infra/azure-poc/put-secrets.sh <suffix> <subscription-id>
 ```
 `put-secrets.sh`:
 - runs with `set -euo pipefail`, so any failed `az keyvault secret set` stops it with a non-zero exit, and it never reports success after a partial write;
+- takes the subscription ID as a required argument, passes it explicitly to every `az` call, and refuses before prompting if the active subscription differs;
 - refuses an empty password before touching Azure, and reads `postgresHost` from the Phase 1 deployment outputs;
 - generates every other value (`secrets.token_urlsafe`);
 - prompts for the admin password into an **unexported** shell variable (any inherited `STM_POC_PG_ADMIN_PASSWORD` is unset first), and URL-encodes it through **stdin**, so it never appears in any child process's arguments or environment;
@@ -154,13 +155,14 @@ On top of the Phase 1 checks, it refuses unless all of these hold:
 
 Any `Modify`, `Delete` or `Unsupported`, any extra or missing create, a create outside Central US or outside `stm-poc-<suffix>-rg`, or a reused deployment name is a refusal. Azure sometimes reports `Modify` noise on existing resources; if so, stop and get it reviewed. Don't edit the guard to get past it. Send the output to the owner, and only after their explicit go:
 ```bash
-bash infra/azure-poc/deploy.sh 2 <suffix> "$TAG"
+bash infra/azure-poc/deploy.sh 2 <suffix> <subscription-id> "$TAG"
 ```
 `deploy.sh`:
 - runs with `set -euo pipefail` and exits non-zero if `az deployment sub create` fails;
 - refuses bad arguments and an empty password before any Azure call;
 - unsets any inherited `STM_POC_PG_ADMIN_PASSWORD` and prompts into an unexported variable;
 - JSON-encodes the password through stdin into a 0600 temp parameters file, so quotes or backslashes can't break it, and a `trap` removes that file on every exit;
+- takes the subscription ID the preflight checked as a required argument, passes it explicitly to `az`, and refuses before prompting if the active Azure CLI subscription differs;
 - uses the same deployment name, region and `deployApps`/`imageTag` values the preflight checked.
 
 `tests/test_deploy_script.py` runs it against a fake `az`. If it fails, don't rerun it under the same name: stop and report the error.

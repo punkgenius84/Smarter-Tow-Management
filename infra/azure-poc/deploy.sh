@@ -3,8 +3,11 @@
 # a passing preflight for the same phase, suffix, deployment name and image tag.
 #
 # Usage, from the repository root in Cloud Shell:
-#     bash infra/azure-poc/deploy.sh 1 <suffix>
-#     bash infra/azure-poc/deploy.sh 2 <suffix> <image-tag>
+#     bash infra/azure-poc/deploy.sh 1 <suffix> <subscription-id>
+#     bash infra/azure-poc/deploy.sh 2 <suffix> <subscription-id> <image-tag>
+#
+# The subscription is the one the preflight checked. It is passed explicitly to every az
+# call, and the script refuses if the active Azure CLI subscription differs.
 #
 # The PostgreSQL admin password is the EXISTING one set at Phase 1, prompted for without
 # echo into an unexported shell variable (any inherited STM_POC_PG_ADMIN_PASSWORD is unset
@@ -16,13 +19,17 @@ unset STM_POC_PG_ADMIN_PASSWORD
 
 phase="${1:-}"
 suffix="${2:-}"
-tag="${3:-}"
+subscription="${3:-}"
+tag="${4:-}"
 usage() {
-  echo "usage: deploy.sh 1 <suffix> | deploy.sh 2 <suffix> <image-tag>" >&2
+  echo "usage: deploy.sh 1 <suffix> <subscription-id> | deploy.sh 2 <suffix> <subscription-id> <image-tag>" >&2
   exit 2
 }
+uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 [[ "$phase" == 1 || "$phase" == 2 ]] || usage
 [[ "$suffix" =~ ^[a-z0-9]{3,8}$ ]] || usage
+subscription="${subscription,,}"
+[[ "$subscription" =~ $uuid && "$subscription" != 00000000-0000-0000-0000-000000000000 ]] || usage
 if [[ "$phase" == 2 ]]; then
   [[ "$tag" =~ ^[0-9a-f]{7,40}$ ]] || usage
   apps=(deployApps=true "imageTag=${tag}")
@@ -34,6 +41,13 @@ for f in infra/azure-poc/main.bicep infra/azure-poc/poc.parameters.json; do
   [[ -f "$f" ]] || { echo "REFUSED: run from the repository root ($f missing)." >&2; exit 2; }
 done
 name="stm-poc-phase${phase}-centralus-${suffix}"
+
+active=$(az account show --query id -o tsv)
+if [[ "${active,,}" != "$subscription" ]]; then
+  echo "REFUSED: active Azure subscription ${active:-none} isn't ${subscription}; run" \
+    "'az account set --subscription ${subscription}' and re-check the preflight." >&2
+  exit 1
+fi
 
 tmp=""
 cleanup() {
@@ -61,8 +75,6 @@ with open(sys.argv[1], "w") as handle:
 ' "$tmp"
 unset admin_pw
 
-subscription=$(az account show --query id -o tsv)
-[[ -n "$subscription" ]] || { echo "REFUSED: no Azure subscription selected." >&2; exit 1; }
 
 echo "Creating deployment ${name} (phase ${phase}) in centralus..."
 az deployment sub create --subscription "$subscription" --location centralus \
