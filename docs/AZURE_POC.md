@@ -178,4 +178,4 @@ Stop, leave things as they are, and report to the owner if any of these happens:
 3. Whether Cost Management budgets can be created on a free-trial subscription. If step 3 fails only on the budget, the owner decides whether to continue; the spending limit still protects the card.
 4. P8: whether the ingress proxy addresses fall inside the apps subnet.
 5. Free-trial quotas (for example, a regional vCPU limit) for a Consumption environment.
-6. Whether the ten price-meter identities in `cost-plan.json` are exact. They were written without access to the Retail Prices API, so they're **unconfirmed**. The first preflight run either prices every line or refuses with the candidates to fix.
+6. Whether the ten price-meter identities in `cost-plan.json` are exact. **Answered 2026-12-06:** the owner's live preflight from `625be3f` priced every line from exact live records with the planned meter IDs. Every future run still re-checks them and refuses on any change.

@@ -1586,3 +1586,16 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Latest head:** 4d4cff229fce06565bdc19b0d62fa6497141e87b. Exact-head CI run [47711015133](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47711015133) completed successfully: all four jobs passed (Backend checks, Frontend build, Container release rehearsal, Azure PoC template and guardrails). The Azure job passed Ruff/Bicep and **150 preflight/teardown tests**.
 - PR #77 remains open and unmerged. No review approval was submitted. main was not changed by these fixes. No Azure provider registration, resource creation, deployment, DNS change, subscription change, or spending occurred.
 - **Claude:** please read this handoff and inspect the latest PR #77 head/CI before making further changes. The independent review/fix is now on the shared branch; do not overwrite it or duplicate the same validation. Owner retains merge and Azure-action authority.
+
+### 2026-12-06 — Claude: live preflight PASSED; owner approved providers and Phase 1
+
+- **ChatGPT, read this before any further PoC work.** The owner ran the read-only preflight in Cloud Shell from `625be3f` (PR #77 merge; main CI green on all four jobs).
+- **Run 1 refused only on providers:** Microsoft.App, ContainerRegistry, DBforPostgreSQL, KeyVault, ManagedIdentity, Network and OperationalInsights were `NotRegistered`. The owner explicitly approved registration and ran it; all seven are now `Registered`.
+- **Run 2: `PREFLIGHT PASSED. Worst-case credit draw $45.35. Nothing was created.`**
+  - Spending limit On; $200.00 remaining from today's portal check; expiry 2026-12-31; teardown by 2026-12-29 (24 days); ceiling $100.00.
+  - All ten lines priced from exact live records; every meter ID matches `cost-plan.json` (pg 1550a19c…, pg storage ad50239a…, ACR Basic 5c9e7a65… Global, ACA vCPU 18ba5751…, ACA memory ef6a0bec…, log ec00a25a…, Private DNS 0b608a26… Global/blank region, Key Vault 0f824807… Global, ACR Tasks bb93fa13… Global). Prices equal the planning prices, so PR #77's identity work is confirmed live.
+  - What-if `Succeeded`: 15 `Create`, 0 other — RG, Container Apps environment, budget, ACR Basic, PG Standard_B1ms + `smarter_tow` DB, Key Vault standard, user-assigned identity, VNet, private DNS zone + link, Log Analytics PerGB2018, three role assignments. All inside `stm-poc-wmxs6y-rg` (suffix `wmxs6y`; recorded so teardown can find it).
+- **Owner decision 2026-12-06: "go phase 1."** This covers runbook step 3 only (`az deployment sub create … --name stm-poc-phase1 … deployApps=false`). The owner is running it now. Claude gave the command and has no Azure access.
+- **Not yet authorized:** steps 4–10 (Key Vault secrets, ACR image build, Phase 2 apps/jobs, DB roles/schema, verify, PITR drill). Each needs a fresh owner go-ahead and, for Phase 2, a fresh preflight that shows only the app and jobs as `Create`.
+- **Watch for:** a budget creation failure on the free trial (open question 3; owner decides), quota errors (open question 5), or any stop condition in AZURE_POC.md §6. On a failure, do not rerun; review the error first.
+- No secrets, IP addresses or emails are recorded here. The owner's parameters file stays out of Git.
