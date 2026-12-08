@@ -10,6 +10,7 @@ import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
+import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
 import { DriverMeasurements } from "./DriverMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
@@ -24,6 +25,18 @@ const explain = (error: unknown) => error instanceof Error ? error.message : "So
 function Brand() {
   return <a className="brand" href="/" aria-label="Smarter Tow Management home"><span className="brand-mark">ST</span><span>SMARTER <strong>TOW MANAGEMENT</strong></span></a>;
 }
+
+/** Evidence loaders for one job, stable across renders so the panel doesn't reload. */
+function Evidence({ companyId, csrf, jobId, canAdd }: { companyId: string; csrf: string; jobId: string; canAdd: boolean }) {
+  const evidence = useMemo<EvidenceApi>(() => ({
+    list: () => api.attachments(companyId, jobId),
+    add: body => api.addAttachment(companyId, csrf, jobId, body),
+    contentUrl: id => api.attachmentUrl(companyId, jobId, id)
+  }), [companyId, csrf, jobId]);
+  return <JobEvidence evidence={evidence} canAdd={canAdd} />;
+}
+
+const FIELD_EVIDENCE_STATUSES = new Set(["accepted", "en_route", "on_scene", "loaded", "en_route_to_dest", "at_dest", "completed"]);
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>("loading");
@@ -712,11 +725,12 @@ export default function App() {
             const next = nextDriverStatus(job);
             return <article className="driver-job panel" key={job.id}>
               <div className="job-card-top"><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span></div>
-              <h2>{job.service_type.replaceAll("_", " ")}</h2><p><strong>Pickup</strong><br />{job.pickup_address}</p>
-              {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}</p>}
+              <h2>{job.service_type.replaceAll("_", " ")}</h2><p><strong>Pickup</strong><br />{job.pickup_address}<br /><a className="nav-out" href={directionsUrl(job.pickup_address)} target="_blank" rel="noreferrer">Navigate to pickup</a></p>
+              {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}<br /><a className="nav-out" href={directionsUrl(job.destination_address)} target="_blank" rel="noreferrer">Navigate to destination</a></p>}
               {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
               {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
               <DriverMeasurements key={`${companyId}:${job.id}:${job.status}`} job={job} load={loadMeasurements} recordOdometer={recordOdometer} recordReport={recordReport} />
+              <Evidence key={`${companyId}:${job.id}:evidence`} companyId={companyId} csrf={csrf} jobId={job.id} canAdd={FIELD_EVIDENCE_STATUSES.has(job.status)} />
             </article>;
           })}
         </section> : <>
@@ -770,6 +784,7 @@ export default function App() {
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
             <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} />
+            <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
             <div className="workflow-step">
               <h3>Job history</h3>
               <JobHistoryList events={jobHistory} loading={historyLoading} failed={historyFailed} />

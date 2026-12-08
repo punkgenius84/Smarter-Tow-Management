@@ -32,7 +32,9 @@ import sys
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection, Engine
 
-APPEND_ONLY_TABLES = ("audit_events", "job_events", "pricing_snapshots", "job_measurements")
+APPEND_ONLY_TABLES = (
+    "audit_events", "job_events", "pricing_snapshots", "job_measurements", "job_attachments"
+)
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
