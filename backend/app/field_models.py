@@ -76,6 +76,7 @@ class JobAttachment(Base):
     uploaded_by_user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
+    # clock_timestamp(), not now(): several photos saved in one transaction keep their order.
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=text("now()")
+        DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
     )

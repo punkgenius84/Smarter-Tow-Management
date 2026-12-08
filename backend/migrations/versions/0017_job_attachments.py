@@ -35,8 +35,8 @@ def upgrade() -> None:
         sa.Column("signer_name", sa.String(length=160), nullable=True),
         sa.Column("uploaded_by_user_id", sa.Uuid(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"),
-            nullable=False,
+            "created_at", sa.DateTime(timezone=True),
+            server_default=sa.text("clock_timestamp()"), nullable=False,
         ),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["company_id"], ["companies.id"], ondelete="RESTRICT"),
