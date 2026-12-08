@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -9,13 +9,14 @@ import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
+import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { DriverMeasurements } from "./DriverMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
-type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "security" | "driver";
+type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "team" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -81,6 +82,9 @@ export default function App() {
   const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
   const [customerAccepted, setCustomerAccepted] = useState(false);
   const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
+  // An invite link (`/#invite=<token>`) opens the join screen instead of sign-in.
+  const [inviteToken, setInviteToken] = useState<string | null>(() => inviteTokenFromHash(window.location.hash));
+  const [loginNotice, setLoginNotice] = useState("");
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   // Driver mode is forced when the user can't see the company's job list (a driver-only
@@ -107,6 +111,18 @@ export default function App() {
   const setApprovalPin = useCallback((pin: string, currentPassword: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
   const draftFromSheet = useCallback((name: string, effectiveFrom: string) => api.draftFromSheet(companyId, csrf, name, effectiveFrom), [companyId, csrf]);
+  const teamApi = useMemo<TeamApi>(() => ({
+    members: () => api.members(companyId),
+    invites: () => api.invites(companyId),
+    createInvite: body => api.createInvite(companyId, csrf, body),
+    revokeInvite: inviteId => api.revokeInvite(companyId, csrf, inviteId)
+  }), [companyId, csrf]);
+  const loadPreAuth = useCallback(async () => (await api.preAuthCsrf()).csrf_token, []);
+  const finishInvite = useCallback((email: string | null) => {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    setLoginNotice(email ? `You're in. Sign in as ${email} with the password you just chose.` : "");
+    setInviteToken(null);
+  }, []);
   const fleetApi = useMemo<FleetApi>(() => ({
     trucks: () => api.trucks(companyId),
     drivers: () => api.drivers(companyId),
@@ -220,6 +236,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (inviteToken) { setScreen("invite"); return; }
     let live = true;
     api.me().then(async profile => {
       if (!live) return;
@@ -233,7 +250,7 @@ export default function App() {
       setScreen("workspace");
     }).catch(() => { if (live) setScreen("login"); });
     return () => { live = false; };
-  }, []);
+  }, [inviteToken]);
 
   useEffect(() => {
     if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
@@ -556,9 +573,15 @@ export default function App() {
 
   if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">ST</span><p>Checking your secure session…</p></main>;
 
+  if (screen === "invite" && inviteToken) return <main className="auth-screen"><section className="auth-card">
+    <Brand />
+    <AcceptInvite token={inviteToken} preAuth={loadPreAuth} preview={api.previewInvite} accept={api.acceptInvite} done={finishInvite} />
+  </section></main>;
+
   if (screen === "login") return <main className="auth-screen"><section className="auth-card">
     <Brand /><p className="eyebrow">SECURE WORKSPACE</p><h1>Welcome back.</h1>
     <p className="muted">Sign in to your towing operations workspace.</p>
+    {loginNotice && <p className="success-note" role="status">{loginNotice}</p>}
     <form onSubmit={signIn}>
       <label>Email address<input name="email" type="email" autoComplete="username" required /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
@@ -619,12 +642,13 @@ export default function App() {
       {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
       {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
       {!forcedDriverMode && <button className={page === "fleet" ? "nav-link active" : "nav-link"} onClick={() => { setPage("fleet"); setError(""); }}>Drivers & fleet</button>}
+      {!forcedDriverMode && <button className={page === "team" ? "nav-link active" : "nav-link"} onClick={() => { setPage("team"); setError(""); }}>Team</button>}
       {!forcedDriverMode && <a className="nav-link" href="#settings">Company operations</a>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
@@ -670,6 +694,8 @@ export default function App() {
         </section>
       </div> : page === "rates" && company && !driverMode ? <div className="content-area">
         <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
+      </div> : page === "team" && company && !driverMode ? <div className="content-area">
+        <Team key={company.company_id} team={teamApi} origin={window.location.origin} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
         <FleetSetup key={company.company_id} fleet={fleetApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">

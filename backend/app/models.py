@@ -450,3 +450,65 @@ class AuthRateLimit(Base):
     last_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(nullable=False)
     pending_attempts: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
+
+
+class CompanyInvite(Base):
+    """A single-use invitation to join a company with one role (ADR: owner decision 2026-12-08).
+
+    Only a SHA-256 hash of the random token is stored; the link is shown once to the person
+    who created it, who shares it themselves (there is no email service). An invite is
+    *pending* until it is accepted, revoked or expires; the partial unique index allows one
+    pending invite per company and email.
+    """
+
+    __tablename__ = "company_invites"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_company_invites_token_hash"),
+        ForeignKeyConstraint(
+            ["role_id", "company_id"],
+            ["roles.id", "roles.company_id"],
+            name="fk_company_invites_role_company",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("email = lower(btrim(email))", name="ck_company_invites_email_normalized"),
+        CheckConstraint("char_length(token_hash) = 64", name="ck_company_invites_token_hash_len"),
+        CheckConstraint("expires_at > created_at", name="ck_company_invites_expiry_after_creation"),
+        CheckConstraint(
+            "(accepted_at IS NULL) OR (revoked_at IS NULL)",
+            name="ck_company_invites_not_accepted_and_revoked",
+        ),
+        CheckConstraint(
+            "(accepted_at IS NULL) = (accepted_user_id IS NULL)",
+            name="ck_company_invites_accepted_user_present",
+        ),
+        Index(
+            "uq_company_invites_pending_email",
+            "company_id",
+            "email",
+            unique=True,
+            postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"), nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    role_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
+    )

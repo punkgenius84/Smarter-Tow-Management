@@ -7,6 +7,7 @@ from app.api.errors import install_error_handlers
 from app.api.routes_fleet import router as fleet_router
 from app.api.routes_jobs import router as jobs_router
 from app.api.routes_pricing import router as pricing_router
+from app.api.routes_team import public_router as invites_router
 from app.api.routes_team import router as team_router
 from app.auth import router as auth_router
 from app.config_check import is_strict, require_valid
@@ -44,5 +45,6 @@ app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(pricing_router)
 app.include_router(team_router)
+app.include_router(invites_router)
 install_error_handlers(app)
 install_request_context(app)

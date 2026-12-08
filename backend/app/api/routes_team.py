@@ -1,16 +1,136 @@
-"""Company staff: the member directory (invitations are added separately)."""
+"""Company staff: the member directory and single-use invite links.
+
+Invite management is company-scoped and needs the usual session, CSRF and Origin checks.
+Opening and accepting an invite happens **before** the invitee has an account, so those two
+routes use the same pre-auth CSRF pair and trusted-Origin check as login, and a per-client
+request budget. The token travels only in the POST body.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import hmac
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
 
-from app import members
-from app.api.deps import DB, Reader
-from app.api.schemas import MemberOut
+from fastapi import APIRouter, Header, HTTPException, Request, status
+
+from app import auth, invites, members
+from app.api.deps import DB, Reader, Writer
+from app.api.schemas import In, MemberOut, Out
+from app.rate_limits import hit, limit_key
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["company: team"])
+public_router = APIRouter(prefix="/api/v1/invites", tags=["company: invites"])
+CREATED = status.HTTP_201_CREATED
+INVITE_REQUESTS_PER_WINDOW = 30
+INVITE_WINDOW_SECONDS = 10 * 60
+
+
+class InviteIn(In):
+    email: str
+    display_name: str
+    role: str
+    ttl_hours: int = invites.DEFAULT_TTL_HOURS
+
+
+class InviteOut(Out):
+    id: UUID
+    email: str
+    display_name: str
+    role: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class CreatedInviteOut(InviteOut):
+    token: str  # returned once, at creation; the server keeps only its hash
+
+
+class TokenIn(In):
+    token: str
+
+
+class AcceptIn(TokenIn):
+    password: str
+    display_name: str | None = None
+
+
+class PreviewOut(Out):
+    company_name: str
+    email: str
+    display_name: str
+    role: str
+    expires_at: datetime
+    existing_account: bool
+
+
+def _invite_out(invite, role: str) -> dict:
+    return {
+        "id": invite.id, "email": invite.email, "display_name": invite.display_name,
+        "role": role, "created_at": invite.created_at, "expires_at": invite.expires_at,
+    }
+
+
+# ------------------------------------------------------------------ members and invites
 
 
 @router.get("/members", response_model=list[MemberOut])
 def list_members(actor: Reader, db: DB):
     return members.list_members(db, actor)
+
+
+@router.get("/invites", response_model=list[InviteOut])
+def list_invites(actor: Reader, db: DB):
+    return [_invite_out(invite, role) for invite, role in invites.list_pending_invites(db, actor)]
+
+
+@router.post("/invites", response_model=CreatedInviteOut, status_code=CREATED)
+def create_invite(body: InviteIn, actor: Writer, db: DB):
+    created = invites.create_invite(
+        db, actor, email=body.email, display_name=body.display_name, role_key=body.role,
+        ttl_hours=body.ttl_hours,
+    )
+    db.commit()
+    return {**_invite_out(created.invite, body.role), "token": created.token}
+
+
+@router.post("/invites/{invite_id}/revoke", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_invite(invite_id: UUID, actor: Writer, db: DB):
+    invites.revoke_invite(db, actor, invite_id=invite_id)
+    db.commit()
+
+
+# ------------------------------------------------------------------ public (pre-account)
+
+
+def _pre_auth(request: Request, db, token_header: str | None) -> None:
+    auth._check_origin(request)
+    cookie = request.cookies.get(auth.PREAUTH_COOKIE_NAME)
+    if not token_header or not cookie or not hmac.compare_digest(token_header, cookie):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Pre-auth CSRF validation failed.")
+    client = request.client.host if request.client else "unknown"
+    hit(db, limit_key("invite", client), limit=INVITE_REQUESTS_PER_WINDOW,
+        window_seconds=INVITE_WINDOW_SECONDS)
+
+
+@public_router.post("/preview", response_model=PreviewOut)
+def preview_invite(
+    body: TokenIn, request: Request, db: DB,
+    pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
+):
+    _pre_auth(request, db, pre_auth_csrf)
+    return invites.preview_invite(db, body.token)
+
+
+@public_router.post("/accept", status_code=CREATED)
+def accept_invite(
+    body: AcceptIn, request: Request, db: DB,
+    pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
+):
+    _pre_auth(request, db, pre_auth_csrf)
+    accepted = invites.accept_invite(
+        db, token=body.token, password=body.password, display_name=body.display_name
+    )
+    db.commit()
+    return {"email": accepted.email, "company_id": str(accepted.company_id)}

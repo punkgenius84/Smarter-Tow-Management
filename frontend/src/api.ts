@@ -72,6 +72,9 @@ export type Member = {
   membership_id: string; user_id: string; display_name: string; email: string; status: string; roles: string[]; driver_id: string | null;
 };
 export type RateSheet = { name: string; title: string; schedule_key: string; service_types: string[]; notes: string };
+export type Invite = { id: string; email: string; display_name: string; role: string; created_at: string; expires_at: string };
+export type CreatedInvite = Invite & { token: string };
+export type InvitePreview = { company_name: string; email: string; display_name: string; role: string; expires_at: string; existing_account: boolean };
 export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
 export type PricingLine = { code: string; amount_minor: number; explain?: string };
 export type PricingDocument = Snapshot & {
@@ -101,6 +104,26 @@ export type ScheduleRevision = {
   amount?: string; rate?: string; included_qty?: string;
 };
 export type InvoiceRequest = { expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate" };
+
+async function preAuthPost<T>(path: string, body: unknown, preAuth: string): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, {
+    method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", "X-Pre-Auth-CSRF": preAuth },
+    body: JSON.stringify(body)
+  });
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+    throw new ApiError(String(payload.detail ?? `Request failed (${response.status})`), response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0);
+  }
+  return payload as T;
+}
+
+/** The invite token from a link like `https://host/#invite=<token>` (kept out of server logs). */
+export function inviteTokenFromHash(hash: string): string | null {
+  const match = /^#invite=([A-Za-z0-9_-]{40,64})$/.exec(hash);
+  return match ? match[1] : null;
+}
 
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
@@ -179,6 +202,15 @@ export const api = {
   draftFromSheet: (companyId: string, csrf: string, name: string, effectiveFrom: string) =>
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/from-sheet`, { method: "POST", body: { name, effective_from: effectiveFrom }, csrf }),
   members: (companyId: string) => request<Member[]>(`/companies/${companyId}/members`),
+  invites: (companyId: string) => request<Invite[]>(`/companies/${companyId}/invites`),
+  createInvite: (companyId: string, csrf: string, body: { email: string; display_name: string; role: string; ttl_hours: number }) =>
+    request<CreatedInvite>(`/companies/${companyId}/invites`, { method: "POST", body, csrf }),
+  revokeInvite: (companyId: string, csrf: string, inviteId: string) =>
+    request<void>(`/companies/${companyId}/invites/${inviteId}/revoke`, { method: "POST", csrf }),
+  // Before the invitee has an account: the pre-auth CSRF pair, like sign-in. The token stays in the body.
+  previewInvite: (token: string, preAuth: string) => preAuthPost<InvitePreview>("/invites/preview", { token }, preAuth),
+  acceptInvite: (token: string, password: string, displayName: string | null, preAuth: string) =>
+    preAuthPost<{ email: string; company_id: string }>("/invites/accept", { token, password, display_name: displayName }, preAuth),
   createTruck: (companyId: string, csrf: string, body: TruckInput) =>
     request<Truck>(`/companies/${companyId}/trucks`, { method: "POST", body, csrf }),
   setTruckStatus: (companyId: string, csrf: string, truckId: string, status: string, reason: string) =>
