@@ -5,8 +5,10 @@ Who may add evidence: dispatch staff (``jobs.dispatch``) on any company job, and
 exactly like the other field updates. Who may read it: anyone who can read the job.
 
 Validation is by content, not by the declared type: the first bytes must be a JPEG, PNG or
-WebP signature, and the declared type must match. The web app re-encodes photos to JPEG in
-the browser before upload, which also drops embedded metadata such as location (EXIF).
+WebP signature matching the declared type, and the server then **decodes the image with
+Pillow, bounds its dimensions and re-encodes it without metadata** (``sanitize_image``), so
+EXIF/GPS never reaches storage even from a client that skips the web app. Only the
+re-encoded bytes are stored and hashed. The browser's own resize is just a size saving.
 Rows are append-only; corrections are a new photo with a caption, never an edit.
 """
 
@@ -15,8 +17,10 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+from io import BytesIO
 from uuid import UUID
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, undefer
 
@@ -32,6 +36,9 @@ _SIGNATURES = {
     "image/png": lambda b: b[:8] == b"\x89PNG\r\n\x1a\n",
     "image/webp": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP",
 }
+_PIL_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+MAX_EDGE_PX = 8000
+MAX_PIXELS = 40_000_000  # ~40 MP: above any phone camera, far below a decompression bomb
 
 
 class AttachmentNotFound(NotFound):
@@ -53,6 +60,42 @@ def decode_image(data_base64: str, content_type: str) -> bytes:
     if not _SIGNATURES[content_type](data):
         raise JobError("The file isn't the image type it claims to be.")
     return data
+
+
+def sanitize_image(data: bytes, content_type: str, *, kind: str) -> tuple[bytes, str]:
+    """Decode with Pillow, bound the dimensions, and re-encode without any metadata.
+
+    This is the privacy and safety control (the browser's resize is only a convenience):
+    EXIF (including GPS), XMP, ICC and text chunks are not copied to the new image, the
+    pixel count is checked before decoding, and only the re-encoded bytes are stored.
+    Photos become JPEG; signatures become PNG (keeping transparency).
+    """
+    try:
+        with Image.open(BytesIO(data)) as image:
+            if image.format != _PIL_FORMATS[content_type]:
+                raise JobError("The file isn't the image type it claims to be.")
+            width, height = image.size
+            if width < 1 or height < 1 or max(width, height) > MAX_EDGE_PX \
+                    or width * height > MAX_PIXELS:
+                raise JobError(
+                    f"Images must be at most {MAX_EDGE_PX} pixels on a side "
+                    f"and {MAX_PIXELS // 1_000_000} megapixels."
+                )
+            image.load()  # full decode: truncated or corrupt files fail here
+            image = ImageOps.exif_transpose(image)  # keep the photo upright, then drop EXIF
+            out = BytesIO()
+            if kind == "signature":
+                clean = image.convert("RGBA")
+                clean.save(out, format="PNG", optimize=True)
+                return out.getvalue(), "image/png"
+            clean = image.convert("RGB")
+            clean.save(out, format="JPEG", quality=85, optimize=True)
+            return out.getvalue(), "image/jpeg"
+    except JobError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError,
+            SyntaxError) as exc:
+        raise JobError("The image couldn't be read; it may be damaged.") from exc
 
 
 def _text(value: str | None, name: str, max_len: int, *, required: bool) -> str | None:
@@ -83,12 +126,15 @@ def add_attachment(
     if kind not in ("photo", "signature"):
         raise JobError("Attachment kind must be photo or signature.")
     job = _field_job(db, actor, job_id, granted)
-    data = decode_image(data_base64, content_type)
+    data, stored_type = sanitize_image(decode_image(data_base64, content_type), content_type,
+                                       kind=kind)
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise JobError(f"Images must be at most {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB.")
     row = JobAttachment(
         company_id=actor.company_id,
         job_id=job.id,
         kind=kind,
-        content_type=content_type,
+        content_type=stored_type,
         byte_size=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
         data=data,

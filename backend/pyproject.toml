@@ -18,6 +18,8 @@ dependencies = [
   # IANA timezone data for zoneinfo on platforms without system tzdata (e.g. Windows);
   # pricing time windows depend on correct DST handling.
   "tzdata>=2024.1",
+  # Decode, bound and re-encode uploaded job photos/signatures server-side (drops EXIF/GPS).
+  "pillow>=11,<14",
 ]
 
 [project.optional-dependencies]
