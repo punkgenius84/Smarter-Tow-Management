@@ -8,13 +8,14 @@ import { PaperCallFields } from "./PaperCallFields";
 import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
+import { FleetSetup, type FleetApi } from "./FleetSetup";
 import { DriverMeasurements } from "./DriverMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
-type Page = "dispatch" | "customers" | "rates" | "security" | "driver";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -104,6 +105,17 @@ export default function App() {
   const publishSchedule = useCallback((versionId: string, pin: string) =>
     api.publishSchedule(companyId, csrf, versionId, { approver_user_id: user?.user_id ?? "", pin }), [companyId, csrf, user]);
   const setApprovalPin = useCallback((pin: string, currentPassword: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword), [companyId, csrf]);
+  const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
+  const draftFromSheet = useCallback((name: string, effectiveFrom: string) => api.draftFromSheet(companyId, csrf, name, effectiveFrom), [companyId, csrf]);
+  const fleetApi = useMemo<FleetApi>(() => ({
+    trucks: () => api.trucks(companyId),
+    drivers: () => api.drivers(companyId),
+    members: () => api.members(companyId),
+    createTruck: body => api.createTruck(companyId, csrf, body),
+    setTruckStatus: (truckId, status, reason) => api.setTruckStatus(companyId, csrf, truckId, status, reason),
+    createDriver: body => api.createDriver(companyId, csrf, body),
+    setDuty: (driverId, status) => api.setDuty(companyId, csrf, driverId, status)
+  }), [companyId, csrf]);
   const loadPricing = useCallback(() => api.pricingHistory(companyId, selectedJobId), [companyId, selectedJobId]);
   const issueInvoice = useCallback((body: InvoiceRequest) => api.issueInvoice(companyId, csrf, selectedJobId, body), [companyId, csrf, selectedJobId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
@@ -606,12 +618,13 @@ export default function App() {
       {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && <button className={page === "driver" ? "nav-link active" : "nav-link"} onClick={() => { setPage("driver"); setError(""); }}>My driver jobs</button>}
       {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
       {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
-      {!forcedDriverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
+      {!forcedDriverMode && <button className={page === "fleet" ? "nav-link active" : "nav-link"} onClick={() => { setPage("fleet"); setError(""); }}>Drivers & fleet</button>}
+      {!forcedDriverMode && <a className="nav-link" href="#settings">Company operations</a>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
@@ -656,7 +669,9 @@ export default function App() {
           {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         </section>
       </div> : page === "rates" && company && !driverMode ? <div className="content-area">
-        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} />
+        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
+      </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
+        <FleetSetup key={company.company_id} fleet={fleetApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>

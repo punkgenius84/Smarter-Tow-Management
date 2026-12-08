@@ -55,7 +55,23 @@ export type Customer = { id: string; customer_type: string; display_name: string
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
-export type Truck = { id: string; unit_number: string; truck_class: string; body_type: string; status: string };
+export type Truck = {
+  id: string; unit_number: string; truck_class: string; body_type: string; status: string;
+  has_winch?: boolean; has_dollies?: boolean; has_go_jacks?: boolean; low_clearance_capable?: boolean;
+  max_tow_weight_lbs?: number | null; plate?: string | null; vin?: string | null;
+};
+export type TruckInput = {
+  unit_number: string; truck_class: string; body_type: string; has_winch: boolean; has_dollies: boolean;
+  has_go_jacks: boolean; low_clearance_capable: boolean; max_tow_weight_lbs: number | null; plate: string | null; vin: string | null;
+};
+export type DriverInput = {
+  membership_id: string; license_class: string | null; license_expires_on: string | null;
+  can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean;
+};
+export type Member = {
+  membership_id: string; user_id: string; display_name: string; email: string; status: string; roles: string[]; driver_id: string | null;
+};
+export type RateSheet = { name: string; title: string; schedule_key: string; service_types: string[]; notes: string };
 export type Snapshot = { id: string; job_id: string; document_type: string; total_minor: number; currency: string };
 export type PricingLine = { code: string; amount_minor: number; explain?: string };
 export type PricingDocument = Snapshot & {
@@ -159,6 +175,18 @@ export const api = {
       method: "POST", body: { ...body, report_method: "driver_app" }, csrf
     }),
   rateSchedules: (companyId: string) => request<RateSchedule[]>(`/companies/${companyId}/rate-schedules`),
+  rateSheets: (companyId: string) => request<RateSheet[]>(`/companies/${companyId}/rate-sheets`),
+  draftFromSheet: (companyId: string, csrf: string, name: string, effectiveFrom: string) =>
+    request<RateSchedule>(`/companies/${companyId}/rate-schedules/from-sheet`, { method: "POST", body: { name, effective_from: effectiveFrom }, csrf }),
+  members: (companyId: string) => request<Member[]>(`/companies/${companyId}/members`),
+  createTruck: (companyId: string, csrf: string, body: TruckInput) =>
+    request<Truck>(`/companies/${companyId}/trucks`, { method: "POST", body, csrf }),
+  setTruckStatus: (companyId: string, csrf: string, truckId: string, status: string, reason: string) =>
+    request<Truck>(`/companies/${companyId}/trucks/${truckId}/status`, { method: "POST", body: { status, reason }, csrf }),
+  createDriver: (companyId: string, csrf: string, body: DriverInput) =>
+    request<Driver>(`/companies/${companyId}/drivers`, { method: "POST", body, csrf }),
+  setDuty: (companyId: string, csrf: string, driverId: string, status: string) =>
+    request<Driver>(`/companies/${companyId}/drivers/${driverId}/duty`, { method: "POST", body: { status }, csrf }),
   // Draft the next version with one rule's amount, rate or included quantity changed (decimal strings).
   reviseSchedule: (companyId: string, csrf: string, body: ScheduleRevision) =>
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/revisions`, { method: "POST", body, csrf }),

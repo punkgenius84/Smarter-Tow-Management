@@ -74,8 +74,10 @@ Note what works, what's confusing and what breaks, with the time and the screen.
 7. **Invoice and history:** issue the invoice; review the job history and pricing.
 8. **Customers:** add a customer, search the directory.
 
-Known gaps at the time of writing (being built next, see issue #83): creating trucks, drivers and
-a first rate schedule from the app (the demo data covers these for now), inviting other users,
+9. **Fleet:** under *Drivers & fleet*, add a truck, take it out of service with a reason and return it,
+   and put yourself on or off duty.
+
+Known gaps at the time of writing (being built next, see issue #83): inviting other users,
 photos and signatures, live GPS and a map, odometer corrections and on-behalf measurements in
 the app, and the impound and Florida compliance workflows.
 

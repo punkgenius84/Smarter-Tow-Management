@@ -161,7 +161,7 @@ describe("RateSchedules list", () => {
   it("shows an empty state", async () => {
     const { view } = setup([]);
     await settle();
-    expect(view.textContent).toContain("This company has no rate schedules yet.");
+    expect(view.textContent).toContain("This company has no rate schedules yet");
   });
 
   it("shows permission-denied, and retries a general failure", async () => {
@@ -416,5 +416,38 @@ describe("rate schedule API client", () => {
       ["/api/v1/companies/co-1/me/approval-pin", "PUT", '{"pin":"482913","current_password":"pw"}']
     ]);
     for (const [, init] of fetchMock.mock.calls.slice(1)) expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("csrf-1");
+  });
+});
+
+describe("first schedule from a sample sheet", () => {
+  const sheet = { name: "sample_starter", title: "Sample starter rate sheet", schedule_key: "sample-starter", service_types: ["tow", "jump_start"], notes: "Example prices." };
+
+  it("offers public sheets when the company has no schedule, then shows the new draft", async () => {
+    let rows: RateSchedule[] = [];
+    const list = vi.fn(async () => rows);
+    const sheets = vi.fn(async () => [sheet]);
+    const draftFromSheet = vi.fn(async (name: string, _effectiveFrom: string) => {
+      const draft = schedule("s1", 1, "draft", rules, "sample-starter");
+      rows = [draft];
+      expect(name).toBe("sample_starter");
+      return draft;
+    });
+    const view = render(<RateSchedules list={list} revise={vi.fn()} publish={vi.fn()} setPin={vi.fn()} approverLabel="o" sheets={sheets} draftFromSheet={draftFromSheet} />);
+    await settle(); await settle();
+    expect(view.textContent).toContain("Sample starter rate sheet");
+    expect(view.textContent).toContain("jump start");
+    click(button(view, "Create a draft from this sample")!);
+    await settle(); await settle();
+    expect(draftFromSheet).toHaveBeenCalledTimes(1);
+    expect(draftFromSheet.mock.calls[0][1]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(view.textContent).toContain("sample-starter");
+    expect(view.querySelector("[role=status]")?.textContent).toContain("Draft created");
+  });
+
+  it("falls back to the administrator note without sheets", async () => {
+    const view = render(<RateSchedules list={vi.fn(async () => [])} revise={vi.fn()} publish={vi.fn()} setPin={vi.fn()} approverLabel="o" />);
+    await settle();
+    expect(view.textContent).toContain("Ask the platform administrator");
+    expect(button(view, "Create a draft from this sample")).toBeUndefined();
   });
 });
