@@ -1709,3 +1709,21 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Guardrails:** new tests check that `apps.bicep` deploys only the app and two jobs; every Phase 1 type in it is `existing`, with names matching Phase 1; `poc.bicep` has no apps, jobs or existing refs; `main.bicep` routes the phases and has exactly two modules. The preflight's exact-three-creates rule is unchanged, plus a test that a three-creates-only what-if passes. Printed notes and refusals now redact `/subscriptions/<id>`.
 - Azure suite: 314 passed locally. The Bicep compile and lint run in CI (no local Bicep CLI).
 - **Next:** ChatGPT reviews; once merged, the owner reruns the read-only Phase 2 preflight from the new main SHA. **Note:** the image tag must equal that checkout's commit, so either rebuild the image at the new SHA (step 5 again) or run the preflight from a checkout that contains this change at a commit matching an existing image tag. A new image is the simplest. No Azure action by Claude.
+
+### 2026-12-08 — Claude: Azure PoC verified; owner schedules the full build; PR A (dev stack + demo seed)
+
+- **Azure PoC (from owner-pasted output, details on #83):** Phase 2 created only the three resources; step 7 jobs succeeded; `db-admin-url` deleted; smoke test 10/10 from the allowed IP; Cloud Shell refused with 403; request IDs reach Log Analytics (P5); a synthetic company was created with `app.bootstrap` inside `stm-api`. P8 is not observable by design (no client IPs in logs). **No teardown:** the owner keeps it until 2026-12-29, then decides.
+- **Owner decisions (2026-12-08, asked directly):**
+  - **Scope:** "literally everything": the dispatch web app, the driver phone app, all features ready to test. This schedules Milestones 3–8, under the AGENTS.md and Milestone 6 guardrails: no invented legal rules; no live paid lookups, mailings or contracts without explicit approval.
+  - **New users:** one-time invite links (no email service).
+  - **Extras:** live driver GPS.
+- **PR A (branch `feat/dev-stack-demo-seed`):**
+  - `.devcontainer/` (Python 3.12, Node 22, private PostgreSQL 16).
+  - `scripts/dev-up.sh` (roles → migrate → grants → API → Vite) and `scripts/dev-new-company.sh` (bootstrap plus demo data).
+  - An opt-in, wildcard-refusing Vite `allowedHosts` (`frontend/viteHosts.ts`).
+  - `python -m app.demo_seed`: development/test only, fail-closed, through the normal services.
+  - A neutral `sample_starter` rate sheet marked `public`. Company sheets such as `big_jays` are never offered to other companies.
+  - A **My driver jobs** page for users who also have a driver profile, so the owner can test both sides.
+  - `docs/DEV_TESTING.md` (owner walkthrough).
+  - In Codespaces the API runs with Secure `__Host-` cookies and the exact HTTPS origin; no Origin/CSRF relaxation.
+- **Next (claimed):** PR B (create trucks, drivers and the first rate schedule in the app), PR C (invite links), then Milestone 3 (photos, signatures, navigation, live GPS plus the map) and onwards.

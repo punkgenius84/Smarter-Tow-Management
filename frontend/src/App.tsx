@@ -14,7 +14,7 @@ import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace";
-type Page = "dispatch" | "customers" | "rates" | "security";
+type Page = "dispatch" | "customers" | "rates" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -82,6 +82,10 @@ export default function App() {
   const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
+  // Driver mode is forced when the user can't see the company's job list (a driver-only
+  // account); otherwise it's the optional "My driver jobs" page for users with a profile.
+  const forcedDriverMode = driverMode && page !== "driver";
+  const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
   const updateIntake = (patch: Partial<IntakeDraft>) => {
@@ -223,6 +227,13 @@ export default function App() {
     if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
     let live = true;
     setError("");
+    if (page === "driver") {
+      // A dispatcher or owner who also has a driver profile can work their own assigned jobs
+      // in the phone view. The server still decides which jobs are theirs (/me/jobs).
+      api.myJobs(companyId).then(rows => { if (live) { setJobs(rows); setDriverMode(true); } })
+        .catch(err => { if (live) reportError(err); });
+      return () => { live = false; };
+    }
     api.jobs(companyId).then(async rows => {
       if (!live) return;
       setJobs(rows);
@@ -591,10 +602,11 @@ export default function App() {
 
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
-      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{driverMode ? "My jobs" : "Dispatch"}</button>
-      {!driverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
-      {!driverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
-      {!driverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
+      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{forcedDriverMode ? "My jobs" : "Dispatch"}</button>
+      {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && <button className={page === "driver" ? "nav-link active" : "nav-link"} onClick={() => { setPage("driver"); setError(""); }}>My driver jobs</button>}
+      {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
+      {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
+      {!forcedDriverMode && <><a className="nav-link" href="#drivers">Drivers & fleet</a><a className="nav-link" href="#settings">Company operations</a></>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
