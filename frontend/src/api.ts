@@ -77,6 +77,10 @@ export type Attachment = {
   caption: string | null; job_status: string; signer_name: string | null; uploaded_by_user_id: string; created_at: string;
 };
 export type AttachmentInput = { kind: "photo" | "signature"; content_type: string; data_base64: string; caption?: string | null; signer_name?: string | null };
+export type LiveLocation = {
+  driver_id: string; display_name: string; job_id: string; job_number: number; job_status: string;
+  latitude: number; longitude: number; accuracy_m: number | null; recorded_at: string; received_at: string;
+};
 export type Invite = { id: string; email: string; display_name: string; role: string; created_at: string; expires_at: string };
 export type CreatedInvite = Invite & { token: string };
 export type InvitePreview = { company_name: string; email: string; display_name: string; role: string; expires_at: string; existing_account: boolean };
@@ -207,6 +211,9 @@ export const api = {
   draftFromSheet: (companyId: string, csrf: string, name: string, effectiveFrom: string) =>
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/from-sheet`, { method: "POST", body: { name, effective_from: effectiveFrom }, csrf }),
   members: (companyId: string) => request<Member[]>(`/companies/${companyId}/members`),
+  reportLocation: (companyId: string, csrf: string, body: { latitude: number; longitude: number; accuracy_m: number | null; recorded_at: string }) =>
+    request<{ stored: boolean }>(`/companies/${companyId}/me/location`, { method: "POST", body, csrf }),
+  liveLocations: (companyId: string) => request<LiveLocation[]>(`/companies/${companyId}/fleet/locations`),
   attachments: (companyId: string, jobId: string) => request<Attachment[]>(`/companies/${companyId}/jobs/${jobId}/attachments`),
   addAttachment: (companyId: string, csrf: string, jobId: string, body: AttachmentInput) =>
     request<Attachment>(`/companies/${companyId}/jobs/${jobId}/attachments`, { method: "POST", body, csrf }),

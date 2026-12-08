@@ -1,4 +1,4 @@
-"""Driver field evidence (Milestone 3): job photos and customer signatures.
+"""Driver field data (Milestone 3): job photos, customer signatures and live locations.
 
 ``job_attachments`` is append-only (trigger + ``db_roles.APPEND_ONLY_TABLES``): evidence is
 never edited or deleted by the application. The image bytes live in the row (``bytea``) for
@@ -10,15 +10,19 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     LargeBinary,
+    Numeric,
     String,
     Uuid,
     text,
@@ -79,4 +83,50 @@ class JobAttachment(Base):
     # clock_timestamp(), not now(): several photos saved in one transaction keep their order.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("clock_timestamp()")
+    )
+
+
+LOCATION_RETENTION_DAYS = 30
+
+
+class DriverLocation(Base):
+    """A driver's reported position while working an active job (permission-based, browser).
+
+    Positions are accepted only from the driver themselves, only while they hold an active
+    assignment, and only after they turn sharing on in the app. Kept for
+    ``LOCATION_RETENTION_DAYS`` (``app.locations.purge_old``), then deleted.
+    """
+
+    __tablename__ = "driver_locations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["driver_id", "company_id"], ["drivers.id", "drivers.company_id"],
+            name="fk_driver_locations_driver_company", ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["job_id", "company_id"], ["jobs.id", "jobs.company_id"],
+            name="fk_driver_locations_job_company", ondelete="CASCADE",
+        ),
+        CheckConstraint("latitude BETWEEN -90 AND 90", name="ck_driver_locations_lat"),
+        CheckConstraint("longitude BETWEEN -180 AND 180", name="ck_driver_locations_lng"),
+        CheckConstraint(
+            "accuracy_m IS NULL OR (accuracy_m >= 0 AND accuracy_m <= 100000)",
+            name="ck_driver_locations_accuracy",
+        ),
+        Index("ix_driver_locations_company_driver_time", "company_id", "driver_id", "received_at"),
+        Index("ix_driver_locations_received_at", "received_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"), nullable=False
+    )
+    driver_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    latitude: Mapped[Decimal] = mapped_column(Numeric(9, 6), nullable=False)
+    longitude: Mapped[Decimal] = mapped_column(Numeric(9, 6), nullable=False)
+    accuracy_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
     )

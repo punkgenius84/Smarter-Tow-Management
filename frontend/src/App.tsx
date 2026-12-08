@@ -11,6 +11,8 @@ import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
+import { LocationSharing, type LocationReport } from "./LocationSharing";
+import { LiveMap } from "./LiveMap";
 import { DriverMeasurements } from "./DriverMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
@@ -122,6 +124,8 @@ export default function App() {
   const publishSchedule = useCallback((versionId: string, pin: string) =>
     api.publishSchedule(companyId, csrf, versionId, { approver_user_id: user?.user_id ?? "", pin }), [companyId, csrf, user]);
   const setApprovalPin = useCallback((pin: string, currentPassword: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword), [companyId, csrf]);
+  const loadLiveLocations = useCallback(() => api.liveLocations(companyId), [companyId]);
+  const reportLocation = useCallback((body: LocationReport) => api.reportLocation(companyId, csrf, body), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
   const draftFromSheet = useCallback((name: string, effectiveFrom: string) => api.draftFromSheet(companyId, csrf, name, effectiveFrom), [companyId, csrf]);
   const teamApi = useMemo<TeamApi>(() => ({
@@ -721,6 +725,7 @@ export default function App() {
         </div>
         {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
+          <LocationSharing report={reportLocation} geo={typeof navigator !== "undefined" && "geolocation" in navigator ? navigator.geolocation : null} hasActiveJob={jobs.some(job => FIELD_EVIDENCE_STATUSES.has(job.status) && job.status !== "completed")} />
           {!jobs.length ? <div className="panel empty-state"><h2>No assigned jobs</h2><p>Your active and queued assignments will appear here.</p></div> : jobs.map(job => {
             const next = nextDriverStatus(job);
             return <article className="driver-job panel" key={job.id}>
@@ -807,7 +812,7 @@ export default function App() {
                 <div className="job-times"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString()}</time>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</div>
               </article>)}</div>}
             </section>
-            <section className="panel map-panel"><p className="eyebrow">FLEET VIEW</p><h2>Map unavailable</h2><p className="muted">No map or live GPS provider is connected yet. Dispatch data remains available in the job queue.</p><div className="map-placeholder">Location integrations not configured</div></section>
+            <LiveMap key={`${companyId}:map`} load={loadLiveLocations} />
           </div>
           <section className="panel fleet-summary" id="drivers"><div className="section-title"><div><p className="eyebrow">RESOURCES</p><h2>Drivers & trucks</h2></div></div>
             <div className="resource-columns"><div><h3>Drivers</h3>{drivers.length ? drivers.map(driver => <p key={driver.id}>Driver · <span className="muted">{driver.duty_status.replaceAll("_", " ")}</span></p>) : <p className="muted">No driver records available to this role.</p>}</div>
