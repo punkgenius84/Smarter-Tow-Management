@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.authz import PermissionDenied
 from app.field_models import DriverLocation
@@ -111,3 +111,87 @@ def test_http_report_and_live_view(http, db, shop) -> None:
     live = disp.get("/fleet/locations")
     assert live.status_code == 200 and live.json()[0]["latitude"] == 29.18
     assert driver.get("/fleet/locations").status_code == 403
+
+
+# ------------------------------------------------------------------ concurrency (commits)
+
+
+def test_parallel_reports_serialize_and_store_one_point(pg_engine) -> None:
+    """Two transactions report at once: the second waits on the driver-row lock, then sees
+    the first point and is throttled. Setup rows are committed with raw inserts (no audit or
+    event rows, which are append-only) under a unique slug and deleted afterwards."""
+    import os
+    import threading
+    import uuid
+
+    from sqlalchemy import create_engine, delete
+    from sqlalchemy.orm import Session
+
+    from app.fleet_models import Driver, Truck
+    from app.job_models import Job, JobAssignment
+    from app.models import Company, CompanyMembership, User
+    from app.tenant import load_active_membership
+
+    engine = create_engine(os.environ["DATABASE_URL"], pool_size=4)
+    tag = uuid.uuid4().hex[:10]
+    with Session(engine) as s:
+        company = Company(name=f"GPS race {tag}", slug=f"gps-race-{tag}")
+        user = User(email=f"driver-{tag}@race.test", display_name="racer")
+        s.add_all([company, user])
+        s.flush()
+        member = CompanyMembership(company_id=company.id, user_id=user.id, status="active")
+        s.add(member)
+        s.flush()
+        driver = Driver(company_id=company.id, membership_id=member.id)
+        truck = Truck(company_id=company.id, unit_number="R1", truck_class="light",
+                      body_type="rollback")
+        job = Job(company_id=company.id, number=1, source="phone", service_type="lockout",
+                  pickup_address="1 Test St", status="en_route")
+        s.add_all([driver, job, truck])
+        s.flush()
+        s.add(JobAssignment(company_id=company.id, job_id=job.id, driver_id=driver.id,
+                            truck_id=truck.id, state="active", activated_at=datetime.now(UTC)))
+        s.commit()
+        ids = dict(company=company.id, user=user.id, driver=driver.id)
+
+    now = datetime.now(UTC)
+    result: dict = {}
+    first = Session(engine)
+    try:
+        actor1 = load_active_membership(first, user_id=ids["user"], company_id=ids["company"])
+        _, stored1 = report_location(first, actor1, latitude=1, longitude=1, accuracy_m=5,
+                                     recorded_at=now, now=now)
+        assert stored1  # holds the driver-row lock until commit
+
+        def second() -> None:
+            with Session(engine) as s2:
+                actor2 = load_active_membership(s2, user_id=ids["user"],
+                                                company_id=ids["company"])
+                _, result["stored"] = report_location(
+                    s2, actor2, latitude=2, longitude=2, accuracy_m=5, recorded_at=now,
+                    now=now + timedelta(seconds=1),
+                )
+                s2.commit()
+
+        thread = threading.Thread(target=second)
+        thread.start()
+        thread.join(timeout=1.0)
+        assert thread.is_alive(), "the second report should wait for the first's lock"
+        first.commit()
+        thread.join(timeout=10)
+        assert result == {"stored": False}
+        with Session(engine) as s:
+            count = s.scalar(select(func.count()).select_from(DriverLocation)
+                             .where(DriverLocation.driver_id == ids["driver"]))
+        assert count == 1
+    finally:
+        first.close()
+        with Session(engine) as s:
+            cid = ids["company"]
+            for model in (DriverLocation, JobAssignment, Job, Truck, Driver,
+                          CompanyMembership):
+                s.execute(delete(model).where(model.company_id == cid))
+            s.execute(delete(User).where(User.id == ids["user"]))
+            s.execute(delete(Company).where(Company.id == cid))
+            s.commit()
+        engine.dispose()

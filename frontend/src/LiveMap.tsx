@@ -31,10 +31,19 @@ export function LiveMap({ load }: { load: () => Promise<LiveLocation[]> }) {
   }, [load]);
 
   useEffect(() => {
-    if (!rows.length || !holder.current) return;
+    if (!rows.length) {
+      // The map's container unmounts with the empty state: drop the Leaflet instance so the
+      // next non-empty result builds a fresh map in the new container.
+      map.current?.remove(); map.current = null; layer.current = null;
+      return;
+    }
+    if (!holder.current) return;
     let cancelled = false;
     void import("leaflet").then(L => {
       if (cancelled || !holder.current) return;
+      if (map.current && map.current.getContainer() !== holder.current) {
+        map.current.remove(); map.current = null; layer.current = null;
+      }
       if (!map.current) {
         map.current = L.map(holder.current, { zoomControl: true }).setView([rows[0].latitude, rows[0].longitude], 12);
         L.tileLayer(TILE_URL, { attribution: ATTRIBUTION, maxZoom: 19 }).addTo(map.current);

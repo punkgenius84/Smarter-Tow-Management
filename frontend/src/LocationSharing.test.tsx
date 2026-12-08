@@ -4,9 +4,19 @@ import { LocationSharing, type GeoLike } from "./LocationSharing";
 import { ageLabel, LiveMap } from "./LiveMap";
 import { click, render, settle } from "./testDom";
 
+const leaflet = vi.hoisted(() => ({ maps: [] as { container: HTMLElement; removed: boolean }[] }));
 vi.mock("leaflet", () => {
-  const chain = () => ({ addTo: () => chain(), setView: () => chain(), bindTooltip: () => chain(), clearLayers: () => undefined, fitBounds: () => undefined, remove: () => undefined });
-  return { map: chain, tileLayer: chain, layerGroup: chain, circleMarker: chain, default: {} };
+  const chain = (): Record<string, unknown> => ({ addTo: () => chain(), setView: () => chain(), bindTooltip: () => chain(), clearLayers: () => undefined, fitBounds: () => undefined, remove: () => undefined });
+  const map = (container: HTMLElement) => {
+    const record = { container, removed: false };
+    leaflet.maps.push(record);
+    const self: Record<string, unknown> = {
+      setView: () => self, fitBounds: () => undefined, getContainer: () => container,
+      remove: () => { record.removed = true; }
+    };
+    return self;
+  };
+  return { map, tileLayer: chain, layerGroup: chain, circleMarker: chain, default: {} };
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -83,5 +93,26 @@ describe("LiveMap", () => {
     const denied = render(<LiveMap load={vi.fn(async () => { throw new ApiError("Forbidden", 403); })} />);
     await settle();
     expect(denied.querySelector("[role=alert]")?.textContent).toContain("can't see live driver locations");
+  });
+});
+
+describe("LiveMap after an empty spell", () => {
+  it("rebuilds the map in the new container when drivers share again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    leaflet.maps.length = 0;
+    const point = { driver_id: "d1", display_name: "Dee", job_id: "j1", job_number: 12, job_status: "en_route", latitude: 29.1, longitude: -82.1, accuracy_m: 8, recorded_at: new Date().toISOString(), received_at: new Date().toISOString() };
+    const results = [[point], [], [point]];
+    const load = vi.fn(async () => results.shift() ?? [point]);
+    const view = render(<LiveMap load={load} />);
+    await settle(); await settle(); await settle();
+    expect(leaflet.maps).toHaveLength(1);
+    vi.advanceTimersByTime(20_000); await settle(); await settle();
+    expect(view.textContent).toContain("No driver is sharing");
+    expect(leaflet.maps[0].removed).toBe(true);
+    vi.advanceTimersByTime(20_000); await settle(); await settle(); await settle();
+    expect(leaflet.maps).toHaveLength(2);
+    expect(leaflet.maps[1].container).toBe(view.querySelector(".live-map"));
+    expect(leaflet.maps[1].container).not.toBe(leaflet.maps[0].container);
+    vi.useRealTimers();
   });
 });

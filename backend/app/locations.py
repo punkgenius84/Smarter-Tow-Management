@@ -103,6 +103,9 @@ def report_location(
     )
     if job is None:
         raise NotOnActiveJob("Your location is shared only while you're working an active job.")
+    # Serialize reports per driver on the driver row, so parallel requests can't all pass
+    # the interval check against the same previous point.
+    db.execute(select(Driver.id).where(Driver.id == driver.id).with_for_update())
     last = db.scalar(
         select(func.max(DriverLocation.received_at)).where(
             DriverLocation.company_id == actor.company_id, DriverLocation.driver_id == driver.id

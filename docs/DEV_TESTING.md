@@ -88,6 +88,9 @@ Note what works, what's confusing and what breaks, with the time and the screen.
 12. **Live GPS:** on the driver's phone, accept a job and turn on *Share my location* (allow the
     browser's permission prompt). Within a minute the dispatcher's *Live drivers* map shows the driver.
     Keep the page open: browsers pause location when the page is closed or in the background.
+    **This is foreground-only.** Tapping *Navigate* (which opens the maps app) or locking the phone
+    pauses sharing until the page is back in front. Continuous background tracking would need a
+    native or hybrid app, which is a separate decision.
 
 The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
 set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
