@@ -1,0 +1,26 @@
+# Dev container stack: the workspace container plus a local PostgreSQL 16.
+# The app container shares the database container's network, so the database is at
+# localhost:5432 from inside the codespace and is never published outside it.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/python:1-3.12-bookworm
+    volumes:
+      - ../..:/workspaces:cached
+    command: sleep infinity
+    network_mode: service:db
+    depends_on:
+      - db
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smarter_tow
+      POSTGRES_USER: smarter_tow
+      # Development-only password for a database that exists only inside the codespace.
+      POSTGRES_PASSWORD: local_dev_only_change_me
+    volumes:
+      - stm-dev-postgres:/var/lib/postgresql/data
+
+volumes:
+  stm-dev-postgres:

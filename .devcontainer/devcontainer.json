@@ -1,0 +1,22 @@
+{
+  // Development and test environment for GitHub Codespaces (or VS Code Dev Containers).
+  // Synthetic data only. See docs/DEV_TESTING.md.
+  "name": "Smarter Tow Management (dev)",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+  },
+  // Only the web app is forwarded. The API (8000) and PostgreSQL (5432) stay inside the
+  // codespace and are reached through the web app's same-origin /api proxy.
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "Smarter Tow web app", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "postCreateCommand": "bash scripts/dev-setup.sh",
+  "customizations": {
+    "codespaces": { "openFiles": ["docs/DEV_TESTING.md"] }
+  }
+}

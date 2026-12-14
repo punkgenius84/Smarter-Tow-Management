@@ -1,0 +1,85 @@
+# Hands-on testing in a development environment
+
+This is how the owner (or anyone testing) runs the **whole app** — the dispatch web app, the
+driver phone view and the API — against a throwaway database, from a browser, with nothing
+installed on their own computer. **Synthetic data only**: never enter real customer, vehicle or
+payment details here.
+
+It changes nothing in Azure. The Azure PoC (`docs/AZURE_POC.md`) is separate.
+
+## Option A: GitHub Codespaces (recommended)
+
+A codespace is a temporary Linux machine that GitHub runs for you. This repository's
+`.devcontainer/` starts the app container plus a private PostgreSQL 16 inside it.
+
+**Before you start (once):** on GitHub, open *Settings → Billing and licensing* and check
+Codespaces usage. Personal accounts get a monthly free allowance; with the default spending
+limit of **$0**, GitHub stops the codespace instead of charging when the allowance runs out.
+Stop the codespace when you're done testing (*Code → Codespaces → … → Stop*), and delete it
+when you no longer need its data.
+
+1. On the repository page, choose **Code → Codespaces → Create codespace on main**. The first
+   start takes a few minutes: it installs the locked Python and npm dependencies.
+2. In the codespace's terminal, start the app:
+   ```bash
+   bash scripts/dev-up.sh
+   ```
+   It prepares the database (roles, migrations, grants), starts the API, then the web app, and
+   prints the web address. Keep this terminal open; **Ctrl+C** stops everything.
+3. **First time only**, open a second terminal (**+** in the terminal panel) and create the test
+   company:
+   ```bash
+   bash scripts/dev-new-company.sh
+   ```
+   Type `demo-towing` to confirm, then choose a throwaway password (12+ characters) twice. It
+   creates *Demo Towing* with owner `owner@example.com`, plus demo data: two trucks, a driver
+   profile for the owner (so one person can play dispatcher and driver), two sample customers
+   and a **draft** sample rate schedule. The database survives stopping the codespace; deleting
+   the codespace deletes it.
+4. Open the web app from the **Ports** tab (port 5173, "Smarter Tow web app") or the address
+   `dev-up.sh` printed. Sign in as `owner@example.com`.
+
+### Why this is safe to test login security with
+
+The forwarded address is **HTTPS** and private to your GitHub login. `dev-up.sh` runs the API
+with `COOKIE_SECURE=true` (`__Host-` cookies) and `TRUSTED_ORIGINS` set to exactly that address,
+and the web app reaches the API through its same-origin `/api` proxy. Origin and CSRF checks
+work as in production; nothing is relaxed for testing. The only development addition is that
+Vite's dev server accepts that one forwarded host name (`VITE_ALLOWED_HOSTS`, set by the
+script; a wildcard is refused).
+
+## Option B: your own computer
+
+Needs Docker (for PostgreSQL), Python 3.12 and Node 22. Start the database with
+`docker compose up -d db` at the repo root, then run `bash scripts/dev-setup.sh` once and the same
+two scripts. On plain `http://localhost` the API uses non-Secure cookies
+(`COOKIE_SECURE=false`, see `backend/README.md`); that's for local testing only.
+
+## Walkthrough checklist (synthetic data)
+
+Note what works, what's confusing and what breaks, with the time and the screen.
+
+1. **Sign in and two-factor:** sign in, set up the authenticator app (scan the QR code with
+   Google Authenticator, Microsoft Authenticator or similar), save the recovery codes, sign out
+   and back in with a code.
+2. **Rates:** under *Rate schedules*, set your 6-digit approval PIN, then publish the draft
+   *sample-starter* schedule. Quoting stays blocked until a schedule is published (fail closed).
+3. **New call:** create a tow call for *Sample Customer (Jordan Demo)* with a vehicle and
+   pickup/drop-off addresses.
+4. **Quote:** calculate an estimate, record the customer's acceptance.
+5. **Assign and dispatch:** pick driver *Demo Owner* and truck D-101 or D-201; dispatch.
+6. **Driver view:** on a phone (or a narrow browser window), open the same address, sign in,
+   switch to the driver view, and step the job through its statuses; record odometer and
+   on-scene items.
+7. **Invoice and history:** issue the invoice; review the job history and pricing.
+8. **Customers:** add a customer, search the directory.
+
+Known gaps at the time of writing (being built next, see issue #83): creating trucks, drivers and
+a first rate schedule from the app (the demo data covers these for now), inviting other users,
+photos and signatures, live GPS and a map, odometer corrections and on-behalf measurements in
+the app, and the impound and Florida compliance workflows.
+
+## Resetting
+
+To start over with an empty database, delete the codespace and create a new one. On your own
+computer: `docker compose down -v` at the repo root (this deletes the local database volume).

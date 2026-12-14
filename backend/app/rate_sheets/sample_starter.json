@@ -1,0 +1,324 @@
+{
+  "name": "sample_starter",
+  "title": "Sample starter rate sheet (made-up example prices; edit before real use)",
+  "schedule_key": "sample-starter",
+  "public": true,
+  "service_types": [
+    "jump_start",
+    "lockout",
+    "tire_change",
+    "tow"
+  ],
+  "notes": "A neutral example for new companies and test environments. The prices are illustrative, not a recommendation or a market rate. Not priced here (fail closed): fuel delivery, winch-out, transport, accident recovery, after-hours, wait time, storage, tax and ceilings. Tax is not configured: the company sets its own taxability.",
+  "rules": [
+    {
+      "id": "tow_hookup",
+      "charge_code": "hookup",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Tow hookup (example); includes the first 5 loaded miles",
+      "amount": "100.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_loaded_miles",
+      "charge_code": "loaded_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Each loaded mile after the first 5 (example)",
+      "amount": null,
+      "rate": "4.00",
+      "quantity_key": "loaded_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "5",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_deadhead_miles",
+      "charge_code": "deadhead_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Deadhead miles back toward the yard after the first 10 (example)",
+      "amount": null,
+      "rate": "1.50",
+      "quantity_key": "deadhead_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "10",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_skates_dollies",
+      "charge_code": "skates_dollies",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "skates_dollies"
+        ]
+      },
+      "description": "Skates/dollies surcharge, when used (example)",
+      "amount": "30.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_winch_base",
+      "charge_code": "winch",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "winch_feet"
+        ]
+      },
+      "description": "Winching; covers the first 50 feet (example)",
+      "amount": "150.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tow_winch_extra_feet",
+      "charge_code": "winch_extra",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tow"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": [
+          "winch_feet"
+        ]
+      },
+      "description": "Each winch foot beyond 50 (example)",
+      "amount": null,
+      "rate": "2.00",
+      "quantity_key": "winch_feet",
+      "quantity": {
+        "rounding": "up_to_increment",
+        "increment": "25",
+        "minimum": null
+      },
+      "included_qty": "50",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "jump_start_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "jump_start"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Jump start; includes 10 miles from the yard (example)",
+      "amount": "75.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "lockout_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "lockout"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Lockout; includes 10 miles from the yard (example)",
+      "amount": "75.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "tire_change_call",
+      "charge_code": "service_call",
+      "computation": "flat",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "tire_change"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Tire change with the customer's spare; includes 10 miles (example)",
+      "amount": "95.00",
+      "rate": null,
+      "quantity_key": null,
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "0",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    },
+    {
+      "id": "roadside_distance_miles",
+      "charge_code": "service_mile",
+      "computation": "per_unit_with_included",
+      "mode": "charge",
+      "applies_when": {
+        "service_types": [
+          "jump_start",
+          "lockout",
+          "tire_change"
+        ],
+        "tow_authorities": [],
+        "vehicle_classes": [],
+        "truck_classes": [],
+        "zones": [],
+        "time_windows": [],
+        "measurements": []
+      },
+      "description": "Each mile from the yard beyond the included 10 (example)",
+      "amount": null,
+      "rate": "1.50",
+      "quantity_key": "service_distance_miles",
+      "quantity": {
+        "rounding": "none",
+        "increment": "1",
+        "minimum": null
+      },
+      "included_qty": "10",
+      "tiers": [],
+      "basis_points": null,
+      "targets": []
+    }
+  ],
+  "time_windows": []
+}
