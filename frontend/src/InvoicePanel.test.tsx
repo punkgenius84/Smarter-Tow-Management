@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, type InvoiceRequest, type Job, type PricingDocument } from "./api";
-import { InvoicePanel } from "./InvoicePanel";
+import { InvoicePanel, percentProblem } from "./InvoicePanel";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -74,7 +74,7 @@ describe("InvoicePanel issuing", () => {
     expect(done.textContent).toContain("This job is invoiced.");
   });
 
-  it("requires a miles source for a tow and never offers a discount", async () => {
+  it("requires a miles source for a tow and offers no discount without an approver list", async () => {
     const view = render(<InvoicePanel job={job()} load={async () => quoted} issue={vi.fn()} onJobStale={vi.fn()} />);
     await settle();
     expect(issueButton(view)?.disabled).toBe(true);
@@ -198,6 +198,130 @@ describe("InvoicePanel issuing", () => {
     click(issueButton(view)!);
     await settle();
     expect(view.querySelector("[role=alert]")?.textContent).toBe("Your role can't issue invoices. Ask a manager or billing user.");
+  });
+});
+
+const APPROVERS = [
+  { user_id: "u-owner", display_name: "Olivia Owner", has_pin: true },
+  { user_id: "u-mgr", display_name: "Manny Manager", has_pin: false }
+];
+const discountBox = (view: HTMLElement) => byLabel<HTMLInputElement>(view, "Give a discount");
+
+async function openDiscount(issue = vi.fn(async (_: InvoiceRequest) => doc("i1", "invoice_issued", 16875)), loadApprovers = vi.fn(async () => APPROVERS)) {
+  const view = render(<InvoicePanel job={job({ service_type: "lockout" })} load={async () => quoted} issue={issue} onJobStale={vi.fn()} loadApprovers={loadApprovers} />);
+  await settle();
+  expect(loadApprovers).not.toHaveBeenCalled();
+  click(discountBox(view));
+  await settle();
+  return { view, issue, loadApprovers };
+}
+
+function fillDiscount(view: HTMLElement, values: { percent?: string; reason?: string; approver?: string; pin?: string } = {}) {
+  change(byLabel<HTMLInputElement>(view, "Discount percent"), values.percent ?? "10");
+  change(byLabel<HTMLInputElement>(view, "Reason for the discount"), values.reason ?? "Repeat customer");
+  change(byLabel<HTMLSelectElement>(view, "Approved by"), values.approver ?? "u-owner");
+  change(byLabel<HTMLInputElement>(view, "Approver's PIN"), values.pin ?? "4821");
+}
+
+describe("InvoicePanel discount", () => {
+  it("checks the percent the way the server does", () => {
+    expect(percentProblem("10")).toBe("");
+    expect(percentProblem("12.5")).toBe("");
+    expect(percentProblem("99.99")).toBe("");
+    expect(percentProblem("")).toMatch(/Enter/);
+    expect(percentProblem("0")).toMatch(/more than 0/);
+    expect(percentProblem("100")).toMatch(/at most two decimals|more than 0/);
+    expect(percentProblem("10.555")).toMatch(/two decimals/);
+    expect(percentProblem("-5")).toMatch(/two decimals/);
+    expect(percentProblem("1e1")).toMatch(/two decimals/);
+  });
+
+  it("loads approvers only when a discount is opened and marks who has no PIN", async () => {
+    const { view, loadApprovers } = await openDiscount();
+    expect(loadApprovers).toHaveBeenCalledTimes(1);
+    const options = [...byLabel<HTMLSelectElement>(view, "Approved by").options].map(option => [option.textContent, option.disabled]);
+    expect(options).toEqual([["Choose an approver", false], ["Olivia Owner", false], ["Manny Manager (no PIN set)", true]]);
+    expect(byLabel<HTMLInputElement>(view, "Approver's PIN").type).toBe("password");
+  });
+
+  it("blocks issuing until every discount field is filled", async () => {
+    const { view, issue } = await openDiscount();
+    expect(issueButton(view)?.textContent).toBe("Issue invoice with discount");
+    expect(issueButton(view)?.disabled).toBe(true);
+    fillDiscount(view, { pin: "" });
+    expect(issueButton(view)?.disabled).toBe(true);
+    expect(view.textContent).toContain("The approver enters their PIN.");
+    change(byLabel<HTMLInputElement>(view, "Approver's PIN"), "4821");
+    change(byLabel<HTMLInputElement>(view, "Discount percent"), "100");
+    expect(issueButton(view)?.disabled).toBe(true);
+    change(byLabel<HTMLInputElement>(view, "Discount percent"), "12.5");
+    expect(issueButton(view)?.disabled).toBe(false);
+    click(issueButton(view)!);
+    await settle();
+    expect(issue).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the discount with the approval and clears the PIN after", async () => {
+    const { view, issue } = await openDiscount();
+    fillDiscount(view, { percent: " 15 ", reason: "  Repeat customer " });
+    click(issueButton(view)!);
+    await settle();
+    expect(issue.mock.calls[0][0]).toMatchObject({
+      expected_version: 4,
+      discount: { percent: "15", reason: "Repeat customer", approval: { approver_user_id: "u-owner", pin: "4821" } }
+    });
+    expect(issue.mock.calls[0][0].idempotency_key).not.toContain("4821");
+    expect(view.querySelector(".success-note")?.textContent).toBe("Invoice issued: $168.75.");
+  });
+
+  it("explains a rejected PIN, clears it and keeps the same key for a corrected retry", async () => {
+    const issue = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Price approval failed. Check the approver and PIN, or try later.", 403))
+      .mockResolvedValueOnce(doc("i1", "invoice_issued", 16875));
+    const { view } = await openDiscount(issue);
+    fillDiscount(view, { pin: "0000" });
+    click(issueButton(view)!);
+    await settle();
+    expect(view.querySelector("[role=alert]")?.textContent).toContain("The approver or PIN wasn't accepted.");
+    expect(byLabel<HTMLInputElement>(view, "Approver's PIN").value).toBe("");
+    expect(issueButton(view)?.disabled).toBe(true);
+    change(byLabel<HTMLInputElement>(view, "Approver's PIN"), "4821");
+    click(issueButton(view)!);
+    await settle();
+    expect(issue.mock.calls[1][0].discount.approval.pin).toBe("4821");
+    expect(issue.mock.calls[1][0].idempotency_key).toBe(issue.mock.calls[0][0].idempotency_key);
+  });
+
+  it("uses a new key when the discount terms change", async () => {
+    const issue = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    const { view } = await openDiscount(issue);
+    fillDiscount(view);
+    click(issueButton(view)!);
+    await settle();
+    fillDiscount(view, { percent: "20" });
+    click(issueButton(view)!);
+    await settle();
+    expect(issue.mock.calls[1][0].idempotency_key).not.toBe(issue.mock.calls[0][0].idempotency_key);
+  });
+
+  it("closing the discount clears it and sends none", async () => {
+    const { view, issue } = await openDiscount();
+    fillDiscount(view);
+    click(discountBox(view));
+    await settle();
+    expect(view.querySelector(".discount-fields")).toBeNull();
+    click(issueButton(view)!);
+    await settle();
+    expect(Object.keys(issue.mock.calls[0][0])).toEqual(["expected_version", "idempotency_key"]);
+  });
+
+  it("says when no one can approve, or the list can't be read", async () => {
+    const { view } = await openDiscount(undefined, vi.fn(async () => []));
+    expect(view.textContent).toContain("No one in this company can approve discounts yet.");
+    expect(issueButton(view)?.disabled).toBe(true);
+
+    const denied = await openDiscount(undefined, vi.fn(async () => { throw new ApiError("Forbidden", 403); }));
+    expect(denied.view.querySelector("[role=alert]")?.textContent).toBe("Your role can't see who approves discounts.");
   });
 });
 

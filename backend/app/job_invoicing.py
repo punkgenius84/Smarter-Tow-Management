@@ -555,7 +555,8 @@ def record_driver_report(
     - The job's **active driver** enters it in the driver app: ``report_method="driver_app"``.
     - **Dispatch** (``jobs.dispatch``) enters what the driver told them when the app isn't
       used: ``report_method`` is ``phone`` / ``radio`` / ``in_person``, and
-      ``reported_by_user_id`` must be the job's driver. The dispatcher stays the recorder,
+      ``reported_by_user_id`` must be the job's driver (left out, it defaults to that driver).
+      The dispatcher stays the recorder,
       so the entry is never attributed to the driver.
 
     ``skates_dollies`` is 0 (not used) or 1 (used). ``winch_feet`` 0 means no winching. Both
@@ -599,7 +600,12 @@ def record_driver_report(
         if JOBS_DISPATCH not in granted:
             raise PermissionDenied(f"Missing permission {JOBS_DISPATCH}.")
         reporter = _uuid(reported_by_user_id, "reported_by_user_id")
-        if reporter is None or driver_user is None or reporter != driver_user:
+        if driver_user is None:
+            raise JobError("This job has no driver to report for.")
+        if reporter is None:
+            # The web app leaves it out: the only valid reporter is the job's driver anyway.
+            reporter = driver_user
+        if reporter != driver_user:
             raise JobError("reported_by_user_id must be this job's driver.")
         if status not in _DISPATCH_STATUSES:
             raise JobError(f"This is recorded from the scene onward; the job is {status}.")

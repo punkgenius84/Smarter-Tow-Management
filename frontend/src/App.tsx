@@ -14,6 +14,7 @@ import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
 import { LocationSharing, type LocationReport } from "./LocationSharing";
 import { LiveMap } from "./LiveMap";
 import { DriverMeasurements } from "./DriverMeasurements";
+import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
@@ -132,7 +133,10 @@ export default function App() {
     members: () => api.members(companyId),
     invites: () => api.invites(companyId),
     createInvite: body => api.createInvite(companyId, csrf, body),
-    revokeInvite: inviteId => api.revokeInvite(companyId, csrf, inviteId)
+    revokeInvite: inviteId => api.revokeInvite(companyId, csrf, inviteId),
+    roles: () => api.roles(companyId),
+    changeRole: (membershipId, role, grant) => api.changeRole(companyId, csrf, membershipId, role, grant),
+    setStatus: (membershipId, status, reason) => api.setMemberStatus(companyId, csrf, membershipId, status, reason)
   }), [companyId, csrf]);
   const loadPreAuth = useCallback(async () => (await api.preAuthCsrf()).csrf_token, []);
   const finishInvite = useCallback((email: string | null) => {
@@ -150,7 +154,16 @@ export default function App() {
     setDuty: (driverId, status) => api.setDuty(companyId, csrf, driverId, status)
   }), [companyId, csrf]);
   const loadPricing = useCallback(() => api.pricingHistory(companyId, selectedJobId), [companyId, selectedJobId]);
+  const dispatchMeasurementsApi = useMemo<DispatchMeasurementsApi>(() => ({
+    load: () => api.measurements(companyId, selectedJobId),
+    odometerForDriver: body => api.recordOdometerForDriver(companyId, csrf, selectedJobId, body),
+    relayReport: body => api.relayDriverReport(companyId, csrf, selectedJobId, body),
+    correctOdometer: body => api.correctOdometer(companyId, csrf, selectedJobId, body),
+    deadhead: body => api.recordDeadhead(companyId, csrf, selectedJobId, body),
+    routingEstimate: body => api.recordRoutingEstimate(companyId, csrf, selectedJobId, body)
+  }), [companyId, csrf, selectedJobId]);
   const issueInvoice = useCallback((body: InvoiceRequest) => api.issueInvoice(companyId, csrf, selectedJobId, body), [companyId, csrf, selectedJobId]);
+  const loadApprovers = useCallback(() => api.approvers(companyId), [companyId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
   const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
@@ -712,7 +725,7 @@ export default function App() {
       </div> : page === "rates" && company && !driverMode ? <div className="content-area">
         <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
       </div> : page === "team" && company && !driverMode ? <div className="content-area">
-        <Team key={company.company_id} team={teamApi} origin={window.location.origin} />
+        <Team key={company.company_id} team={teamApi} origin={window.location.origin} selfUserId={user?.user_id ?? ""} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
         <FleetSetup key={company.company_id} fleet={fleetApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
@@ -788,7 +801,8 @@ export default function App() {
               <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
-            <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} />
+            <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
+            <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} />
             <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
             <div className="workflow-step">
               <h3>Job history</h3>

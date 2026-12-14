@@ -40,7 +40,14 @@ from app import rate_limits, reauth
 from app.auth import HASH_SEMAPHORE, _rate_limit_key, password_hash
 from app.authz import PermissionDenied, effective_permissions, require_permission
 from app.jobs import JobError, _audit, _text, _uuid
-from app.models import CompanyMembership
+from app.models import (
+    CompanyMembership,
+    MembershipRole,
+    MembershipStatus,
+    Permission,
+    User,
+    role_permissions,
+)
 from app.pricing_models import PriceApprovalPin
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
@@ -222,9 +229,61 @@ def verify_approval(db: Session, actor: TenantContext, approval: Any) -> TenantC
     return approver
 
 
+
+# ------------------------------------------------------------------ approver picker
+
+INVOICE_ISSUE = "pricing.invoice.issue"
+
+
+@dataclass(frozen=True)
+class ApproverRow:
+    user_id: UUID
+    display_name: str
+    has_pin: bool
+
+
+def list_approvers(db: Session, actor: TenantContext) -> list[ApproverRow]:
+    """Active members who may approve a price change, for the approver picker.
+
+    Needs ``pricing.invoice.issue`` or the approve permission. Company-scoped. Shows whether
+    a PIN is set (so the picker can say "no PIN yet"); never the PIN or its hash. The
+    approval itself is still checked in full by ``verify_approval`` on the protected call.
+    """
+    granted = effective_permissions(db, actor)
+    if INVOICE_ISSUE not in granted and APPROVE not in granted:
+        raise PermissionDenied(f"Missing permission {INVOICE_ISSUE}.")
+    rows = db.execute(
+        select(CompanyMembership.id, User.id, User.display_name)
+        .join(User, User.id == CompanyMembership.user_id)
+        .join(MembershipRole, MembershipRole.membership_id == CompanyMembership.id)
+        .join(role_permissions, role_permissions.c.role_id == MembershipRole.role_id)
+        .join(Permission, Permission.id == role_permissions.c.permission_id)
+        .where(
+            CompanyMembership.company_id == actor.company_id,
+            MembershipRole.company_id == actor.company_id,
+            CompanyMembership.status == MembershipStatus.ACTIVE.value,
+            User.is_active.is_(True),
+            Permission.key == APPROVE,
+        )
+        .distinct()
+        .order_by(User.display_name, User.id)
+    ).all()
+    with_pin = set(
+        db.scalars(
+            select(PriceApprovalPin.membership_id).where(
+                PriceApprovalPin.company_id == actor.company_id
+            )
+        )
+    )
+    return [
+        ApproverRow(user_id=user_id, display_name=name, has_pin=membership_id in with_pin)
+        for membership_id, user_id, name in rows
+    ]
+
 __all__ = [
     "APPROVE",
     "PinApproval",
+    "list_approvers",
     "PriceApprovalFailed",
     "revoke_approval_pin",
     "set_approval_pin",

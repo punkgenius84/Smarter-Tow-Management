@@ -65,6 +65,25 @@ class PreviewOut(Out):
     existing_account: bool
 
 
+class RoleOut(Out):
+    key: str
+    name: str
+    description: str | None
+
+
+class RoleChangeIn(In):
+    role: str
+
+
+class MemberStatusIn(In):
+    status: str
+    reason: str
+
+
+class ChangedOut(Out):
+    changed: bool
+
+
 def _invite_out(invite, role: str) -> dict:
     return {
         "id": invite.id, "email": invite.email, "display_name": invite.display_name,
@@ -78,6 +97,38 @@ def _invite_out(invite, role: str) -> dict:
 @router.get("/members", response_model=list[MemberOut])
 def list_members(actor: Reader, db: DB):
     return members.list_members(db, actor)
+
+
+@router.get("/roles", response_model=list[RoleOut])
+def list_roles(actor: Reader, db: DB):
+    return members.list_roles(db, actor)
+
+
+@router.post("/members/{membership_id}/roles", response_model=ChangedOut)
+def grant_role(membership_id: UUID, body: RoleChangeIn, actor: Writer, db: DB):
+    changed = members.change_role(
+        db, actor, membership_id=membership_id, role_key=body.role, grant=True
+    )
+    db.commit()
+    return {"changed": changed}
+
+
+@router.post("/members/{membership_id}/roles/remove", response_model=ChangedOut)
+def remove_role(membership_id: UUID, body: RoleChangeIn, actor: Writer, db: DB):
+    changed = members.change_role(
+        db, actor, membership_id=membership_id, role_key=body.role, grant=False
+    )
+    db.commit()
+    return {"changed": changed}
+
+
+@router.post("/members/{membership_id}/status", response_model=ChangedOut)
+def set_member_status(membership_id: UUID, body: MemberStatusIn, actor: Writer, db: DB):
+    membership = members.set_member_status(
+        db, actor, membership_id=membership_id, status=body.status, reason=body.reason
+    )
+    db.commit()
+    return {"changed": membership.status == body.status}
 
 
 @router.get("/invites", response_model=list[InviteOut])

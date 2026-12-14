@@ -92,12 +92,25 @@ Note what works, what's confusing and what breaks, with the time and the screen.
     pauses sharing until the page is back in front. Continuous background tracking would need a
     native or hybrid app, which is a separate decision.
 
+13. **Office measurements:** on a dispatched tow job, open *Measurements* in the dispatcher's job panel.
+    Enter an odometer reading for the driver (a reason is required), enter a winch or skates report the
+    driver phoned in, record deadhead miles and a routing estimate, then correct an odometer reading.
+    The corrected one should show as replaced, with who did it and why.
+
+14. **Discount with a PIN:** on a completed job, tick *Give a discount*, enter a percent and a reason,
+    choose the approver and have them type their PIN. Try a wrong PIN first: it should refuse without
+    saying which part was wrong, and the PIN box should clear. The issued invoice shows the discount.
+
+15. **Member roles and suspension:** under *Team*, press *Manage* on another member. Add or remove a
+    role, then suspend them with a reason and check that their next click is refused; reactivate them.
+    Try suspending a driver who still has an assigned job: it should ask you to reassign first.
+
 The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
 set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
 
 Known gaps at the time of writing (being built next, see issue #83):
-pickup and drop-off pins on the map (address lookup isn't connected), odometer corrections and on-behalf measurements in
-the app, and the impound and Florida compliance workflows.
+pickup and drop-off pins on the map (address lookup isn't connected), truck inspections and maintenance, and the
+impound and Florida compliance workflows.
 
 ## Resetting
 

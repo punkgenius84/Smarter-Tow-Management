@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, isTowingService, type InvoiceRequest, type Job, type PricingDocument } from "./api";
+import { ApiError, isTowingService, type Approver, type InvoiceRequest, type Job, type PricingDocument } from "./api";
 import { formatMoney } from "./money";
 
 const DOCUMENT_LABELS: Record<string, string> = {
@@ -24,9 +24,26 @@ function loadMessage(err: unknown): string {
   return "Pricing history could not be loaded. Try again.";
 }
 
-function issueMessage(err: unknown): { text: string; stale: boolean } {
+const PERCENT = /^\d{1,2}(\.\d{1,2})?$/;
+
+/** The same rule the server applies: more than 0, less than 100, at most two decimals. */
+export function percentProblem(value: string): string {
+  const text = value.trim();
+  if (!text) return "Enter the discount percent.";
+  if (!PERCENT.test(text)) return "Use a number like 10 or 12.5, with at most two decimals.";
+  const number = Number(text);
+  if (!(number > 0 && number < 100)) return "The discount must be more than 0 and less than 100 percent.";
+  return "";
+}
+
+function issueMessage(err: unknown, discounted: boolean): { text: string; stale: boolean } {
   if (err instanceof ApiError) {
-    if (err.status === 403) return { text: "Your role can't issue invoices. Ask a manager or billing user.", stale: false };
+    if (err.status === 403 && /price approval failed/i.test(err.message)) {
+      return { text: "The approver or PIN wasn't accepted. Check both and try again. Repeated wrong PINs lock the approver out for a while.", stale: false };
+    }
+    if (err.status === 403) {
+      return { text: discounted ? "Your role can't issue this invoice with a discount. Ask a manager or billing user." : "Your role can't issue invoices. Ask a manager or billing user.", stale: false };
+    }
     if (err.status === 409) return { text: `${err.message} Reload the job, review it, then issue again.`, stale: true };
     if (err.status === 429) return { text: "Too many requests. Wait a moment and try again.", stale: false };
     if (err.status === 422) return { text: err.message, stale: false };
@@ -39,11 +56,13 @@ function issueMessage(err: unknown): { text: string; stale: boolean } {
  * the active company and job; the caller remounts this with `key={job.id}`. Rendering the button
  * says nothing about permission: the server decides, and a 403 is shown as such.
  */
-export function InvoicePanel({ job, load, issue, onJobStale }: {
+export function InvoicePanel({ job, load, issue, onJobStale, loadApprovers }: {
   job: Job;
   load: () => Promise<PricingDocument[]>;
   issue: (body: InvoiceRequest) => Promise<PricingDocument>;
   onJobStale: () => Promise<void> | void;
+  /** Managers and owners who can approve a discount. Without it, no discount is offered. */
+  loadApprovers?: () => Promise<Approver[]>;
 }) {
   const [documents, setDocuments] = useState<PricingDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +74,13 @@ export function InvoicePanel({ job, load, issue, onJobStale }: {
   const [stale, setStale] = useState(false);
   const [notice, setNotice] = useState("");
   const [openId, setOpenId] = useState("");
+  const [discounting, setDiscounting] = useState(false);
+  const [percent, setPercent] = useState("");
+  const [reason, setReason] = useState("");
+  const [approverId, setApproverId] = useState("");
+  const [pin, setPin] = useState("");
+  const [approvers, setApprovers] = useState<Approver[] | null>(null);
+  const [approverFailure, setApproverFailure] = useState("");
   // One key per distinct request (job version + miles source). A retry of the same request
   // reuses it, so the server returns the original invoice instead of issuing another.
   const keys = useRef(new Map<string, string>());
@@ -73,9 +99,32 @@ export function InvoicePanel({ job, load, issue, onJobStale }: {
   const towing = isTowingService(job.service_type);
   const canRequest = job.status === "completed" && !invoice && !loading && !loadFailure;
 
+  useEffect(() => {
+    if (!discounting || approvers || !loadApprovers) return;
+    let live = true;
+    setApproverFailure("");
+    loadApprovers()
+      .then(rows => { if (live) setApprovers(rows); })
+      .catch(err => {
+        if (!live) return;
+        setApproverFailure(err instanceof ApiError && err.status === 403
+          ? "Your role can't see who approves discounts."
+          : "The list of approvers could not be loaded. Close and reopen the discount to try again.");
+      });
+    return () => { live = false; };
+  }, [discounting, approvers, loadApprovers]);
+
+  const discountProblem = !discounting ? ""
+    : percentProblem(percent) || (!reason.trim() ? "Enter a reason for the discount."
+      : !approverId ? "Choose who approves the discount."
+      : !pin ? "The approver enters their PIN." : "");
+  const blocked = issuing || (towing && !milesSource) || Boolean(discountProblem);
+
   const submit = useCallback(async () => {
-    if (issuing || (towing && !milesSource)) return;
-    const requestId = `${job.id}:${job.version}:${towing ? milesSource : "-"}`;
+    if (blocked) return;
+    // The PIN never goes into the request id: it is a secret and isn't part of what's billed.
+    const terms = discounting ? `${percent.trim()}:${approverId}:${reason.trim()}` : "-";
+    const requestId = `${job.id}:${job.version}:${towing ? milesSource : "-"}:${terms}`;
     const key = keys.current.get(requestId) ?? newKey();
     keys.current.set(requestId, key);
     setIssuing(true); setIssueFailure(""); setStale(false); setNotice("");
@@ -83,18 +132,26 @@ export function InvoicePanel({ job, load, issue, onJobStale }: {
       const created = await issue({
         expected_version: job.version,
         idempotency_key: key,
-        ...(towing ? { miles_source: milesSource as MilesSource } : {})
+        ...(towing ? { miles_source: milesSource as MilesSource } : {}),
+        ...(discounting ? { discount: { percent: percent.trim(), reason: reason.trim(), approval: { approver_user_id: approverId, pin } } } : {})
       });
       keys.current.delete(requestId);
       setNotice(`Invoice issued: ${formatMoney(created.total_minor, created.currency)}.`);
       setAttempt(value => value + 1);
     } catch (err) {
-      const message = issueMessage(err);
+      const message = issueMessage(err, discounting);
       setIssueFailure(message.text); setStale(message.stale);
     } finally {
+      // A PIN approves one request; it is never kept for a retry.
+      setPin("");
       setIssuing(false);
     }
-  }, [issue, issuing, job.id, job.version, milesSource, towing]);
+  }, [approverId, blocked, discounting, issue, job.id, job.version, milesSource, percent, pin, reason, towing]);
+
+  function toggleDiscount(on: boolean) {
+    setDiscounting(on);
+    if (!on) { setPercent(""); setReason(""); setApproverId(""); setPin(""); setApprovers(null); }
+  }
 
   async function reloadJob() {
     setIssueFailure(""); setStale(false);
@@ -133,8 +190,24 @@ export function InvoicePanel({ job, load, issue, onJobStale }: {
         <option value="odometer">Driver odometer readings</option>
         <option value="routing_estimate">Routing estimate</option>
       </select></label>}
-      <p className="fine-print">The invoice is built from the accepted quote and recorded measurements. Discounts aren't available here yet; they need manager or owner PIN approval.</p>
-      <button type="button" className="primary" disabled={issuing || (towing && !milesSource)} onClick={submit}>{issuing ? "Issuing…" : "Issue invoice"}</button>
+      <p className="fine-print">The invoice is built from the accepted quote and recorded measurements.</p>
+      {loadApprovers && <label className="check-row"><input type="checkbox" checked={discounting} onChange={event => toggleDiscount(event.target.checked)} />Give a discount (needs a manager's or owner's PIN)</label>}
+      {discounting && <fieldset className="discount-fields">
+        <legend>Discount</legend>
+        <label>Discount percent<input inputMode="decimal" value={percent} onChange={event => setPercent(event.target.value)} placeholder="10" /></label>
+        <label>Reason for the discount<input value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></label>
+        {approverFailure ? <p className="error" role="alert">{approverFailure}</p>
+          : approvers === null ? <p className="muted" role="status">Loading approvers…</p>
+          : !approvers.length ? <p className="muted">No one in this company can approve discounts yet. An owner can give someone that permission on the Team page.</p>
+          : <label>Approved by<select value={approverId} onChange={event => setApproverId(event.target.value)}>
+            <option value="">Choose an approver</option>
+            {approvers.map(person => <option key={person.user_id} value={person.user_id} disabled={!person.has_pin}>{person.display_name}{person.has_pin ? "" : " (no PIN set)"}</option>)}
+          </select></label>}
+        <label>Approver's PIN<input type="password" autoComplete="off" inputMode="numeric" value={pin} onChange={event => setPin(event.target.value)} /></label>
+        <p className="fine-print">The approver types their own PIN here. It approves this one invoice and isn't saved.</p>
+        {discountProblem && <p className="muted">{discountProblem}</p>}
+      </fieldset>}
+      <button type="button" className="primary" disabled={blocked} onClick={submit}>{issuing ? "Issuing…" : discounting ? "Issue invoice with discount" : "Issue invoice"}</button>
     </div>}
     {issueFailure && <div><p className="error" role="alert">{issueFailure}</p>{stale && <button type="button" className="secondary" onClick={reloadJob}>Reload job</button>}</div>}
   </div>;

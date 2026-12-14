@@ -468,5 +468,11 @@ class PinIn(In):
     current_password: str = Field(repr=False)
 
 
+class ApproverOut(Out):
+    user_id: UUID
+    display_name: str
+    has_pin: bool
+
+
 class PinRevokeIn(In):
     reason: str
