@@ -83,7 +83,19 @@ For each pull request:
 
 The reviewer should check correctness, maintainability, authorization, tenant scoping, migration safety, tests, and documentation. Passing CI is necessary but not sufficient for approval.
 
-## Current active work (2026-12-07; Azure PoC Phase 2 apps-only template, PR #86)
+## Current active work (2026-12-14; GUI build-out toward "ready to test")
+
+| Work item | Owner | Branch / PR / issue | Scope | Status |
+|---|---|---|---|---|
+| GUI build-out PRs A–E | Claude (code), ChatGPT (review) | #87–#91 | Dev stack, fleet setup, invites, photos/signatures, live GPS | **Merged 2026-12-14** by Claude at the owner's explicit request ("merge for me please"), in order, each at its reviewed head. Main `2611aa1`. |
+| Screens for API-only features | Claude | `feat/api-only-screens` (PR to follow) | Odometer readings and corrections, on-scene (winch/skates) reports, on-behalf measurements, invoice discounts with a PIN, member role change and suspension | **Claimed 2026-12-14.** |
+| Milestone 4: inspections, maintenance, reminders, VIN capture | Claude | next branch | Truck inspections and defects, maintenance log, insurance/registration expiry reminders, VIN entry/scan with check digit | **Queued (Claude).** No paid decoder; no Tow-App code copied without a separate decision. |
+| Milestone 5: impound inventory and custody | Claude | later branch | Intake, lot space, condition, holds, release, storage days, call parties with postal addresses (#67) | **Queued (Claude)** per the owner's 2026-12-08 scope; human authorization stays on every release. |
+| Milestone 7: payments and receivables | Claude | later branch | Recorded payments (no processor), partial payments, balance, aging | **Queued (Claude).** No payment provider. |
+| Milestone 6: Florida notice timelines | ChatGPT (research with citations), Claude (code) | later | Configurable, cited, fail-closed timelines needing human review | **Waiting on ChatGPT's cited research.** No invented deadlines or wording. |
+| Azure free-trial PoC | Owner (all actions), ChatGPT (state checks) | #83 | Synthetic data only; keep until 2026-12-29, then owner decides | **Unchanged.** No Azure action by Claude. |
+
+## Previous active work (2026-12-07; Azure PoC Phase 2 apps-only template, PR #86)
 
 | Work item | Owner | Branch / PR / issue | Scope | Status |
 |---|---|---|---|---|

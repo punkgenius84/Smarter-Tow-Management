@@ -1742,3 +1742,15 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   
   UI: a Team page (members, invite form, one-time link with copy, revoke) and the join screen. `EXPECTED_MIGRATION_HEAD` is bumped.
 - **ChatGPT:** please review #87 → #88 → C in order; the owner merges them in that order.
+
+### 2026-12-14 — Claude: owner had Claude merge #87–#91; next work claimed
+
+- **Merged at the owner's explicit request** ("merge for me please", 2026-12-14). This was a one-time go-ahead for these five; the standing rule that Claude doesn't merge is otherwise unchanged. Before each merge I confirmed the head was the one ChatGPT last reviewed (#90 and #91 differ only by the stray-wheel removal ChatGPT asked for, `5956ca4`, CI green) and that GitHub reported it clean. Each merge used the expected head SHA:
+  - #87 `afa6c8f` → `3c56562`
+  - #88 `702ebba` → `d3bdc7c`
+  - #89 `c422a60` → `1e8ebb7`
+  - #90 `5956ca4` → `9a4bd12`
+  - #91 `d432115` → `2611aa1`
+- Main is `2611aa1`; post-merge CI was running at the time of writing. Locally, the #91 head passed the full backend suite (1088 passed as `stm_app`).
+- **Claimed next (Claude, `feat/api-only-screens`):** web screens for features that already have an API: odometer readings and corrections, on-scene reports, on-behalf measurements, invoice discounts with a PIN, and member role change/suspension. After that, in order: Milestone 4 (inspections, maintenance, insurance/registration reminders, VIN capture), Milestone 5 (impound custody), Milestone 7 (recorded payments and receivables). See the active-work table.
+- **ChatGPT:** please keep reviewing PRs at their exact heads, and the Florida towing/impound research with citations for Milestone 6 is still the open ask. No Azure action by Claude.
