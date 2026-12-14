@@ -158,6 +158,8 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 
 - **Call parties with postal addresses** (issue [#67](https://github.com/punkgenius84/Smarter-Tow-Management/issues/67)). Today, contacts belong to customers and hold only phone or email. Milestone 5 must add parties on a call (owner, lienholder, insurer, other) with a role and a postal address, because Milestone 6 letters may go only to parties already on the call.
 
+**State (2026-12-14, PR for Milestone 5):** built: intake from a finished tow (vehicle snapshot, lot spot, condition, keys), moves, holds that block release until lifted, a fail-closed release with an ID check, lot notes, the full custody history, and call parties with postal addresses and their source (issue #67). Intake photos use the job's existing photo evidence. Not built: storage charges (left disabled until rates and rules are configured and cited), stolen-vehicle screening (needs an authorized provider; Milestone 6/8), and a payment check at release (Milestone 7; staff use an "unpaid" hold meanwhile).
+
 **Exit criteria:** Vehicle custody and release history is traceable, permission-controlled, and not based on unverified database matches.
 
 ## Milestone 6 — Florida compliance workflows

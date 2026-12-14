@@ -227,6 +227,8 @@ Capture `az containerapp job execution list` and the job's log from Log Analytic
 
 **Step 8. Verify.** Run `python backend/scripts/smoke_test.py <apiUrl>` (P4), then repeat from a different network and expect it to be refused. Check P5 and P8 in Log Analytics. Create a test company and owner with synthetic data only.
 
+**Later releases (draft, not yet reviewed or run):** moving the PoC to a newer build (for example, Milestone 5's impound permissions) and running `python -m app.role_sync` are drafted in [AZURE_POC_ROLE_SYNC.md](AZURE_POC_ROLE_SYNC.md). Phase 2 here is create-only, so that update step needs review against the live state first.
+
 **Step 9. Optional PITR drill (P6).** Restore to a new server, `stm-poc-<suffix>-pg-restore`, at a time before a recorded synthetic change. Verify as in RUNBOOKS §7.2 step 5, then delete the restored server the same day. Record times and results.
 
 **Step 10. Teardown (P7)** once P1–P8 are recorded, and by 29 Dec at the latest:

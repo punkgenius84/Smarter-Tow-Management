@@ -87,8 +87,9 @@ Driver and truck assignment must preserve history. Availability is not equivalen
 | vehicle_data_sources | Provider/source, retrieval time, terms/provenance |
 | vehicle_measurements | Ground clearance, dimensions, weight, confidence and source |
 | suitability_assessments | Vehicle/truck/job fit result and reasoning |
-| impound_records | Custody, intake, condition, and lot assignment |
-| impound_events | Movement, hold, release, and custody timeline |
+| impound_records | Custody, intake, condition, and lot assignment (built, migration 0020: one per job, vehicle snapshot, append-only) |
+| impound_events | Movement, hold, release, and custody timeline (built: moved, hold_placed, hold_lifted, note, released; one release per vehicle, one lift per hold; append-only) |
+| job_parties | Owner, lienholder, insurer or other party on a call with postal address and source (built, issue #67; corrections supersede, removals are withdrawn rows; append-only) |
 | storage_charges | Effective-dated storage accrual and adjustments |
 | lien_cases | Case status and relevant parties |
 | notice_records | Notice content, recipients, dispatch, and delivery evidence |
