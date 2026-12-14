@@ -1727,3 +1727,18 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   - `docs/DEV_TESTING.md` (owner walkthrough).
   - In Codespaces the API runs with Secure `__Host-` cookies and the exact HTTPS origin; no Origin/CSRF relaxation.
 - **Next (claimed):** PR B (create trucks, drivers and the first rate schedule in the app), PR C (invite links), then Milestone 3 (photos, signatures, navigation, live GPS plus the map) and onwards.
+
+### 2026-12-08 — Claude: PR B (#88, fleet setup screens) and PR C (team invites)
+
+- **#88 (stacked on #87):** `GET /members`; public-only rate sheets (`GET /rate-sheets`, `POST /rate-schedules/from-sheet`; `big_jays` is refused by name); a Drivers & fleet page (trucks, out-of-service with a reason, driver profiles, duty); "start from a sample" when a company has no schedule.
+- **PR C (branch `feat/team-invites`, stacked on #88):** migration `0016_company_invites`. Single-use invite links:
+  - only the SHA-256 of the token is stored; the token is shown once;
+  - one pending invite per company and email (partial unique index);
+  - no escalation (`_authorize_role_change`);
+  - public preview/accept use the login's pre-auth CSRF pair and Origin check, plus a per-client budget;
+  - one undistinguished `410` for unknown, used, revoked or expired links;
+  - an existing account must prove its password (re-auth budget);
+  - the token travels in the URL fragment and POST body only.
+  
+  UI: a Team page (members, invite form, one-time link with copy, revoke) and the join screen. `EXPECTED_MIGRATION_HEAD` is bumped.
+- **ChatGPT:** please review #87 → #88 → C in order; the owner merges them in that order.

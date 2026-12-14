@@ -15,6 +15,7 @@ from app.assignments import AssignmentRejected
 from app.authz import PermissionDenied
 from app.errors import NotFound
 from app.fleet import FleetError, FleetNotFound
+from app.invites import InviteError, InviteUnavailable
 from app.jobs import JobConflict, JobError, JobNotFound, StatusChangeRejected
 from app.mfa import MfaError, MfaRequired
 from app.rate_limits import RateLimited
@@ -50,6 +51,14 @@ def install_error_handlers(app: FastAPI) -> None:
     async def mfa_required(_: Request, exc: MfaRequired) -> JSONResponse:
         return _json(403, str(exc), code=exc.code)
 
+    async def invite_unavailable(_: Request, exc: InviteUnavailable) -> JSONResponse:
+        # One answer for unknown, used, revoked and expired links: no state oracle.
+        return _json(
+            410,
+            "This invite link isn't valid any more. Ask whoever invited you for a new one.",
+            code="invite_unavailable",
+        )
+
     async def rate_limited(_: Request, exc: RateLimited) -> JSONResponse:
         return JSONResponse(
             status_code=429,
@@ -64,7 +73,8 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(JobConflict, conflict)
     app.add_exception_handler(StatusChangeRejected, status_rejected)
     app.add_exception_handler(AssignmentRejected, assignment_rejected)
-    for cls in (JobError, FleetError):
+    app.add_exception_handler(InviteUnavailable, invite_unavailable)
+    for cls in (JobError, FleetError, InviteError):
         app.add_exception_handler(cls, invalid)
     app.add_exception_handler(RateLimited, rate_limited)
     app.add_exception_handler(MfaRequired, mfa_required)

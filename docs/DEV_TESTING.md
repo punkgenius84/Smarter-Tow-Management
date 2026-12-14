@@ -77,7 +77,11 @@ Note what works, what's confusing and what breaks, with the time and the screen.
 9. **Fleet:** under *Drivers & fleet*, add a truck, take it out of service with a reason and return it,
    and put yourself on or off duty.
 
-Known gaps at the time of writing (being built next, see issue #83): inviting other users,
+10. **Team:** under *Team*, invite a made-up driver (`driver1@example.com`). Copy the link, open it in a
+    private/incognito window (or your phone), set a password, sign in as that driver, and work a
+    job you assign to them. Try the link a second time: it should refuse.
+
+Known gaps at the time of writing (being built next, see issue #83):
 photos and signatures, live GPS and a map, odometer corrections and on-behalf measurements in
 the app, and the impound and Florida compliance workflows.
 
