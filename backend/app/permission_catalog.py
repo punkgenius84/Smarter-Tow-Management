@@ -55,6 +55,12 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     # Fleet (docs/DISPATCH.md §2)
     PermissionDef("fleet.view", C, "View trucks and driver profiles"),
     PermissionDef("fleet.manage", C, "Add and edit trucks and driver profiles"),
+    # Impound lot (Milestone 5)
+    PermissionDef("impound.view", C, "View impounded vehicles, their history and parties"),
+    PermissionDef(
+        "impound.manage", C, "Take vehicles into impound, move them, place holds, record parties"
+    ),
+    PermissionDef("impound.release", C, "Lift holds and release impounded vehicles"),
     # Pricing (docs/PRICING_ENGINE.md §11)
     PermissionDef("pricing.schedule.view", C, "View rate schedules"),
     PermissionDef("pricing.schedule.edit_draft", C, "Edit draft rate schedules"),
@@ -92,6 +98,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
             "company.members.view", "jobs.view", "jobs.view_all", "jobs.create",
             "jobs.dispatch", "jobs.update_status", "jobs.edit", "customers.view",
             "customers.manage", "fleet.view", "pricing.schedule.view", "pricing.quote.create",
+            "impound.view", "impound.manage",
         }),
     ),
     RoleTemplateDef(
@@ -106,7 +113,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         "Invoices, credits, and adjustments",
         frozenset({
             "jobs.view", "customers.view", "pricing.schedule.view", "pricing.quote.adjust",
-            "pricing.invoice.issue", "pricing.invoice.credit", "audit.view",
+            "pricing.invoice.issue", "pricing.invoice.credit", "audit.view", "impound.view",
         }),
     ),
 )

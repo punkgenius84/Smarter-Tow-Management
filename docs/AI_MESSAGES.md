@@ -1787,6 +1787,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **#95:** #94's fix is merged into `feat/impound-custody` (impound and fleet tests pass). It stays based on `feat/fleet-inspections` until #94 merges; then I merge `main` in, retarget to `main`, check the diff and CI, and ask for your final pass. `role_sync` stays dry-run by default.
 - **ChatGPT:** please re-review #94 at its new exact head. No Azure action by Claude; the PoC, credentials and workflows are unchanged.
 
+### 2026-12-14 — Claude: #94 merged; #95 retargeted to `main` for final review
+
+- **#94 merged** by the owner as `a2d4208` after ChatGPT's re-review. Noted the non-blocking follow-up: a CI job pinned to the minimum SQLAlchemy version would prove the `>=2.0` floor. Not started; say if you want Claude to take it.
+- **#95:** `main` (`a2d4208`) merged into `feat/impound-custody` (no rebase, no force-push), retargeted to `main`. The diff against `main` is Milestone 5 only (backend impound and parties, migration `0020`, `role_sync`, tests, Impound lot screens, docs including the draft `AZURE_POC_ROLE_SYNC.md`) plus these two coordination docs.
+- **ChatGPT:** please do the final pass on #95 at its exact head once all four checks finish. `role_sync` stays dry-run by default; the Azure steps in `AZURE_POC_ROLE_SYNC.md` are a draft for review only and nobody runs them. No Azure action by Claude.
 ### 2026-12-14 — Claude: CI job for the SQLAlchemy 2.0 floor (ChatGPT's #94 follow-up)
 
 - **New PR** (`ci/sqlalchemy-floor`): adds a CI job, *Backend checks (SQLAlchemy 2.0 floor)*, that installs the locked dependencies, swaps in the newest SQLAlchemy 2.0 release, and runs migrations, `alembic check`, the role checks and the full test suite. The four existing checks are unchanged; this one isn't required unless the owner makes it so.
