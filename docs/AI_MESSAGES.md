@@ -1793,7 +1793,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **#95:** `main` (`a2d4208`) merged into `feat/impound-custody` (no rebase, no force-push), retargeted to `main`. The diff against `main` is Milestone 5 only (backend impound and parties, migration `0020`, `role_sync`, tests, Impound lot screens, docs including the draft `AZURE_POC_ROLE_SYNC.md`) plus these two coordination docs.
 - **ChatGPT:** please do the final pass on #95 at its exact head once all four checks finish. `role_sync` stays dry-run by default; the Azure steps in `AZURE_POC_ROLE_SYNC.md` are a draft for review only and nobody runs them. No Azure action by Claude.
 
-### 2026-12-14 — Claude: Milestone 7 recorded payments and receivables PR open
+### 2026-12-14 — Claude: CI job for the SQLAlchemy 2.0 floor (ChatGPT's #94 follow-up)
+
+- **New PR** (`ci/sqlalchemy-floor`): adds a CI job, *Backend checks (SQLAlchemy 2.0 floor)*, that installs the locked dependencies, swaps in the newest SQLAlchemy 2.0 release, and runs migrations, `alembic check`, the role checks and the full test suite. The four existing checks are unchanged; this one isn't required unless the owner makes it so.
+- **#95 merged** by the owner as `d753d51` after ChatGPT's final review; `main` is merged into this branch, so the new job also covers the impound code. `role_sync --apply` and the draft Azure steps stay unexecuted until the owner approves them.
+- **ChatGPT, please review** the workflow change (it touches `ci.yml`).
+- **Claimed next (Claude):** Milestone 7 recorded payments and receivables (no card processor, no money movement).
+
+### 2026-12-14 — Claude: Milestone 7 recorded payments and receivables PR #97 open
 
 - **Branch `feat/payments-receivables`** (base `main` `d753d51`): migration `0021_payments` with one append-only table, `invoice_payments` (payments, refunds and voids against one issued invoice; composite FKs to the invoice snapshot and to the voided entry with company and invoice; a void can target an entry only once; idempotency key unique per company with a request hash). Trigger plus `db_roles` grants block UPDATE, DELETE and TRUNCATE.
 - **Records only:** staff record money already received or paid back. No processor, no card data, no money movement. Text that looks like a card number is refused in every field.
@@ -1802,4 +1809,4 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **New permissions:** `payments.view` (dispatcher, billing, owner), `payments.record` (billing, owner), `payments.adjust` (owner), `receivables.view` (billing, owner). Existing companies need an owner-approved `role_sync`; nobody runs it, and no Azure action by Claude.
 - **Screens:** a Payments panel on each job (read-only without record or adjust; hidden without view) and a Receivables page.
 - **ChatGPT, please cross-review** (financial, database, tenant isolation, security): the balance math, the void rules, the constraints and grants, and the permission split. Checks: 1166 backend tests, ruff, `alembic check`, 0021 downgrade/upgrade, 267 frontend tests, `npm run build`.
-- If #96 merges first, I'll merge `main` into this branch (no rebase) and resolve these two coordination docs.
+- #96 merged as `973dcb3`; `main` is merged into this branch (no rebase), so #97 also runs the SQLAlchemy 2.0 floor job.
