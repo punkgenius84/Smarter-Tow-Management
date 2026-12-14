@@ -194,7 +194,9 @@ Before implementation: verify each provider's capabilities, current product name
 **Current state (2026-11-30):**
 
 - **Implemented (API):** issued invoices as immutable snapshots with exact replay (#21); per-line taxability and the Ocala/Marion rate in the company rate sheet, per owner decisions (#24); invoice discounts behind PIN approval (#25).
-- **Not started:** payments, accounts receivable and accounting integrations.
+- **Not started:** accounting integrations, credits, disputes and a card processor.
+
+**State (2026-12-14, PR for Milestone 7 recorded payments):** built: payments, partial payments, refunds and voids **recorded by staff** against a job's issued invoice (cash, check, card on an outside terminal, bank transfer, motor club, account billing, other), the balance (invoice total minus payments plus refunds, voided entries excluded), a payments panel on each job, and a Receivables page with aging (0–30, 31–60, 61–90, over 90 days since the invoice was issued). Records only: nothing connects to a card processor and no money moves; card numbers are refused in every text field. Every entry is append-only and audited; a mistake is undone by a void with a reason, never an edit. Not built: account statements, credits, disputes, motor-club claim tracking, payment checks at impound release, and accounting exports.
 
 ## Milestone 8 — External integrations
 

@@ -205,6 +205,62 @@ export function inviteTokenFromHash(hash: string): string | null {
   return match ? match[1] : null;
 }
 
+export type PaymentEntry = {
+  id: string;
+  kind: "payment" | "refund" | "void";
+  amount_minor: number;
+  method: string | null;
+  reference: string | null;
+  payer_name: string | null;
+  received_on: string;
+  note: string | null;
+  voids_id: string | null;
+  voided: boolean;
+  voided_reason: string | null;
+  recorded_by: string;
+  recorded_at: string;
+};
+export type JobPayments = {
+  job_id: string;
+  invoice_id: string | null;
+  total_minor: number;
+  paid_minor: number;
+  refunded_minor: number;
+  balance_minor: number;
+  status: "unpaid" | "partial" | "paid" | "not_invoiced";
+  entries: PaymentEntry[];
+  can_record: boolean;
+  can_adjust: boolean;
+};
+export type MoneyInput = {
+  amount: string;
+  method: string;
+  reference: string | null;
+  payer_name: string | null;
+  received_on: string | null;
+  note: string | null;
+  idempotency_key: string;
+};
+export type ReceivableRow = {
+  job_id: string;
+  job_number: number;
+  invoice_id: string;
+  customer: string | null;
+  issued_on: string;
+  days_outstanding: number;
+  bucket: "0_30" | "31_60" | "61_90" | "over_90";
+  total_minor: number;
+  paid_minor: number;
+  balance_minor: number;
+  status: string;
+};
+export type Receivables = {
+  as_of: string;
+  rows: ReceivableRow[];
+  bucket_totals_minor: Record<string, number>;
+  total_outstanding_minor: number;
+};
+
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
   loginWithPreAuth: async (email: string, password: string, token: string) => {
@@ -346,6 +402,15 @@ export const api = {
     request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/notes`, { method: "POST", body: { note }, csrf }),
   releaseImpound: (companyId: string, csrf: string, impoundId: string, body: ReleaseInput) =>
     request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/release`, { method: "POST", body, csrf }),
+  jobPayments: (companyId: string, jobId: string) => request<JobPayments>(`/companies/${companyId}/jobs/${jobId}/payments`),
+  recordPayment: (companyId: string, csrf: string, jobId: string, body: MoneyInput) =>
+    request<JobPayments>(`/companies/${companyId}/jobs/${jobId}/payments`, { method: "POST", body, csrf }),
+  recordRefund: (companyId: string, csrf: string, jobId: string, body: MoneyInput) =>
+    request<JobPayments>(`/companies/${companyId}/jobs/${jobId}/refunds`, { method: "POST", body, csrf }),
+  voidPayment: (companyId: string, csrf: string, entryId: string, reason: string, idempotency_key: string) =>
+    request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
+  receivables: (companyId: string, asOf?: string) =>
+    request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
   jobParties: (companyId: string, jobId: string) => request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`),
   addParty: (companyId: string, csrf: string, jobId: string, body: PartyInput) =>
     request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`, { method: "POST", body, csrf }),

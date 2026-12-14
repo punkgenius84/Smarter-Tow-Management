@@ -10,6 +10,7 @@ from app import (
     impound_models,  # noqa: F401
     job_models,  # noqa: F401
     models,  # noqa: F401
+    payment_models,  # noqa: F401
     pricing_models,  # noqa: F401
 )
 from app.config_check import ConfigError, is_strict

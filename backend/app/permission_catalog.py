@@ -61,6 +61,11 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "impound.manage", C, "Take vehicles into impound, move them, place holds, record parties"
     ),
     PermissionDef("impound.release", C, "Lift holds and release impounded vehicles"),
+    # Payments and receivables (Milestone 7): records only, no money movement
+    PermissionDef("payments.view", C, "View payments and balances on invoices"),
+    PermissionDef("payments.record", C, "Record payments received against invoices"),
+    PermissionDef("payments.adjust", C, "Record refunds and void payment entries"),
+    PermissionDef("receivables.view", C, "View unpaid balances and aging"),
     # Pricing (docs/PRICING_ENGINE.md §11)
     PermissionDef("pricing.schedule.view", C, "View rate schedules"),
     PermissionDef("pricing.schedule.edit_draft", C, "Edit draft rate schedules"),
@@ -98,7 +103,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
             "company.members.view", "jobs.view", "jobs.view_all", "jobs.create",
             "jobs.dispatch", "jobs.update_status", "jobs.edit", "customers.view",
             "customers.manage", "fleet.view", "pricing.schedule.view", "pricing.quote.create",
-            "impound.view", "impound.manage",
+            "impound.view", "impound.manage", "payments.view",
         }),
     ),
     RoleTemplateDef(
@@ -114,6 +119,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         frozenset({
             "jobs.view", "customers.view", "pricing.schedule.view", "pricing.quote.adjust",
             "pricing.invoice.issue", "pricing.invoice.credit", "audit.view", "impound.view",
+            "payments.view", "payments.record", "receivables.view",
         }),
     ),
 )
