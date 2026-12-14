@@ -30,7 +30,6 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import exists, func, select
-from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -395,15 +394,18 @@ def _names(db: Session, user_ids: set[UUID]) -> dict[UUID, str]:
 
 
 def _current_documents(db: Session, company_id: UUID, truck_id: UUID | None = None):
-    newest = (
-        select(TruckDocument.id)
-        .where(TruckDocument.company_id == company_id)
-        .ext(distinct_on(TruckDocument.truck_id, TruckDocument.kind, TruckDocument.label))
-        .order_by(TruckDocument.truck_id, TruckDocument.kind, TruckDocument.label,
-                  TruckDocument.created_at.desc(), TruckDocument.id.desc())
-    )
+    # Newest document per (truck, kind, label). A window function keeps this on the
+    # SQLAlchemy 2.0 API (DISTINCT ON via .ext() needs 2.1); NULL labels group together,
+    # as they did with DISTINCT ON.
+    rank = func.row_number().over(
+        partition_by=(TruckDocument.truck_id, TruckDocument.kind, TruckDocument.label),
+        order_by=(TruckDocument.created_at.desc(), TruckDocument.id.desc()),
+    ).label("rank")
+    ranked = select(TruckDocument.id, rank).where(TruckDocument.company_id == company_id)
     if truck_id is not None:
-        newest = newest.where(TruckDocument.truck_id == truck_id)
+        ranked = ranked.where(TruckDocument.truck_id == truck_id)
+    ranked = ranked.subquery()
+    newest = select(ranked.c.id).where(ranked.c.rank == 1)
     return select(TruckDocument).where(TruckDocument.id.in_(newest.scalar_subquery()))
 
 
@@ -531,13 +533,20 @@ def reminders(
                                 f"{what} {doc.reference}", doc.expires_on,
                                 doc.expires_on < today))
 
-    latest_service = (
-        select(TruckMaintenance)
+    # Latest service record per truck (window function, SQLAlchemy 2.0 API).
+    service_rank = func.row_number().over(
+        partition_by=TruckMaintenance.truck_id,
+        order_by=(TruckMaintenance.performed_on.desc(), TruckMaintenance.created_at.desc(),
+                  TruckMaintenance.id.desc()),
+    ).label("rank")
+    ranked_service = (
+        select(TruckMaintenance.id, service_rank)
         .where(TruckMaintenance.company_id == actor.company_id)
-        .ext(distinct_on(TruckMaintenance.truck_id))
-        .order_by(TruckMaintenance.truck_id, TruckMaintenance.performed_on.desc(),
-                  TruckMaintenance.created_at.desc())
+        .subquery()
     )
+    latest_service = select(TruckMaintenance).where(TruckMaintenance.id.in_(
+        select(ranked_service.c.id).where(ranked_service.c.rank == 1).scalar_subquery()
+    ))
     for row in db.scalars(latest_service):
         if row.next_due_on is not None and row.next_due_on <= horizon:
             out.append(Reminder("maintenance", units.get(row.truck_id, ""), row.truck_id, None,
