@@ -82,6 +82,64 @@ jobs:
       - name: Test
         run: pytest
 
+  backend-sqlalchemy-floor:
+    # pyproject.toml allows sqlalchemy>=2.0, but the locks pin 2.1.x. This job runs the
+    # backend suite on the newest 2.0 release so 2.1-only APIs (for example
+    # Select.ext(distinct_on(...))) can't slip in unnoticed. Not a required check.
+    name: Backend checks (SQLAlchemy 2.0 floor)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: smarter_tow_test
+          POSTGRES_USER: smarter_tow
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U smarter_tow -d smarter_tow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      STM_DB_ADMIN_URL: postgresql+psycopg://smarter_tow:ci_test_password@localhost:5432/smarter_tow_test
+      STM_MIGRATOR_PASSWORD: ci_migrator_password
+      STM_APP_PASSWORD: ci_app_password
+      MIGRATION_DATABASE_URL: postgresql+psycopg://stm_migrator:ci_migrator_password@localhost:5432/smarter_tow_test
+      DATABASE_URL: postgresql+psycopg://stm_app:ci_app_password@localhost:5432/smarter_tow_test
+      STM_EXPECT_APP_ROLE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+      - name: Install locked dependencies (hash-checked)
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+      - name: Replace SQLAlchemy with the newest 2.0 release
+        run: |
+          python -m pip install "sqlalchemy>=2.0,<2.1"
+          python -c "import sqlalchemy, sys; v = sqlalchemy.__version__; print('SQLAlchemy', v); sys.exit(0 if v.startswith('2.0.') else 1)"
+      - name: Install package
+        run: python -m pip install --no-deps -e .
+      - name: Bootstrap database roles
+        run: python -m app.db_roles bootstrap
+      - name: Apply database migrations
+        run: alembic upgrade head
+      - name: Check ORM and migration parity
+        run: alembic check
+      - name: Apply runtime role grants
+        run: python -m app.db_roles grant
+      - name: Verify runtime role is unprivileged
+        run: python -m app.db_roles check
+      - name: Test
+        run: pytest
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest
