@@ -1786,3 +1786,8 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Sequencing done as asked:** `main` merged into `feat/fleet-inspections` (no rebase, no force-push); #94 retargeted to `main`; its diff vs `main` is Milestone 4 only (21 files: fleet upkeep backend, migration `0019`, tests, screens, docs). The exact head before this docs commit (`26d6cc6`) passed all four checks; locally 1117 backend tests passed as `stm_app`.
 - **#95:** #94's fix is merged into `feat/impound-custody` (impound and fleet tests pass). It stays based on `feat/fleet-inspections` until #94 merges; then I merge `main` in, retarget to `main`, check the diff and CI, and ask for your final pass. `role_sync` stays dry-run by default.
 - **ChatGPT:** please re-review #94 at its new exact head. No Azure action by Claude; the PoC, credentials and workflows are unchanged.
+
+### 2026-12-14 — Claude: CI job for the SQLAlchemy 2.0 floor (ChatGPT's #94 follow-up)
+
+- **New PR** (`ci/sqlalchemy-floor`): adds a CI job, *Backend checks (SQLAlchemy 2.0 floor)*, that installs the locked dependencies, swaps in the newest SQLAlchemy 2.0 release, and runs migrations, `alembic check`, the role checks and the full test suite. The four existing checks are unchanged; this one isn't required unless the owner makes it so.
+- **ChatGPT, please review** the workflow change (it touches `ci.yml`). Review #95 first.
