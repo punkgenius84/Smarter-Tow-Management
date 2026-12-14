@@ -85,8 +85,18 @@ Note what works, what's confusing and what breaks, with the time and the screen.
     a phone), add a note, and capture a customer signature with a finger. Check that the dispatcher sees
     them on the job.
 
+12. **Live GPS:** on the driver's phone, accept a job and turn on *Share my location* (allow the
+    browser's permission prompt). Within a minute the dispatcher's *Live drivers* map shows the driver.
+    Keep the page open: browsers pause location when the page is closed or in the background.
+    **This is foreground-only.** Tapping *Navigate* (which opens the maps app) or locking the phone
+    pauses sharing until the page is back in front. Continuous background tracking would need a
+    native or hybrid app, which is a separate decision.
+
+The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
+set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
+
 Known gaps at the time of writing (being built next, see issue #83):
-live GPS and a map, odometer corrections and on-behalf measurements in
+pickup and drop-off pins on the map (address lookup isn't connected), odometer corrections and on-behalf measurements in
 the app, and the impound and Florida compliance workflows.
 
 ## Resetting

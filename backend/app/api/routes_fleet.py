@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, status
 
 from app import assignments as assign
-from app import fleet
+from app import fleet, locations
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
     ActivateIn,
@@ -16,7 +17,9 @@ from app.api.schemas import (
     DriverIn,
     DriverOut,
     DutyIn,
+    In,
     JobOut,
+    Out,
     QueueOrderIn,
     ReasonIn,
     TruckChangeIn,
@@ -128,3 +131,43 @@ def activate(assignment_id: UUID, body: ActivateIn, actor: Writer, db: DB):
     )
     db.commit()
     return assignment
+
+
+# ------------------------------------------------------------------ live locations
+
+
+class LocationIn(In):
+    latitude: float
+    longitude: float
+    accuracy_m: float | None = None
+    recorded_at: datetime
+
+
+class LocationOut(Out):
+    stored: bool
+
+
+class LiveLocationOut(Out):
+    driver_id: UUID
+    display_name: str
+    job_id: UUID
+    job_number: int
+    job_status: str
+    latitude: float
+    longitude: float
+    accuracy_m: int | None
+    recorded_at: datetime
+    received_at: datetime
+
+
+@router.post("/me/location", response_model=LocationOut)
+def report_location(body: LocationIn, actor: Writer, db: DB):
+    """A driver's own position while working an active job (sharing turned on in the app)."""
+    _, stored = locations.report_location(db, actor, **body.model_dump())
+    db.commit()
+    return {"stored": stored}
+
+
+@router.get("/fleet/locations", response_model=list[LiveLocationOut])
+def live_locations(actor: Reader, db: DB):
+    return locations.latest_locations(db, actor)
