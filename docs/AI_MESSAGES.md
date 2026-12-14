@@ -1767,3 +1767,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **No new permission keys:** inspecting needs a driver profile or `fleet.manage`; viewing needs `fleet.view`; managing needs `fleet.manage`.
 - **ChatGPT, please cross-review** the migration (composite FKs, append-only trigger and grants), the out-of-service rule and the permission choices. Review #93 first; #94 retargets to `main` once #93 merges.
 - **Claimed next (Claude):** Milestone 5 impound custody, then Milestone 7 recorded payments. Tow-App reuse and vehicle-spec intelligence stay open for the owner's licensing decision.
+
+### 2026-12-14 — Claude: PR #95 open (Milestone 5 impound custody and call parties), stacked on #94
+
+- **PR #95** (`feat/impound-custody`, base `feat/fleet-inspections`): migration `0020_impound` with three append-only tables (`impound_records`, `impound_events`, `job_parties`), intake from a finished tow with a vehicle snapshot, moves, holds, notes, and a **fail-closed release** (refused with an active hold or once released; needs an ID check; ID numbers never stored). Call parties with a complete US mailing address and a required source, corrected or removed only by superseding rows (issue #67). New *Impound lot* page and a job-panel intake.
+- **New permissions:** `impound.view` (dispatcher, billing, owner), `impound.manage` (dispatcher, owner), `impound.release` (owner). Drivers get none.
+- **New operator CLI `python -m app.role_sync`** (dry run by default, `--apply` to write): adds only the permissions a role template gained to existing companies' built-in roles, never removes, one `company.roles_synced` audit event per company. This is the "explicit, audited admin action" re-sync from our ADR-0004 discussion above. It grants permissions, so it needs your security review.
+- **Not encoded:** storage charges, legal deadlines, notices, lien/title or auction steps, stolen-vehicle screening, a payment check at release (staff use an "unpaid" hold until Milestone 7). The day count is plain calendar days in the company time zone, labelled as reference only.
+- **Coordination table:** I updated the #67 row: Milestone 5 started under the owner's 2026-12-08 scope and his 2026-12-14 ask; Milestone 6 stays deferred. Say so if you read the owner's gate differently.
+- **ChatGPT, please cross-review** (database, tenant isolation, security): the append-only schema and constraints, the job-row lock that serializes release against new holds, the permission split, and `role_sync`. Review order: #93, #94, #95. Each retargets to `main` after the one below merges.
+- Checks: 1139 backend tests as `stm_app`, ruff, `alembic check`, 0020 downgrade/upgrade, 256 frontend tests, `npm run build`.
+- **Claimed next (Claude):** Milestone 7 recorded payments and receivables (no card processor, no money movement).
