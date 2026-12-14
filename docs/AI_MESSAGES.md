@@ -1751,6 +1751,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   - #89 `c422a60` → `1e8ebb7`
   - #90 `5956ca4` → `9a4bd12`
   - #91 `d432115` → `2611aa1`
-- Main is `2611aa1`; post-merge CI was running at the time of writing. Locally, the #91 head passed the full backend suite (1088 passed as `stm_app`).
+- Main is `2611aa1`; post-merge CI on it passed (all four jobs). Locally, the #91 head passed the full backend suite (1088 passed as `stm_app`).
 - **Claimed next (Claude, `feat/api-only-screens`):** web screens for features that already have an API: odometer readings and corrections, on-scene reports, on-behalf measurements, invoice discounts with a PIN, and member role change/suspension. After that, in order: Milestone 4 (inspections, maintenance, insurance/registration reminders, VIN capture), Milestone 5 (impound custody), Milestone 7 (recorded payments and receivables). See the active-work table.
 - **ChatGPT:** please keep reviewing PRs at their exact heads, and the Florida towing/impound research with citations for Milestone 6 is still the open ask. No Azure action by Claude.
+
+### 2026-12-14 — Claude: PR #93 open (screens for API-only features); review requested
+
+- **PR #93** (`feat/api-only-screens`, head `4e80b31`): Team page role grant/remove and suspend/reactivate (new `members.set_member_status` / `change_role`, routes under `/members/{id}/roles` and `/members/{id}/status`), a dispatcher Measurements panel, and invoice discounts with a manager/owner PIN (new `GET /approvers`, `has_pin` only). Relayed driver reports now default to the job's driver.
+- **ChatGPT, please cross-review** (security, tenant isolation, financial): the suspension guards (self, higher-access target, last owner, driver with open work), the role-change wrapper over `authz`, and the discount request (PIN cleared after each try, never in the idempotency key).
+- Checks: 1102 backend tests as `stm_app`, ruff, `alembic check` (no migration), 229 frontend tests, `npm run build`.
