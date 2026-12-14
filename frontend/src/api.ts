@@ -63,6 +63,40 @@ export type Truck = {
 export type TruckInput = {
   unit_number: string; truck_class: string; body_type: string; has_winch: boolean; has_dollies: boolean;
   has_go_jacks: boolean; low_clearance_capable: boolean; max_tow_weight_lbs: number | null; plate: string | null; vin: string | null;
+  allow_unverified_vin?: boolean;
+};
+export type ChecklistItem = { item: string; label: string };
+export type InspectableTruck = {
+  id: string; unit_number: string; truck_class: string; body_type: string; status: string;
+  open_defects: number; out_of_service_defects: number;
+};
+export type InspectionAnswer = { item: string; ok: boolean; note?: string; severity?: "minor" | "out_of_service" };
+export type InspectionInput = { kind: "pre_trip" | "post_trip"; items: InspectionAnswer[]; odometer?: number | null; notes?: string | null };
+export type InspectionResult = { inspection_id: string; defects: number; truck_status: string };
+export type TruckDefectRow = {
+  id: string; inspection_id: string | null; item: string | null; description: string; severity: string;
+  reported_by: string; created_at: string; resolved_at: string | null; resolved_by: string | null; resolution_note: string | null;
+};
+export type MaintenanceRow = {
+  id: string; performed_on: string; work: string; odometer: number | null; vendor: string | null; cost_minor: number | null;
+  notes: string | null; next_due_on: string | null; next_due_odometer: number | null; recorded_by: string; created_at: string;
+};
+export type MaintenanceInput = {
+  performed_on: string; work: string; odometer?: number | null; vendor?: string | null; cost_minor?: number | null;
+  notes?: string | null; next_due_on?: string | null; next_due_odometer?: number | null;
+};
+export type TruckDocumentRow = {
+  id: string; kind: string; reference: string; label: string | null; expires_on: string; current: boolean; recorded_by: string; created_at: string;
+};
+export type TruckDocumentInput = { kind: "insurance" | "registration" | "other"; reference: string; expires_on: string; label?: string | null };
+export type InspectionRow = {
+  id: string; kind: string; odometer: number | null; items: InspectionAnswer[]; notes: string | null; inspected_by: string; created_at: string;
+};
+export type TruckUpkeep = {
+  truck: Truck; inspections: InspectionRow[]; defects: TruckDefectRow[]; maintenance: MaintenanceRow[]; documents: TruckDocumentRow[];
+};
+export type FleetReminder = {
+  kind: string; subject: string; truck_id: string | null; driver_id: string | null; detail: string; due_on: string | null; overdue: boolean;
 };
 export type DriverInput = {
   membership_id: string; license_class: string | null; license_expires_on: string | null;
@@ -252,6 +286,21 @@ export const api = {
   previewInvite: (token: string, preAuth: string) => preAuthPost<InvitePreview>("/invites/preview", { token }, preAuth),
   acceptInvite: (token: string, password: string, displayName: string | null, preAuth: string) =>
     preAuthPost<{ email: string; company_id: string }>("/invites/accept", { token, password, display_name: displayName }, preAuth),
+  inspectionSetup: (companyId: string) =>
+    request<{ checklist: ChecklistItem[]; trucks: InspectableTruck[] }>(`/companies/${companyId}/trucks/for-inspection`),
+  submitInspection: (companyId: string, csrf: string, truckId: string, body: InspectionInput) =>
+    request<InspectionResult>(`/companies/${companyId}/trucks/${truckId}/inspections`, { method: "POST", body, csrf }),
+  reportDefect: (companyId: string, csrf: string, truckId: string, body: { description: string; severity: "minor" | "out_of_service" }) =>
+    request<{ id: string; truck_status: string }>(`/companies/${companyId}/trucks/${truckId}/defects`, { method: "POST", body, csrf }),
+  resolveDefect: (companyId: string, csrf: string, defectId: string, note: string) =>
+    request<{ defect_id: string; resolved_at: string }>(`/companies/${companyId}/defects/${defectId}/resolve`, { method: "POST", body: { note }, csrf }),
+  truckUpkeep: (companyId: string, truckId: string) => request<TruckUpkeep>(`/companies/${companyId}/trucks/${truckId}/upkeep`),
+  recordMaintenance: (companyId: string, csrf: string, truckId: string, body: MaintenanceInput) =>
+    request<{ id: string }>(`/companies/${companyId}/trucks/${truckId}/maintenance`, { method: "POST", body, csrf }),
+  recordTruckDocument: (companyId: string, csrf: string, truckId: string, body: TruckDocumentInput) =>
+    request<{ id: string }>(`/companies/${companyId}/trucks/${truckId}/documents`, { method: "POST", body, csrf }),
+  fleetReminders: (companyId: string, withinDays = 30) =>
+    request<FleetReminder[]>(`/companies/${companyId}/fleet/reminders?within_days=${withinDays}`),
   createTruck: (companyId: string, csrf: string, body: TruckInput) =>
     request<Truck>(`/companies/${companyId}/trucks`, { method: "POST", body, csrf }),
   setTruckStatus: (companyId: string, csrf: string, truckId: string, status: string, reason: string) =>

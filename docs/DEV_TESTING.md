@@ -105,12 +105,23 @@ Note what works, what's confusing and what breaks, with the time and the screen.
     role, then suspend them with a reason and check that their next click is refused; reactivate them.
     Try suspending a driver who still has an assigned job: it should ask you to reassign first.
 
+16. **Truck inspection:** on the driver view, tap *Inspect a truck*, pick a unit and answer every item. Mark
+    one item *Problem* and tick *Unsafe to drive*: the truck should drop out of service. Back on *Drivers & fleet*,
+    try *Return to service*: it should refuse until you open the unit's records and *Mark fixed*.
+
+17. **Truck records:** on *Drivers & fleet*, open a unit's records and add an insurance policy that expires
+    within a month and a service with a next due date in the past. Both should show under *Coming due*, the
+    service as overdue.
+
+18. **Truck VIN:** add a truck with a VIN whose last digit is changed. It should refuse, then let you save
+    it as typed once you tick the confirmation box.
+
 The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
 set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
 
 Known gaps at the time of writing (being built next, see issue #83):
-pickup and drop-off pins on the map (address lookup isn't connected), truck inspections and maintenance, and the
-impound and Florida compliance workflows.
+pickup and drop-off pins on the map (address lookup isn't connected), and the impound and Florida compliance
+workflows.
 
 ## Resetting
 

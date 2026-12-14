@@ -177,6 +177,7 @@ class TruckIn(In):
     max_tow_weight_lbs: int | None = None
     plate: str | None = None
     vin: str | None = None
+    allow_unverified_vin: bool = False
 
 
 class TruckStatusIn(In):

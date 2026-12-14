@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.authz import require_permission
+from app.dispatch_validation import InvalidValue, normalize_vin, vin_check_digit_ok
 from app.errors import NotFound
 from app.fleet_models import (
     Driver,
@@ -66,6 +67,22 @@ def _enum(value: str, kind: type, field: str) -> str:
 # ------------------------------------------------------------------ trucks
 
 
+def _truck_vin(raw: str | None, allow_unverified: bool) -> str | None:
+    """Same VIN rule as a job's vehicle: shape always, check digit unless confirmed."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        vin = normalize_vin(raw)
+    except InvalidValue as exc:
+        raise FleetError(str(exc)) from exc
+    if not vin_check_digit_ok(vin) and not allow_unverified:
+        raise FleetError(
+            "The VIN's check digit doesn't match. Re-check the VIN, or confirm it as "
+            "recorded (some non-North American VINs have no check digit)."
+        )
+    return vin
+
+
 def create_truck(
     db: Session,
     actor: TenantContext,
@@ -80,8 +97,10 @@ def create_truck(
     max_tow_weight_lbs: int | None = None,
     plate: str | None = None,
     vin: str | None = None,
+    allow_unverified_vin: bool = False,
 ) -> Truck:
     require_permission(db, actor, FLEET_MANAGE)
+    vin = _truck_vin(vin, allow_unverified_vin)
     unit = unit_number.strip()
     if not unit:
         raise FleetError("Unit number is required.")
@@ -98,7 +117,7 @@ def create_truck(
         low_clearance_capable=low_clearance_capable,
         max_tow_weight_lbs=max_tow_weight_lbs,
         plate=plate.strip().upper() if plate else None,
-        vin=vin.strip().upper() if vin else None,
+        vin=vin,
     )
     try:
         with db.begin_nested():
@@ -124,8 +143,20 @@ def set_truck_status(
     require_permission(db, actor, FLEET_MANAGE)
     if not reason.strip():
         raise FleetError("A reason is required to change truck status.")
-    truck = _company_truck(db, actor, truck_id)
     new_status = _enum(status, TruckStatus, "truck status")
+    truck = db.scalar(scope_to_company(
+        select(Truck).where(Truck.id == truck_id).with_for_update(), Truck, actor))
+    if truck is None:
+        raise FleetNotFound("Truck not found in this company.")
+    if new_status == TruckStatus.IN_SERVICE.value and truck.status != new_status:
+        from app.fleet_upkeep import open_out_of_service_defects  # noqa: PLC0415 (cycle)
+
+        open_count = open_out_of_service_defects(db, actor.company_id, truck.id)
+        if open_count:
+            raise FleetError(
+                f"This truck has {open_count} unresolved out-of-service defect(s). "
+                "Resolve them before returning it to service."
+            )
     if truck.status != new_status:
         old = truck.status
         truck.status = new_status
