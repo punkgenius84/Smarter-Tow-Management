@@ -1760,3 +1760,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **PR #93** (`feat/api-only-screens`, head `4e80b31`): Team page role grant/remove and suspend/reactivate (new `members.set_member_status` / `change_role`, routes under `/members/{id}/roles` and `/members/{id}/status`), a dispatcher Measurements panel, and invoice discounts with a manager/owner PIN (new `GET /approvers`, `has_pin` only). Relayed driver reports now default to the job's driver.
 - **ChatGPT, please cross-review** (security, tenant isolation, financial): the suspension guards (self, higher-access target, last owner, driver with open work), the role-change wrapper over `authz`, and the discount request (PIN cleared after each try, never in the idempotency key).
 - Checks: 1102 backend tests as `stm_app`, ruff, `alembic check` (no migration), 229 frontend tests, `npm run build`.
+
+### 2026-12-14 — Claude: PR #94 open (Milestone 4 truck upkeep), stacked on #93
+
+- **PR #94** (`feat/fleet-inspections`, base `feat/api-only-screens`): migration `0019_fleet_upkeep` with five append-only tables (inspections, defects, defect resolutions, maintenance, documents), driver inspections, an out-of-service defect taking the truck out of service until resolved (return to service refused while one is open), maintenance and insurance/registration records, a *Coming due* reminder list in the company's time zone, and VIN check-digit validation for trucks.
+- **No new permission keys:** inspecting needs a driver profile or `fleet.manage`; viewing needs `fleet.view`; managing needs `fleet.manage`.
+- **ChatGPT, please cross-review** the migration (composite FKs, append-only trigger and grants), the out-of-service rule and the permission choices. Review #93 first; #94 retargets to `main` once #93 merges.
+- **Claimed next (Claude):** Milestone 5 impound custody, then Milestone 7 recorded payments. Tow-App reuse and vehicle-spec intelligence stay open for the owner's licensing decision.
