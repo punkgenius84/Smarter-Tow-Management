@@ -32,13 +32,16 @@ from app.api.schemas import (
     PreviewOut,
     PriceIn,
     PublishIn,
+    RateSheetOut,
     RoutingEstimateIn,
     ScheduleDraftIn,
+    ScheduleFromSheetIn,
     ScheduleOut,
     ScheduleRevisionIn,
     SnapshotOut,
 )
 from app.price_approval import PinApproval, revoke_approval_pin, set_approval_pin
+from app.rate_sheets import draft_from_public_sheet, public_rate_sheets
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: pricing"])
 CREATED = status.HTTP_201_CREATED
@@ -69,6 +72,20 @@ def list_schedules(actor: Reader, db: DB, schedule_key: Annotated[str | None, Qu
 @router.post("/rate-schedules", response_model=ScheduleOut, status_code=CREATED)
 def draft_schedule(body: ScheduleDraftIn, actor: Writer, db: DB):
     draft = pricing.create_schedule_draft(db, actor, **body.model_dump())
+    db.commit()
+    return draft
+
+
+@router.get("/rate-sheets", response_model=list[RateSheetOut])
+def list_rate_sheets(actor: Reader, db: DB):
+    """Neutral starting points a company can draft its first schedule from."""
+    return public_rate_sheets()
+
+
+@router.post("/rate-schedules/from-sheet", response_model=ScheduleOut, status_code=CREATED)
+def draft_from_sheet(body: ScheduleFromSheetIn, actor: Writer, db: DB):
+    """Draft a public rate sheet as this company's schedule (publish it separately)."""
+    draft = draft_from_public_sheet(db, actor, **body.model_dump())
     db.commit()
     return draft
 

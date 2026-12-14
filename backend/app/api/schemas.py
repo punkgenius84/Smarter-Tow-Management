@@ -208,6 +208,16 @@ class DriverIn(In):
     can_operate_heavy: bool = False
 
 
+class MemberOut(Out):
+    membership_id: UUID
+    user_id: UUID
+    display_name: str
+    email: str
+    status: str
+    roles: list[str]
+    driver_id: UUID | None
+
+
 class DutyIn(In):
     status: str
 
@@ -309,6 +319,19 @@ class ScheduleDraftIn(In):
     effective_from: datetime
     rules: list[dict[str, Any]]
     time_windows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ScheduleFromSheetIn(In):
+    name: str
+    effective_from: datetime
+
+
+class RateSheetOut(Out):
+    name: str
+    title: str
+    schedule_key: str
+    service_types: list[str]
+    notes: str
 
 
 class ScheduleRevisionIn(In):

@@ -65,6 +65,8 @@ All routes below sit under `/api/v1/companies/{company_id}`.
 - **Fleet:** `GET/POST /trucks`, `POST /trucks/{id}/status`, `GET/POST /drivers`, `POST /drivers/{id}/duty`, `GET/PUT /drivers/{id}/queue`, `GET /me/jobs`
 - **Assignment:** `GET /jobs/{id}/trucks/{truck_id}/suitability`, `POST /jobs/{id}/assignment`, `.../assignment/unassign`, `.../assignment/truck`, `POST /assignments/{id}/activate`
 - **Rates:** `GET/POST /rate-schedules`, `POST /rate-schedules/revisions`, `POST /rate-schedules/{version_id}/publish` (PIN approval)
+- **Rate sheets (starting points):** `GET /rate-sheets` lists only sheets marked `"public": true` (neutral examples; a company's own sheet is never listed). `POST /rate-schedules/from-sheet` `{name, effective_from}` drafts one for this company through the normal schedule service (`pricing.schedule.edit_draft`); publish it separately with a PIN.
+- **Team:** `GET /members`: the company's active, invited and suspended members with role keys and `driver_id` (`company.members.view`). Removed members are hidden.
 - **Pricing:** `POST /jobs/{id}/price-preview`, `POST /jobs/{id}/estimates`, `POST /jobs/{id}/quote`, `GET /jobs/{id}/pricing`
 - **Measurements:** `GET /jobs/{id}/measurements`, `POST .../odometer`, `.../odometer/corrections`, `.../routing-estimate`, `.../deadhead`, `.../driver-reports`
 - **Invoice:** `POST /jobs/{id}/invoice` (a discount carries a PIN approval)

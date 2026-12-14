@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { ApiError, type RateRule, type RateSchedule, type ScheduleRevision } from "./api";
+import { ApiError, type RateRule, type RateSchedule, type RateSheet, type ScheduleRevision } from "./api";
 import { basisPointsPercent, decimalMoney, nonNegativeDecimalError, normalizeDecimal } from "./decimal";
 
 const label = (value: string) => value.replaceAll("_", " ");
@@ -93,8 +93,11 @@ function failure(err: unknown, action: string): { text: string; reload: boolean 
  * draft with the signed-in approver's PIN. All loaders are bound to the active company by the
  * caller, which remounts this with `key={companyId}`; the server decides every permission.
  */
-export function RateSchedules({ list, revise, publish, setPin, approverLabel }: {
+export function RateSchedules({ list, revise, publish, setPin, approverLabel, sheets, draftFromSheet }: {
   list: () => Promise<RateSchedule[]>;
+  /** Neutral starting points offered when the company has no schedule yet (optional). */
+  sheets?: () => Promise<RateSheet[]>;
+  draftFromSheet?: (name: string, effectiveFrom: string) => Promise<RateSchedule>;
   revise: (body: ScheduleRevision) => Promise<RateSchedule>;
   publish: (versionId: string, pin: string) => Promise<RateSchedule>;
   setPin: (pin: string, currentPassword: string) => Promise<void>;
@@ -121,6 +124,8 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
   const [newPin, setNewPin] = useState("");
   const [repeatPin, setRepeatPin] = useState("");
   const [password, setPassword] = useState("");
+  // first schedule from a starting sheet
+  const [starters, setStarters] = useState<RateSheet[] | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -135,6 +140,23 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [list, attempt]);
+
+  useEffect(() => {
+    if (loading || loadFailure || rows.length || !sheets) return;
+    let live = true;
+    sheets().then(result => { if (live) setStarters(result); }).catch(() => { if (live) setStarters([]); });
+    return () => { live = false; };
+  }, [loading, loadFailure, rows.length, sheets]);
+
+  function startFromSheet(sheet: RateSheet) {
+    if (!draftFromSheet) return;
+    void run(`create a draft from ${sheet.title}`, async () => {
+      const draft = await draftFromSheet(sheet.name, new Date().toISOString());
+      setSelectedId(draft.id);
+      setAttempt(value => value + 1);
+      setNotice(`Draft created from "${sheet.title}". Review and adjust the prices, then publish it with your PIN.`);
+    });
+  }
 
   const groups = useMemo(() => {
     const byKey = new Map<string, RateSchedule[]>();
@@ -241,7 +263,17 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel }: 
     {actionError && <p className="error" role="alert">{actionError}</p>}
     {loading ? <p className="muted" role="status">Loading rate schedules…</p>
       : loadFailure ? <div><p className="error" role="alert">{loadFailure}</p><button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
-      : !rows.length ? <p className="muted">This company has no rate schedules yet. New schedules are set up by the platform administrator; you can then manage their prices here.</p>
+      : !rows.length ? <div className="empty-state">
+        <p className="muted">This company has no rate schedules yet, so quotes can't be calculated (they fail closed until a schedule is published).</p>
+        {draftFromSheet && starters === null && sheets && <p className="muted" role="status">Loading starting points…</p>}
+        {draftFromSheet && starters && starters.length > 0 && <div className="sheet-starters"><h3>Start from a sample</h3>
+          {starters.map(sheet => <article key={sheet.name} className="panel sheet-starter">
+            <h4>{sheet.title}</h4><p className="muted">Services: {sheet.service_types.map(label).join(", ")}</p>
+            {sheet.notes && <p className="fine-print">{sheet.notes}</p>}
+            <button type="button" className="primary" disabled={busy} onClick={() => startFromSheet(sheet)}>Create a draft from this sample</button>
+          </article>)}</div>}
+        {(!draftFromSheet || (starters && !starters.length)) && <p className="muted">Ask the platform administrator to set up your first schedule.</p>}
+      </div>
       : <div className="schedule-layout">
         <nav className="schedule-versions" aria-label="Schedule versions">
           {groups.map(([key, versions]) => <div key={key}><h3>{key}</h3><ul>

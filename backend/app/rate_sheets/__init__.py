@@ -49,6 +49,37 @@ def load_rate_sheet(name: str) -> dict[str, Any]:
     return sheet
 
 
+def public_rate_sheets() -> list[dict[str, Any]]:
+    """Sheets marked ``"public": true``: neutral starting points any company may draft from.
+
+    A company's own sheet (``big_jays``) is never public: offering it to other companies
+    would disclose that company's prices.
+    """
+    sheets = []
+    for name in available_rate_sheets():
+        sheet = load_rate_sheet(name)
+        if sheet.get("public") is True:
+            sheets.append(
+                {
+                    "name": name,
+                    "title": sheet["title"],
+                    "schedule_key": sheet["schedule_key"],
+                    "service_types": sheet["service_types"],
+                    "notes": sheet.get("notes", ""),
+                }
+            )
+    return sheets
+
+
+def draft_from_public_sheet(
+    db: Session, actor: TenantContext, *, name: str, effective_from: datetime
+) -> RateScheduleVersion:
+    """Draft a public sheet as the actor's company's schedule (published separately)."""
+    if name not in {sheet["name"] for sheet in public_rate_sheets()}:
+        raise JobError(f"Rate sheet {name!r} is not available as a starting point.")
+    return apply_rate_sheet(db, actor, name=name, effective_from=effective_from)
+
+
 def apply_rate_sheet(
     db: Session,
     actor: TenantContext,
