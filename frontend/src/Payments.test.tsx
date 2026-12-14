@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Job, type JobPayments, type PaymentEntry } from "./api";
-import { JobPaymentsPanel, ReceivablesPage, validAmount, type PaymentsApi } from "./Payments";
+import { JobPaymentsPanel, newKey, ReceivablesPage, validAmount, type PaymentsApi } from "./Payments";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 const job: Job = {
@@ -38,6 +38,12 @@ describe("validAmount", () => {
     expect(validAmount("50")).toBe(true);
     expect(validAmount("50.25")).toBe(true);
     for (const bad of ["", "0", "0.00", "-5", "5.123", "1e3", "$5", "abc"]) expect(validAmount(bad)).toBe(false);
+  });
+});
+
+describe("newKey", () => {
+  it("never contains digits, so it can't look like a card number", () => {
+    for (let i = 0; i < 200; i++) expect(newKey("payment")).toMatch(/^payment-[a-z]{24}$/);
   });
 });
 

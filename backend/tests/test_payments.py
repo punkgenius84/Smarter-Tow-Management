@@ -97,12 +97,32 @@ def test_needs_an_issued_invoice(db, shop, tow_schedule) -> None:
 
 @pytest.mark.parametrize(("amount", "message"), [
     ("0", "more than zero"), ("-5", "more than zero"), ("12.345", "2 decimal places"),
-    ("ten", "dollar amount"), ("NaN", "more than zero"), ("99999999999", "too large"),
+    ("ten", "dollar amount"), ("NaN", "dollar amount"), ("99999999999", "too large"),
+    ("1e2", "dollar amount"), ("+5", "dollar amount"), ("1,000", "dollar amount"),
+    ("00000000000000000000005.00", "5.00 ok"), ("9" * 40, "too large"),
+    ("10000000.01", "too large"),
 ])
 def test_amount_validation(db, shop, tow_schedule, amount, message) -> None:
     job = invoiced(db, shop)
+    if message.endswith(" ok"):
+        assert pay(db, shop.billing, job, amount).amount_minor == 500
+        return
     with pytest.raises(PaymentError, match=message):
         pay(db, shop.billing, job, amount)
+
+
+@pytest.mark.parametrize(
+    "amount", ["1e999999", "1e999999999", "9E+999999999", "1e-999999999", "Infinity"]
+)
+def test_huge_exponents_are_refused_before_any_arithmetic(db, shop, tow_schedule, amount) -> None:
+    import time
+
+    job = invoiced(db, shop)
+    started = time.monotonic()
+    with pytest.raises(PaymentError, match="dollar amount"):
+        pay(db, shop.billing, job, amount)
+    assert time.monotonic() - started < 1.0
+    assert db.scalar(select(InvoicePayment).where(InvoicePayment.job_id == job.id)) is None
 
 
 def test_amount_must_be_text(db, shop, tow_schedule) -> None:
@@ -134,6 +154,31 @@ def test_card_numbers_are_refused(db, shop, tow_schedule, value) -> None:
         with pytest.raises(PaymentError, match="card number"):
             pay(db, shop.billing, job, "10.00", **{field: value})
     assert db.scalar(select(InvoicePayment).where(InvoicePayment.job_id == job.id)) is None
+
+
+CARD_KEY = "4111111111111111"  # passes the shared 8–80 character key rule on its own
+
+
+def test_card_number_idempotency_keys_are_refused(db, shop, tow_schedule) -> None:
+    from app.jobs import _checked_key
+
+    assert _checked_key(CARD_KEY) == CARD_KEY
+    job = invoiced(db, shop)
+    for bad in (CARD_KEY, "pay-4111-1111-1111-1111"):
+        with pytest.raises(PaymentError, match="idempotency_key looks like a card number"):
+            pay(db, shop.billing, job, "10.00", idempotency_key=bad)
+        with pytest.raises(PaymentError, match="idempotency_key looks like a card number"):
+            refund(db, shop.owner, job, "1.00", idempotency_key=bad)
+    assert db.scalar(select(InvoicePayment).where(InvoicePayment.job_id == job.id)) is None
+    entry = pay(db, shop.billing, job, "10.00")
+    with pytest.raises(PaymentError, match="idempotency_key looks like a card number"):
+        void_entry(db, shop.owner, entry_id=entry.id, reason="Wrong job", idempotency_key=CARD_KEY)
+    rows = db.scalars(select(InvoicePayment).where(InvoicePayment.job_id == job.id)).all()
+    assert [r.kind for r in rows] == ["payment"]
+    stored = db.scalar(text(
+        "select count(*) from invoice_payments where idempotency_key ~ '[0-9]{12}'"
+    ))
+    assert stored == 0
 
 
 def test_short_references_are_fine(db, shop, tow_schedule) -> None:
@@ -335,6 +380,28 @@ def test_http_record_refund_void_and_receivables(http, db, shop, tow_schedule) -
     assert owner.post(f"/jobs/{job.id}/refunds", {
         "amount": "1.00", "method": "cash", "note": "x", "idempotency_key": "http-refund-01",
     }).status_code == 409
+
+    count_sql = text("select count(*) from invoice_payments where job_id = :j")
+    count = db.scalar(count_sql, {"j": job.id})
+    for path, body in (
+        (f"/jobs/{job.id}/payments",
+         {"amount": "5.00", "method": "cash", "idempotency_key": CARD_KEY}),
+        (f"/jobs/{job.id}/refunds",
+         {"amount": "1.00", "method": "cash", "note": "x", "idempotency_key": CARD_KEY}),
+        (f"/payments/{entry_id}/void", {"reason": "Again", "idempotency_key": CARD_KEY}),
+    ):
+        refused = owner.post(path, body)
+        assert refused.status_code == 422, refused.text
+        assert "card number" in refused.text and CARD_KEY not in refused.text
+    huge = owner.post(f"/jobs/{job.id}/payments", {
+        "amount": "1e999999999", "method": "cash", "idempotency_key": "http-pay-huge-1",
+    })
+    assert huge.status_code == 422, huge.text
+    too_long = owner.post(f"/jobs/{job.id}/payments", {
+        "amount": "1" * 33, "method": "cash", "idempotency_key": "http-pay-long-1",
+    })
+    assert too_long.status_code == 422
+    assert db.scalar(count_sql, {"j": job.id}) == count
 
     driver = sign_in(db, shop.driver_ctx[0])
     assert driver.get(f"/jobs/{job.id}/payments").status_code == 403

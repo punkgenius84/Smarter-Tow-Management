@@ -21,11 +21,12 @@ const day = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString();
 // 13–19 digits, maybe split by spaces or dashes: looks like a card number.
 const CARD_NUMBER = /(?:\d[ -]?){12,18}\d/;
 
-function newKey(kind: string): string {
-  const random = typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `${kind}-${random}`;
+/** Letters only: the server refuses keys with card-number-like runs of digits. */
+export function newKey(kind: string): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== "undefined" && "getRandomValues" in crypto) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return `${kind}-${Array.from(bytes, b => String.fromCharCode(97 + (b % 26))).join("")}`;
 }
 
 function problem(err: unknown, fallback: string): string {

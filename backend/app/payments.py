@@ -59,6 +59,9 @@ PAYMENTS_ADJUST = "payments.adjust"
 RECEIVABLES_VIEW = "receivables.view"
 
 MAX_AMOUNT_MINOR = 10_000_000_00  # $10 million: a sanity ceiling, not a business rule
+MAX_AMOUNT_TEXT = 32
+_AMOUNT = re.compile(r"(?P<dollars>\d+)(?:\.\d{1,2})?")
+_AMOUNT_TOO_PRECISE = re.compile(r"\d+\.\d{3,}")
 AGING_BUCKETS = ("0_30", "31_60", "61_90", "over_90")
 # 13–19 digits, optionally split by spaces or dashes: the shape of a payment card number.
 _CARD_NUMBER = re.compile(r"(?:\d[ -]?){12,18}\d")
@@ -104,22 +107,46 @@ def _no_card_number(value: str | None, field: str) -> None:
         )
 
 
+def _checked_payment_key(value: Any) -> str:
+    """The shared key rule, plus no card numbers: the key is stored on the ledger row."""
+    key = _checked_key(value)
+    if _CARD_NUMBER.search(key):
+        raise PaymentError(
+            "idempotency_key looks like a card number. Use a random key without long runs "
+            "of digits."
+        )
+    return key
+
+
 def _amount_minor(value: Any) -> int:
-    """'125.50' or '125' (dollars, at most 2 decimal places) to cents."""
+    """'125.50' or '125' (dollars, at most 2 decimal places) to cents.
+
+    The text must be plain digits (no sign, exponent or separators) and is bounded before
+    any arithmetic, so no input can make Python build a huge number.
+    """
     if not isinstance(value, str):
         raise PaymentError("amount must be a dollar amount as text, such as \"125.50\".")
-    try:
-        amount = Decimal(value.strip())
-    except InvalidOperation as exc:
-        raise PaymentError("amount must be a dollar amount such as 125.50.") from exc
-    if not amount.is_finite() or amount <= 0:
-        raise PaymentError("amount must be more than zero.")
-    if amount.as_tuple().exponent < -2:  # type: ignore[operator]
-        raise PaymentError("amount can have at most 2 decimal places.")
-    minor = int(amount * 100)
-    if minor > MAX_AMOUNT_MINOR:
+    text_value = value.strip()
+    if len(text_value) > MAX_AMOUNT_TEXT:
         raise PaymentError("amount is too large.")
-    return minor
+    if text_value.startswith("-"):
+        raise PaymentError("amount must be more than zero.")
+    match = _AMOUNT.fullmatch(text_value)
+    if match is None:
+        if _AMOUNT_TOO_PRECISE.fullmatch(text_value):
+            raise PaymentError("amount can have at most 2 decimal places.")
+        raise PaymentError("amount must be a dollar amount such as 125.50.")
+    if len(match.group("dollars").lstrip("0")) > 8:
+        raise PaymentError("amount is too large.")
+    try:
+        amount = Decimal(text_value)
+    except InvalidOperation as exc:  # pragma: no cover - the pattern already rules this out
+        raise PaymentError("amount must be a dollar amount such as 125.50.") from exc
+    if amount <= 0:
+        raise PaymentError("amount must be more than zero.")
+    if amount > Decimal(MAX_AMOUNT_MINOR) / 100:
+        raise PaymentError("amount is too large.")
+    return int(amount * 100)
 
 
 def _method(value: Any) -> str:
@@ -261,7 +288,7 @@ def _money_in_or_out(
     note: Any = None,
     idempotency_key: Any,
 ) -> InvoicePayment:
-    key = _checked_key(idempotency_key)
+    key = _checked_payment_key(idempotency_key)
     amount_minor = _amount_minor(amount)
     method_value = _method(method)
     reference_value = _text(reference, "reference", max_len=80)
@@ -332,7 +359,7 @@ def void_entry(
 ) -> InvoicePayment:
     """Cancel one payment or refund recorded by mistake. The original row stays."""
     require_permission(db, actor, PAYMENTS_ADJUST)
-    key = _checked_key(idempotency_key)
+    key = _checked_payment_key(idempotency_key)
     reason_value = _text(reason, "reason", max_len=1000, required=True)
     _no_card_number(reason_value, "reason")
     try:

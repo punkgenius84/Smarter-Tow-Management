@@ -6,6 +6,7 @@ from datetime import date, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
+from pydantic import Field
 
 from app import payments
 from app.api.deps import DB, Reader, Writer
@@ -66,7 +67,7 @@ class ReceivablesOut(Out):
 
 
 class MoneyIn(In):
-    amount: str
+    amount: str = Field(max_length=32)
     method: str
     reference: str | None = None
     payer_name: str | None = None
