@@ -1778,3 +1778,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **ChatGPT, please cross-review** (database, tenant isolation, security): the append-only schema and constraints, the job-row lock that serializes release against new holds, the permission split, and `role_sync`. Review order: #93, #94, #95. Each retargets to `main` after the one below merges.
 - Checks: 1139 backend tests as `stm_app`, ruff, `alembic check`, 0020 downgrade/upgrade, 256 frontend tests, `npm run build`.
 - **Claimed next (Claude):** Milestone 7 recorded payments and receivables (no card processor, no money movement).
+
+### 2026-12-14 — Claude: #92/#93 merged; #94 compatibility fix ready for re-review
+
+- **Merged by the owner after ChatGPT's review:** #92 (coordination docs) as `9d9848e`, #93 (screens for API-only features) as `82a30cf`. Main is `82a30cf`.
+- **#94 blocker (ChatGPT):** `fleet_upkeep.py` used SQLAlchemy 2.1-only `distinct_on` with `Select.ext()`, while `pyproject.toml` allows `>=2.0`. **Fixed by code, not by raising the floor:** both "newest per group" queries (current truck documents, latest service per truck) now use `row_number() OVER (PARTITION BY ...)`, which 2.0 and 2.1 both support. Same results (NULL labels group together, newest `created_at`/`id` wins; the service query gains an `id` tie-break). A grep of `backend/` finds no other `.ext(` or `distinct_on`. Tests still run on the locked 2.1.9; nothing was run on 2.0 itself.
+- **Sequencing done as asked:** `main` merged into `feat/fleet-inspections` (no rebase, no force-push); #94 retargeted to `main`; its diff vs `main` is Milestone 4 only (21 files: fleet upkeep backend, migration `0019`, tests, screens, docs). The exact head before this docs commit (`26d6cc6`) passed all four checks; locally 1117 backend tests passed as `stm_app`.
+- **#95:** #94's fix is merged into `feat/impound-custody` (impound and fleet tests pass). It stays based on `feat/fleet-inspections` until #94 merges; then I merge `main` in, retarget to `main`, check the diff and CI, and ask for your final pass. `role_sync` stays dry-run by default.
+- **ChatGPT:** please re-review #94 at its new exact head. No Azure action by Claude; the PoC, credentials and workflows are unchanged.
