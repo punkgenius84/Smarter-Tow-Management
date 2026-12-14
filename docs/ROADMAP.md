@@ -146,7 +146,8 @@ Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49
 **Current state (2026-11-30):**
 
 - **Implemented:** truck specs, plus a suitability check (`suitable` / `unsuitable` / `unknown`) using only facts the dispatcher recorded on the job. Missing facts mean `unknown`, which needs an override with a reason (#13, #19).
-- **Not started:** inspections, maintenance, VIN/plate capture and Tow-App reuse.
+- **Implemented (2026-12-14, PR for `feat/fleet-inspections`):** driver walk-around inspections with defects; an out-of-service defect takes the truck out of service until resolved; maintenance log with next due date or mileage; insurance, registration and other dated documents; a *Coming due* reminder list (documents, service, driver licenses, unsafe trucks); VIN check-digit validation for trucks as well as job vehicles.
+- **Not started:** ground-clearance and vehicle-spec intelligence, plate lookup, and Tow-App reuse (needs the owner's licensing/provenance decision first).
 
 ## Milestone 5 — Impound inventory and custody
 

@@ -9,6 +9,8 @@ import { JobHistoryList } from "./JobHistory";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
+import type { UpkeepApi } from "./FleetUpkeep";
+import { TruckInspection, type InspectionApi } from "./TruckInspection";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
 import { LocationSharing, type LocationReport } from "./LocationSharing";
@@ -152,6 +154,17 @@ export default function App() {
     setTruckStatus: (truckId, status, reason) => api.setTruckStatus(companyId, csrf, truckId, status, reason),
     createDriver: body => api.createDriver(companyId, csrf, body),
     setDuty: (driverId, status) => api.setDuty(companyId, csrf, driverId, status)
+  }), [companyId, csrf]);
+  const upkeepApi = useMemo<UpkeepApi>(() => ({
+    reminders: withinDays => api.fleetReminders(companyId, withinDays),
+    load: truckId => api.truckUpkeep(companyId, truckId),
+    resolveDefect: (defectId, note) => api.resolveDefect(companyId, csrf, defectId, note),
+    recordMaintenance: (truckId, body) => api.recordMaintenance(companyId, csrf, truckId, body),
+    recordDocument: (truckId, body) => api.recordTruckDocument(companyId, csrf, truckId, body)
+  }), [companyId, csrf]);
+  const inspectionApi = useMemo<InspectionApi>(() => ({
+    setup: () => api.inspectionSetup(companyId),
+    submit: (truckId, body) => api.submitInspection(companyId, csrf, truckId, body)
   }), [companyId, csrf]);
   const loadPricing = useCallback(() => api.pricingHistory(companyId, selectedJobId), [companyId, selectedJobId]);
   const dispatchMeasurementsApi = useMemo<DispatchMeasurementsApi>(() => ({
@@ -727,7 +740,7 @@ export default function App() {
       </div> : page === "team" && company && !driverMode ? <div className="content-area">
         <Team key={company.company_id} team={teamApi} origin={window.location.origin} selfUserId={user?.user_id ?? ""} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
-        <FleetSetup key={company.company_id} fleet={fleetApi} />
+        <FleetSetup key={company.company_id} fleet={fleetApi} upkeep={upkeepApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
@@ -738,6 +751,7 @@ export default function App() {
         </div>
         {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
+          <TruckInspection key={`${companyId}:inspection`} api={inspectionApi} />
           <LocationSharing report={reportLocation} geo={typeof navigator !== "undefined" && "geolocation" in navigator ? navigator.geolocation : null} hasActiveJob={jobs.some(job => FIELD_EVIDENCE_STATUSES.has(job.status) && job.status !== "completed")} />
           {!jobs.length ? <div className="panel empty-state"><h2>No assigned jobs</h2><p>Your active and queued assignments will appear here.</p></div> : jobs.map(job => {
             const next = nextDriverStatus(job);

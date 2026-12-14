@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { ApiError, type Driver, type DriverInput, type Member, type Truck, type TruckInput } from "./api";
+import { FleetReminders, TruckUpkeepPanel, type UpkeepApi } from "./FleetUpkeep";
 
 const label = (value: string) => value.replaceAll("_", " ");
 const TRUCK_CLASSES = ["light", "medium", "heavy"] as const;
@@ -18,7 +19,7 @@ export type FleetApi = {
 
 const emptyTruck = {
   unit_number: "", truck_class: "light", body_type: "rollback", has_winch: false, has_dollies: false,
-  has_go_jacks: false, low_clearance_capable: false, max_tow_weight_lbs: "", plate: "", vin: ""
+  has_go_jacks: false, low_clearance_capable: false, max_tow_weight_lbs: "", plate: "", vin: "", allow_unverified_vin: false
 };
 
 function message(err: unknown, fallback: string): string {
@@ -42,7 +43,7 @@ export function parseWeight(value: string): { value: number | null; error: strin
  * and put drivers on or off duty. Loaders are bound to the company by the caller (remounted
  * with `key={companyId}`); the server enforces every permission and tenant boundary.
  */
-export function FleetSetup({ fleet }: { fleet: FleetApi }) {
+export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: UpkeepApi }) {
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [members, setMembers] = useState<Member[] | null>(null);
@@ -59,6 +60,8 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
   const [licenseClass, setLicenseClass] = useState("");
   const [licenseExpires, setLicenseExpires] = useState("");
   const [classes, setClasses] = useState({ light: true, medium: false, heavy: false });
+  const [recordsFor, setRecordsFor] = useState("");
+  const [vinCheckFailed, setVinCheckFailed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true); setLoadError("");
@@ -74,11 +77,11 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function run(work: () => Promise<string>, fallback: string) {
+  async function run(work: () => Promise<string>, fallback: string, onError?: (err: unknown) => void) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try { setNotice(await work()); }
-    catch (err) { setError(message(err, fallback)); }
+    catch (err) { setError(message(err, fallback)); onError?.(err); }
     finally { setBusy(false); }
   }
 
@@ -92,12 +95,15 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
         unit_number: truck.unit_number.trim(), truck_class: truck.truck_class, body_type: truck.body_type,
         has_winch: truck.has_winch, has_dollies: truck.has_dollies, has_go_jacks: truck.has_go_jacks,
         low_clearance_capable: truck.low_clearance_capable, max_tow_weight_lbs: weight.value,
-        plate: truck.plate.trim() || null, vin: truck.vin.trim() || null
+        plate: truck.plate.trim() || null, vin: truck.vin.trim() || null,
+        ...(truck.allow_unverified_vin ? { allow_unverified_vin: true } : {})
       });
       setTrucks(current => [...current, created].sort((a, b) => a.unit_number.localeCompare(b.unit_number)));
-      setTruck(emptyTruck); setTruckOpen(false);
+      setTruck(emptyTruck); setTruckOpen(false); setVinCheckFailed(false);
       return `Truck ${created.unit_number} added.`;
-    }, "The truck could not be added.");
+    }, "The truck could not be added.", err => {
+      if (err instanceof ApiError && err.status === 422 && /check digit/i.test(err.message)) setVinCheckFailed(true);
+    });
   }
 
   function toggleTruck(item: Truck) {
@@ -146,6 +152,8 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
     {notice && <p className="success-note" role="status">{notice}</p>}
     {error && <p className="error" role="alert">{error}</p>}
 
+    {upkeep && <FleetReminders load={upkeep.reminders} />}
+
     <section className="panel">
       <div className="section-title"><div><p className="eyebrow">FLEET</p><h2>Trucks</h2></div>
         <button type="button" className="secondary" onClick={() => { setTruckOpen(open => !open); setError(""); }}>{truckOpen ? "Cancel" : "+ Add truck"}</button></div>
@@ -155,7 +163,8 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
         <label>Body<select value={truck.body_type} onChange={event => setTruck({ ...truck, body_type: event.target.value })}>{BODY_TYPES.map(item => <option key={item} value={item}>{label(item)}</option>)}</select></label>
         <label>Max tow weight (lbs, optional)<input inputMode="numeric" value={truck.max_tow_weight_lbs} onChange={event => setTruck({ ...truck, max_tow_weight_lbs: event.target.value })} /></label>
         <label>Plate (optional)<input value={truck.plate} maxLength={12} onChange={event => setTruck({ ...truck, plate: event.target.value })} /></label>
-        <label>VIN (optional)<input value={truck.vin} maxLength={17} onChange={event => setTruck({ ...truck, vin: event.target.value })} /></label>
+        <label>VIN (optional)<input value={truck.vin} maxLength={20} onChange={event => { setTruck({ ...truck, vin: event.target.value, allow_unverified_vin: false }); setVinCheckFailed(false); }} /></label>
+        {vinCheckFailed && <label className="check-row span-two"><input type="checkbox" checked={truck.allow_unverified_vin} onChange={event => setTruck({ ...truck, allow_unverified_vin: event.target.checked })} /> I checked this VIN against the truck's title or door sticker; save it as typed</label>}
         <fieldset className="check-group"><legend>Equipment</legend>
           {(["has_winch", "has_dollies", "has_go_jacks", "low_clearance_capable"] as const).map(key => <label key={key} className="check-row">
             <input type="checkbox" checked={truck[key]} onChange={event => setTruck({ ...truck, [key]: event.target.checked })} /> {label(key.replace("has_", ""))}</label>)}
@@ -163,14 +172,16 @@ export function FleetSetup({ fleet }: { fleet: FleetApi }) {
         <button className="primary" disabled={busy}>{busy ? "Saving…" : "Add truck"}</button>
       </form>}
       {!trucks.length ? <p className="muted">No trucks yet. Add your first unit to start assigning jobs.</p>
-        : <table className="data-table"><thead><tr><th>Unit</th><th>Class</th><th>Body</th><th>Equipment</th><th>Status</th><th>Change status</th></tr></thead>
+        : <table className="data-table"><thead><tr><th>Unit</th><th>Class</th><th>Body</th><th>Equipment</th><th>Status</th><th>Change status</th>{upkeep && <th>Records</th>}</tr></thead>
           <tbody>{trucks.map(item => <tr key={item.id}>
             <td>{item.unit_number}</td><td>{item.truck_class}</td><td>{label(item.body_type)}</td>
             <td>{[item.has_winch && "winch", item.has_dollies && "dollies", item.has_go_jacks && "go-jacks", item.low_clearance_capable && "low clearance"].filter(Boolean).join(", ") || "—"}</td>
             <td><span className={`status-chip truck-${item.status}`}>{label(item.status)}</span></td>
             <td className="inline-action"><input aria-label={`Reason for unit ${item.unit_number}`} placeholder="Reason" value={statusReason[item.id] ?? ""} onChange={event => setStatusReason(current => ({ ...current, [item.id]: event.target.value }))} />
               <button type="button" className="quiet-button" disabled={busy} onClick={() => toggleTruck(item)}>{item.status === "in_service" ? "Take out of service" : "Return to service"}</button></td>
+            {upkeep && <td><button type="button" className="quiet-button" aria-expanded={recordsFor === item.id} onClick={() => setRecordsFor(recordsFor === item.id ? "" : item.id)}>{recordsFor === item.id ? "Close" : `Unit ${item.unit_number} records`}</button></td>}
           </tr>)}</tbody></table>}
+      {upkeep && recordsFor && <TruckUpkeepPanel key={recordsFor} truckId={recordsFor} api={upkeep} onChanged={() => { void fleet.trucks().then(setTrucks).catch(() => undefined); }} />}
     </section>
 
     <section className="panel">
