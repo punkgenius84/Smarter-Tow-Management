@@ -18,6 +18,7 @@ from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
     AcceptIn,
     ApprovalIn,
+    ApproverOut,
     DeadheadIn,
     DriverReportIn,
     EstimateIn,
@@ -40,7 +41,12 @@ from app.api.schemas import (
     ScheduleRevisionIn,
     SnapshotOut,
 )
-from app.price_approval import PinApproval, revoke_approval_pin, set_approval_pin
+from app.price_approval import (
+    PinApproval,
+    list_approvers,
+    revoke_approval_pin,
+    set_approval_pin,
+)
 from app.rate_sheets import draft_from_public_sheet, public_rate_sheets
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: pricing"])
@@ -249,6 +255,11 @@ def issue_invoice(job_id: UUID, body: InvoiceIn, actor: Writer, db: DB):
 
 
 # ------------------------------------------------------------------ price-approval PINs
+
+
+@router.get("/approvers", response_model=list[ApproverOut])
+def approvers(actor: Reader, db: DB):
+    return list_approvers(db, actor)
 
 
 @router.put("/me/approval-pin", status_code=status.HTTP_204_NO_CONTENT)

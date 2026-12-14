@@ -71,6 +71,10 @@ export type DriverInput = {
 export type Member = {
   membership_id: string; user_id: string; display_name: string; email: string; status: string; roles: string[]; driver_id: string | null;
 };
+export type CompanyRole = { key: string; name: string; description: string | null };
+export type Approver = { user_id: string; display_name: string; has_pin: boolean };
+export type DiscountRequest = { percent: string; reason: string; approval: { approver_user_id: string; pin: string } };
+export type ReportMethod = "phone" | "radio" | "in_person";
 export type RateSheet = { name: string; title: string; schedule_key: string; service_types: string[]; notes: string };
 export type Attachment = {
   id: string; job_id: string; kind: "photo" | "signature"; content_type: string; byte_size: number; sha256: string;
@@ -112,7 +116,9 @@ export type ScheduleRevision = {
   schedule_key: string; rule_id: string; effective_from: string; reason: string;
   amount?: string; rate?: string; included_qty?: string;
 };
-export type InvoiceRequest = { expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate" };
+export type InvoiceRequest = {
+  expected_version: number; idempotency_key: string; miles_source?: "odometer" | "routing_estimate"; discount?: DiscountRequest;
+};
 
 async function preAuthPost<T>(path: string, body: unknown, preAuth: string): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
@@ -194,7 +200,7 @@ export const api = {
     }),
   pricingHistory: (companyId: string, jobId: string) =>
     request<PricingDocument[]>(`/companies/${companyId}/jobs/${jobId}/pricing`),
-  // No discount field: discounts need a manager/owner PIN approval flow that the web app doesn't have yet.
+  // A discount carries a manager's or owner's PIN approval inline; the server checks it in the same call.
   issueInvoice: (companyId: string, csrf: string, jobId: string, body: InvoiceRequest) =>
     request<PricingDocument>(`/companies/${companyId}/jobs/${jobId}/invoice`, { method: "POST", body, csrf }),
   measurements: (companyId: string, jobId: string) =>
@@ -206,6 +212,24 @@ export const api = {
     request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/driver-reports`, {
       method: "POST", body: { ...body, report_method: "driver_app" }, csrf
     }),
+  // Dispatch entering a reading for the driver: the server requires a reason and keeps both people.
+  recordOdometerForDriver: (companyId: string, csrf: string, jobId: string, body: { stage: OdometerStage; reading: string; reason: string }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/odometer`, { method: "POST", body, csrf }),
+  // Dispatch relaying what the driver said; the server attributes it to the job's driver.
+  relayDriverReport: (companyId: string, csrf: string, jobId: string, body: { kind: DriverReportKind; value: string; report_method: ReportMethod }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/driver-reports`, { method: "POST", body, csrf }),
+  correctOdometer: (companyId: string, csrf: string, jobId: string, body: { stage: OdometerStage; corrects_id: string; reading: string; reason: string }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/odometer/corrections`, { method: "POST", body, csrf }),
+  recordDeadhead: (companyId: string, csrf: string, jobId: string, body: { miles: string; source: "dispatcher_entered" }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/deadhead`, { method: "POST", body, csrf }),
+  recordRoutingEstimate: (companyId: string, csrf: string, jobId: string, body: { loaded_miles: string; provider: string }) =>
+    request<Measurement>(`/companies/${companyId}/jobs/${jobId}/measurements/routing-estimate`, { method: "POST", body, csrf }),
+  approvers: (companyId: string) => request<Approver[]>(`/companies/${companyId}/approvers`),
+  roles: (companyId: string) => request<CompanyRole[]>(`/companies/${companyId}/roles`),
+  changeRole: (companyId: string, csrf: string, membershipId: string, role: string, grant: boolean) =>
+    request<{ changed: boolean }>(`/companies/${companyId}/members/${membershipId}/roles${grant ? "" : "/remove"}`, { method: "POST", body: { role }, csrf }),
+  setMemberStatus: (companyId: string, csrf: string, membershipId: string, status: "active" | "suspended", reason: string) =>
+    request<{ changed: boolean }>(`/companies/${companyId}/members/${membershipId}/status`, { method: "POST", body: { status, reason }, csrf }),
   rateSchedules: (companyId: string) => request<RateSchedule[]>(`/companies/${companyId}/rate-schedules`),
   rateSheets: (companyId: string) => request<RateSheet[]>(`/companies/${companyId}/rate-sheets`),
   draftFromSheet: (companyId: string, csrf: string, name: string, effectiveFrom: string) =>

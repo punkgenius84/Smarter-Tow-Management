@@ -10,6 +10,11 @@ const member = (id: string, name: string, extra: Partial<Member> = {}): Member =
   membership_id: id, user_id: `u-${id}`, display_name: name, email: `${id}@example.test`, status: "active", roles: ["owner"], driver_id: null, ...extra
 });
 const pending: Invite = { id: "i1", email: "old@example.test", display_name: "Old Invite", role: "driver", created_at: "2026-12-08T00:00:00Z", expires_at: "2026-12-11T00:00:00Z" };
+const ROLES = [
+  { key: "billing", name: "Billing", description: "Invoices" },
+  { key: "dispatcher", name: "Dispatcher", description: null },
+  { key: "driver", name: "Driver", description: "Works assigned jobs" }
+];
 const button = (view: HTMLElement, text: string) => [...view.querySelectorAll("button")].find(item => item.textContent === text) as HTMLButtonElement;
 
 function setup(overrides: Partial<TeamApi> = {}) {
@@ -18,9 +23,12 @@ function setup(overrides: Partial<TeamApi> = {}) {
     invites: vi.fn(async () => [pending]),
     createInvite: vi.fn(async body => ({ ...pending, id: "i2", email: body.email, display_name: body.display_name, role: body.role, token: TOKEN })),
     revokeInvite: vi.fn(async () => undefined),
+    roles: vi.fn(async () => ROLES),
+    changeRole: vi.fn(async () => ({ changed: true })),
+    setStatus: vi.fn(async () => ({ changed: true })),
     ...overrides
   };
-  return { team, view: render(<Team team={team} origin="https://app.example" />) };
+  return { team, view: render(<Team team={team} origin="https://app.example" selfUserId="u-m1" />) };
 }
 
 describe("invite links", () => {
@@ -116,5 +124,64 @@ describe("AcceptInvite", () => {
     const view = render(<AcceptInvite token={TOKEN} preAuth={async () => "pre"} preview={vi.fn(async () => { throw new ApiError("This invite link isn't valid any more.", 410, "invite_unavailable"); })} accept={vi.fn()} done={vi.fn()} />);
     await settle(); await settle();
     expect(view.querySelector("[role=alert]")?.textContent).toContain("isn't valid any more");
+  });
+});
+
+describe("managing members", () => {
+  const twoMembers = () => [member("m1", "Owner One"), member("m2", "Dana Driver", { roles: ["driver"], driver_id: "d2" })];
+
+  it("never offers to manage yourself", async () => {
+    const { view } = setup({ members: vi.fn(async () => twoMembers()) });
+    await settle();
+    const rows = [...view.querySelectorAll("tbody tr")].filter(row => row.textContent?.includes("@example.test") && !row.textContent.includes("old@"));
+    expect(rows[0].textContent).toContain("You");
+    expect(rows[0].querySelector("button")).toBeNull();
+    expect(rows[1].querySelector("button")?.textContent).toBe("Manage");
+  });
+
+  it("grants a role and reloads the member list", async () => {
+    const changed = [member("m1", "Owner One"), member("m2", "Dana Driver", { roles: ["dispatcher", "driver"] })];
+    const members = vi.fn().mockResolvedValueOnce(twoMembers()).mockResolvedValue(changed);
+    const { view, team } = setup({ members });
+    await settle();
+    click(button(view, "Manage"));
+    await settle();
+    const dispatcher = [...view.querySelectorAll<HTMLLabelElement>(".member-manager label.check-row")].find(label => label.textContent?.startsWith("Dispatcher"))!;
+    const box = dispatcher.querySelector("input")!;
+    expect(box.checked).toBe(false);
+    click(box);
+    await settle();
+    expect(team.changeRole).toHaveBeenCalledWith("m2", "dispatcher", true);
+    expect(view.textContent).toContain("now has the Dispatcher role");
+    expect(members).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires a reason to suspend and shows the server's refusal", async () => {
+    const setStatus = vi.fn(async () => { throw new ApiError("This driver still has 1 assigned or queued job(s). Reassign or return them first.", 422); });
+    const { view } = setup({ members: vi.fn(async () => twoMembers()), setStatus });
+    await settle();
+    click(button(view, "Manage"));
+    await settle();
+    click(button(view, "Suspend"));
+    await settle();
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(view.textContent).toContain("Enter a reason");
+    change(byLabel<HTMLInputElement>(view, "Reason for suspending"), "Seasonal");
+    click(button(view, "Suspend"));
+    await settle();
+    expect(setStatus).toHaveBeenCalledWith("m2", "suspended", "Seasonal");
+    expect(view.textContent).toContain("Reassign or return them first.");
+  });
+
+  it("reactivates a suspended member and locks their roles until then", async () => {
+    const { view, team } = setup({ members: vi.fn(async () => [member("m1", "Owner One"), member("m2", "Sam", { roles: ["billing"], status: "suspended" })]) });
+    await settle();
+    click(button(view, "Manage"));
+    await settle();
+    expect(view.querySelector<HTMLFieldSetElement>(".member-manager fieldset")!.disabled).toBe(true);
+    change(byLabel<HTMLInputElement>(view, "Reason for reactivating"), "Back from leave");
+    click(button(view, "Reactivate"));
+    await settle();
+    expect(team.setStatus).toHaveBeenCalledWith("m2", "active", "Back from leave");
   });
 });

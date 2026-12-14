@@ -13,7 +13,9 @@ const KIND_LABELS: Record<string, string> = {
   odometer_loaded: "Odometer when loaded",
   odometer_at_dest: "Odometer at destination",
   winch_feet: "Winch feet",
-  skates_dollies: "Skates / dollies"
+  skates_dollies: "Skates / dollies",
+  deadhead_miles: "Deadhead miles",
+  routing_estimate: "Routing estimate (loaded miles)"
 };
 export const measurementLabel = (kind: string) => KIND_LABELS[kind] ?? kind.replaceAll("_", " ");
 

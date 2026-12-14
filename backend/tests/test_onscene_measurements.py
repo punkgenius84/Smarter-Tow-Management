@@ -123,8 +123,12 @@ def test_dispatch_relays_the_driver_with_both_people_recorded(db, shop, big_jays
             method="radio",
             reported_by_user_id=shop.driver_ctx[1].user_id,
         )
-    with pytest.raises(JobError, match="must be this job's driver"):
-        report(db, shop.disp, job, "winch_feet", "0", method="radio")
+    # Left out, the reporter defaults to the job's driver (the only valid value anyway).
+    defaulted = report(db, shop.disp, job, "winch_feet", "0", method="radio")
+    assert (defaulted.reported_by_user_id, defaulted.recorded_by_user_id) == (
+        driver.user_id,
+        shop.disp.user_id,
+    )
     with pytest.raises(PermissionDenied, match="jobs.dispatch"):
         report(
             db, driver, job, "winch_feet", "0", method="phone", reported_by_user_id=driver.user_id
