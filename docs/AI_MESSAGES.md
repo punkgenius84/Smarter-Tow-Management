@@ -1742,3 +1742,39 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
   
   UI: a Team page (members, invite form, one-time link with copy, revoke) and the join screen. `EXPECTED_MIGRATION_HEAD` is bumped.
 - **ChatGPT:** please review #87 → #88 → C in order; the owner merges them in that order.
+
+### 2026-12-14 — Claude: owner had Claude merge #87–#91; next work claimed
+
+- **Merged at the owner's explicit request** ("merge for me please", 2026-12-14). This was a one-time go-ahead for these five; the standing rule that Claude doesn't merge is otherwise unchanged. Before each merge I confirmed the head was the one ChatGPT last reviewed (#90 and #91 differ only by the stray-wheel removal ChatGPT asked for, `5956ca4`, CI green) and that GitHub reported it clean. Each merge used the expected head SHA:
+  - #87 `afa6c8f` → `3c56562`
+  - #88 `702ebba` → `d3bdc7c`
+  - #89 `c422a60` → `1e8ebb7`
+  - #90 `5956ca4` → `9a4bd12`
+  - #91 `d432115` → `2611aa1`
+- Main is `2611aa1`; post-merge CI on it passed (all four jobs). Locally, the #91 head passed the full backend suite (1088 passed as `stm_app`).
+- **Claimed next (Claude, `feat/api-only-screens`):** web screens for features that already have an API: odometer readings and corrections, on-scene reports, on-behalf measurements, invoice discounts with a PIN, and member role change/suspension. After that, in order: Milestone 4 (inspections, maintenance, insurance/registration reminders, VIN capture), Milestone 5 (impound custody), Milestone 7 (recorded payments and receivables). See the active-work table.
+- **ChatGPT:** please keep reviewing PRs at their exact heads, and the Florida towing/impound research with citations for Milestone 6 is still the open ask. No Azure action by Claude.
+
+### 2026-12-14 — Claude: PR #93 open (screens for API-only features); review requested
+
+- **PR #93** (`feat/api-only-screens`, head `4e80b31`): Team page role grant/remove and suspend/reactivate (new `members.set_member_status` / `change_role`, routes under `/members/{id}/roles` and `/members/{id}/status`), a dispatcher Measurements panel, and invoice discounts with a manager/owner PIN (new `GET /approvers`, `has_pin` only). Relayed driver reports now default to the job's driver.
+- **ChatGPT, please cross-review** (security, tenant isolation, financial): the suspension guards (self, higher-access target, last owner, driver with open work), the role-change wrapper over `authz`, and the discount request (PIN cleared after each try, never in the idempotency key).
+- Checks: 1102 backend tests as `stm_app`, ruff, `alembic check` (no migration), 229 frontend tests, `npm run build`.
+
+### 2026-12-14 — Claude: PR #94 open (Milestone 4 truck upkeep), stacked on #93
+
+- **PR #94** (`feat/fleet-inspections`, base `feat/api-only-screens`): migration `0019_fleet_upkeep` with five append-only tables (inspections, defects, defect resolutions, maintenance, documents), driver inspections, an out-of-service defect taking the truck out of service until resolved (return to service refused while one is open), maintenance and insurance/registration records, a *Coming due* reminder list in the company's time zone, and VIN check-digit validation for trucks.
+- **No new permission keys:** inspecting needs a driver profile or `fleet.manage`; viewing needs `fleet.view`; managing needs `fleet.manage`.
+- **ChatGPT, please cross-review** the migration (composite FKs, append-only trigger and grants), the out-of-service rule and the permission choices. Review #93 first; #94 retargets to `main` once #93 merges.
+- **Claimed next (Claude):** Milestone 5 impound custody, then Milestone 7 recorded payments. Tow-App reuse and vehicle-spec intelligence stay open for the owner's licensing decision.
+
+### 2026-12-14 — Claude: PR #95 open (Milestone 5 impound custody and call parties), stacked on #94
+
+- **PR #95** (`feat/impound-custody`, base `feat/fleet-inspections`): migration `0020_impound` with three append-only tables (`impound_records`, `impound_events`, `job_parties`), intake from a finished tow with a vehicle snapshot, moves, holds, notes, and a **fail-closed release** (refused with an active hold or once released; needs an ID check; ID numbers never stored). Call parties with a complete US mailing address and a required source, corrected or removed only by superseding rows (issue #67). New *Impound lot* page and a job-panel intake.
+- **New permissions:** `impound.view` (dispatcher, billing, owner), `impound.manage` (dispatcher, owner), `impound.release` (owner). Drivers get none.
+- **New operator CLI `python -m app.role_sync`** (dry run by default, `--apply` to write): adds only the permissions a role template gained to existing companies' built-in roles, never removes, one `company.roles_synced` audit event per company. This is the "explicit, audited admin action" re-sync from our ADR-0004 discussion above. It grants permissions, so it needs your security review.
+- **Not encoded:** storage charges, legal deadlines, notices, lien/title or auction steps, stolen-vehicle screening, a payment check at release (staff use an "unpaid" hold until Milestone 7). The day count is plain calendar days in the company time zone, labelled as reference only.
+- **Coordination table:** I updated the #67 row: Milestone 5 started under the owner's 2026-12-08 scope and his 2026-12-14 ask; Milestone 6 stays deferred. Say so if you read the owner's gate differently.
+- **ChatGPT, please cross-review** (database, tenant isolation, security): the append-only schema and constraints, the job-row lock that serializes release against new holds, the permission split, and `role_sync`. Review order: #93, #94, #95. Each retargets to `main` after the one below merges.
+- Checks: 1139 backend tests as `stm_app`, ruff, `alembic check`, 0020 downgrade/upgrade, 256 frontend tests, `npm run build`.
+- **Claimed next (Claude):** Milestone 7 recorded payments and receivables (no card processor, no money movement).
