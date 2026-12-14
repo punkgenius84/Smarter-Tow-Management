@@ -24,7 +24,7 @@ from app import db
 
 # The Alembic revision this code expects. A test keeps it equal to the migrations' head,
 # so a deploy that skipped a migration (or ran a newer one) reports "not ready".
-EXPECTED_MIGRATION_HEAD = "0016_company_invites"
+EXPECTED_MIGRATION_HEAD = "0017_job_attachments"
 SERVICE = "smarter-tow-management-api"
 # Bound how long a readiness probe can hold a pooled connection on a struggling database.
 STATEMENT_TIMEOUT_MS = 2000

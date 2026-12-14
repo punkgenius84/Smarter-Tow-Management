@@ -81,8 +81,12 @@ Note what works, what's confusing and what breaks, with the time and the screen.
     private/incognito window (or your phone), set a password, sign in as that driver, and work a
     job you assign to them. Try the link a second time: it should refuse.
 
+11. **Driver evidence:** on the driver view, tap *Navigate to pickup*, take a photo (the camera opens on
+    a phone), add a note, and capture a customer signature with a finger. Check that the dispatcher sees
+    them on the job.
+
 Known gaps at the time of writing (being built next, see issue #83):
-photos and signatures, live GPS and a map, odometer corrections and on-behalf measurements in
+live GPS and a map, odometer corrections and on-behalf measurements in
 the app, and the impound and Florida compliance workflows.
 
 ## Resetting

@@ -5,6 +5,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app import (
+    field_models,  # noqa: F401
     fleet_models,  # noqa: F401
     job_models,  # noqa: F401
     models,  # noqa: F401

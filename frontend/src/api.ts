@@ -72,6 +72,11 @@ export type Member = {
   membership_id: string; user_id: string; display_name: string; email: string; status: string; roles: string[]; driver_id: string | null;
 };
 export type RateSheet = { name: string; title: string; schedule_key: string; service_types: string[]; notes: string };
+export type Attachment = {
+  id: string; job_id: string; kind: "photo" | "signature"; content_type: string; byte_size: number; sha256: string;
+  caption: string | null; job_status: string; signer_name: string | null; uploaded_by_user_id: string; created_at: string;
+};
+export type AttachmentInput = { kind: "photo" | "signature"; content_type: string; data_base64: string; caption?: string | null; signer_name?: string | null };
 export type Invite = { id: string; email: string; display_name: string; role: string; created_at: string; expires_at: string };
 export type CreatedInvite = Invite & { token: string };
 export type InvitePreview = { company_name: string; email: string; display_name: string; role: string; expires_at: string; existing_account: boolean };
@@ -202,6 +207,11 @@ export const api = {
   draftFromSheet: (companyId: string, csrf: string, name: string, effectiveFrom: string) =>
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/from-sheet`, { method: "POST", body: { name, effective_from: effectiveFrom }, csrf }),
   members: (companyId: string) => request<Member[]>(`/companies/${companyId}/members`),
+  attachments: (companyId: string, jobId: string) => request<Attachment[]>(`/companies/${companyId}/jobs/${jobId}/attachments`),
+  addAttachment: (companyId: string, csrf: string, jobId: string, body: AttachmentInput) =>
+    request<Attachment>(`/companies/${companyId}/jobs/${jobId}/attachments`, { method: "POST", body, csrf }),
+  attachmentUrl: (companyId: string, jobId: string, attachmentId: string) =>
+    `/api/v1/companies/${companyId}/jobs/${jobId}/attachments/${attachmentId}/content`,
   invites: (companyId: string) => request<Invite[]>(`/companies/${companyId}/invites`),
   createInvite: (companyId: string, csrf: string, body: { email: string; display_name: string; role: string; ttl_hours: number }) =>
     request<CreatedInvite>(`/companies/${companyId}/invites`, { method: "POST", body, csrf }),
