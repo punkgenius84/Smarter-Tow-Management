@@ -116,12 +116,31 @@ Note what works, what's confusing and what breaks, with the time and the screen.
 18. **Truck VIN:** add a truck with a VIN whose last digit is changed. It should refuse, then let you save
     it as typed once you tick the confirmation box.
 
+19. **Impound intake:** finish a tow job with a VIN or plate on it (mark it at destination). In the job's
+    panel, under *Impound*, enter a lot spot and press *Take into impound*. It should appear on the
+    *Impound lot* page with a day count. A job still on the road should say it isn't ready yet.
+
+20. **Holds and release:** on the impound record, place a *Police hold* with a reason. *Release* should be
+    replaced by a warning that a hold is active. Sign in as the dispatcher: they can place holds but have no
+    *Lift hold* or *Release*. As the owner, lift the hold, type the collector's name, tick the photo ID box
+    and release. The record moves to *Released* with the whole history.
+
+21. **Parties:** on the impound record, add an owner with a street, city, state and ZIP and where you got
+    them. Try a three-letter state: it should refuse. *Correct* the address with a reason, then *Remove* a
+    party with a reason; the list shows only the current ones.
+
 The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
 set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
 
 Known gaps at the time of writing (being built next, see issue #83):
-pickup and drop-off pins on the map (address lookup isn't connected), and the impound and Florida compliance
-workflows.
+pickup and drop-off pins on the map (address lookup isn't connected), recorded payments (Milestone 7), and
+the Florida compliance workflows (notices, letters, timelines). The impound lot has no storage charges or
+stolen-vehicle checks yet.
+
+**Existing companies and new permissions:** a company created before this release doesn't get new role
+permissions (like the impound ones) by itself. Run `python -m app.role_sync` to see what's missing, then
+`python -m app.role_sync --apply` to add it (audited). The demo database created by `dev-setup` after
+this change already has them.
 
 ## Resetting
 

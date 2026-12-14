@@ -10,6 +10,7 @@ import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
 import type { UpkeepApi } from "./FleetUpkeep";
+import { ImpoundLot, JobImpound, type ImpoundApi } from "./Impound";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
@@ -22,7 +23,7 @@ import { CustomerDirectory } from "./CustomerDirectory";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "team" | "security" | "driver";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "team" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
@@ -161,6 +162,20 @@ export default function App() {
     resolveDefect: (defectId, note) => api.resolveDefect(companyId, csrf, defectId, note),
     recordMaintenance: (truckId, body) => api.recordMaintenance(companyId, csrf, truckId, body),
     recordDocument: (truckId, body) => api.recordTruckDocument(companyId, csrf, truckId, body)
+  }), [companyId, csrf]);
+  const impoundApi = useMemo<ImpoundApi>(() => ({
+    list: state => api.impounds(companyId, state),
+    load: impoundId => api.impound(companyId, impoundId),
+    forJob: jobId => api.jobImpound(companyId, jobId),
+    intake: (jobId, body) => api.takeIntoImpound(companyId, csrf, jobId, body),
+    move: (impoundId, location, note) => api.moveImpound(companyId, csrf, impoundId, location, note),
+    hold: (impoundId, body) => api.placeHold(companyId, csrf, impoundId, body),
+    lift: (impoundId, holdId, reason) => api.liftHold(companyId, csrf, impoundId, holdId, reason),
+    note: (impoundId, note) => api.impoundNote(companyId, csrf, impoundId, note),
+    release: (impoundId, body) => api.releaseImpound(companyId, csrf, impoundId, body),
+    addParty: (jobId, body) => api.addParty(companyId, csrf, jobId, body),
+    changeParty: (partyId, body) => api.changeParty(companyId, csrf, partyId, body),
+    withdrawParty: (partyId, reason) => api.withdrawParty(companyId, csrf, partyId, reason)
   }), [companyId, csrf]);
   const inspectionApi = useMemo<InspectionApi>(() => ({
     setup: () => api.inspectionSetup(companyId),
@@ -685,13 +700,14 @@ export default function App() {
       {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
       {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
       {!forcedDriverMode && <button className={page === "fleet" ? "nav-link active" : "nav-link"} onClick={() => { setPage("fleet"); setError(""); }}>Drivers & fleet</button>}
+      {!forcedDriverMode && <button className={page === "impound" ? "nav-link active" : "nav-link"} onClick={() => { setPage("impound"); setError(""); }}>Impound lot</button>}
       {!forcedDriverMode && <button className={page === "team" ? "nav-link active" : "nav-link"} onClick={() => { setPage("team"); setError(""); }}>Team</button>}
       {!forcedDriverMode && <a className="nav-link" href="#settings">Company operations</a>}
       <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
       <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
     </aside>
     <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
+      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
         <div className="topbar-actions">
           {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
           <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
@@ -741,6 +757,8 @@ export default function App() {
         <Team key={company.company_id} team={teamApi} origin={window.location.origin} selfUserId={user?.user_id ?? ""} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
         <FleetSetup key={company.company_id} fleet={fleetApi} upkeep={upkeepApi} />
+      </div> : page === "impound" && company && !driverMode ? <div className="content-area">
+        <ImpoundLot key={company.company_id} api={impoundApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
@@ -816,6 +834,7 @@ export default function App() {
             </div>}
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
+            <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
             <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} />
             <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
             <div className="workflow-step">

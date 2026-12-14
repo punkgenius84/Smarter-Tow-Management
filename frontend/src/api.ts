@@ -65,6 +65,37 @@ export type TruckInput = {
   has_go_jacks: boolean; low_clearance_capable: boolean; max_tow_weight_lbs: number | null; plate: string | null; vin: string | null;
   allow_unverified_vin?: boolean;
 };
+export type ImpoundVehicle = {
+  vin: string | null; model_year: number | null; make: string | null; model: string | null; color: string | null;
+  plate: string | null; plate_state: string | null; drivable: boolean | null; keys_present: boolean | null; condition_notes: string | null;
+};
+export type ImpoundRow = {
+  id: string; job_id: string; job_number: number; vehicle: ImpoundVehicle; location: string; intake_at: string;
+  days_held: number; active_holds: number; released_at: string | null;
+};
+export type ImpoundHold = {
+  id: string; hold_kind: string | null; reason: string | null; requested_by: string | null; reference: string | null;
+  placed_by: string; placed_at: string; active: boolean; lifted_at: string | null; lifted_by: string | null; lift_reason: string | null;
+};
+export type ImpoundEventRow = { id: string; kind: string; details: Record<string, unknown>; by: string; at: string };
+export type JobParty = {
+  id: string; role: string; name: string; address_line1: string | null; address_line2: string | null; city: string | null;
+  state: string | null; postal_code: string | null; phone: string | null; email: string | null; source: string;
+  has_mailing_address: boolean; recorded_by: string; recorded_at: string; changed: boolean;
+};
+export type PartyInput = {
+  role: string; name: string; source: string; address_line1?: string | null; address_line2?: string | null; city?: string | null;
+  state?: string | null; postal_code?: string | null; phone?: string | null; email?: string | null;
+};
+export type ImpoundDetail = {
+  id: string; job_id: string; job_number: number | null; vehicle: ImpoundVehicle; intake_location: string; location: string;
+  condition_notes: string | null; keys_present: boolean | null; intake_by: string; intake_at: string; days_held: number;
+  released_at: string | null; released: Record<string, unknown> | null; holds: ImpoundHold[]; events: ImpoundEventRow[];
+  parties: JobParty[]; can_manage: boolean; can_release: boolean;
+};
+export type IntakeInput = { location: string; condition_notes?: string | null; keys_present?: boolean | null };
+export type HoldInput = { kind: string; reason: string; requested_by?: string | null; reference?: string | null };
+export type ReleaseInput = { released_to_name: string; released_to_role: string; id_checked: boolean; note?: string | null };
 export type ChecklistItem = { item: string; label: string };
 export type InspectableTruck = {
   id: string; unit_number: string; truck_class: string; body_type: string; status: string;
@@ -299,6 +330,29 @@ export const api = {
     request<{ id: string }>(`/companies/${companyId}/trucks/${truckId}/maintenance`, { method: "POST", body, csrf }),
   recordTruckDocument: (companyId: string, csrf: string, truckId: string, body: TruckDocumentInput) =>
     request<{ id: string }>(`/companies/${companyId}/trucks/${truckId}/documents`, { method: "POST", body, csrf }),
+  impounds: (companyId: string, state: "in_custody" | "released" | "all" = "in_custody") =>
+    request<ImpoundRow[]>(`/companies/${companyId}/impounds?state=${state}`),
+  impound: (companyId: string, impoundId: string) => request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}`),
+  jobImpound: (companyId: string, jobId: string) => request<{ impound_id: string | null }>(`/companies/${companyId}/jobs/${jobId}/impound`),
+  takeIntoImpound: (companyId: string, csrf: string, jobId: string, body: IntakeInput) =>
+    request<ImpoundDetail>(`/companies/${companyId}/jobs/${jobId}/impound`, { method: "POST", body, csrf }),
+  moveImpound: (companyId: string, csrf: string, impoundId: string, location: string, note: string | null) =>
+    request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/move`, { method: "POST", body: { location, note }, csrf }),
+  placeHold: (companyId: string, csrf: string, impoundId: string, body: HoldInput) =>
+    request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/holds`, { method: "POST", body, csrf }),
+  liftHold: (companyId: string, csrf: string, impoundId: string, holdId: string, reason: string) =>
+    request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/holds/${holdId}/lift`, { method: "POST", body: { reason }, csrf }),
+  impoundNote: (companyId: string, csrf: string, impoundId: string, note: string) =>
+    request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/notes`, { method: "POST", body: { note }, csrf }),
+  releaseImpound: (companyId: string, csrf: string, impoundId: string, body: ReleaseInput) =>
+    request<ImpoundDetail>(`/companies/${companyId}/impounds/${impoundId}/release`, { method: "POST", body, csrf }),
+  jobParties: (companyId: string, jobId: string) => request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`),
+  addParty: (companyId: string, csrf: string, jobId: string, body: PartyInput) =>
+    request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`, { method: "POST", body, csrf }),
+  changeParty: (companyId: string, csrf: string, partyId: string, body: PartyInput & { change_reason: string }) =>
+    request<JobParty[]>(`/companies/${companyId}/parties/${partyId}/change`, { method: "POST", body, csrf }),
+  withdrawParty: (companyId: string, csrf: string, partyId: string, reason: string) =>
+    request<JobParty[]>(`/companies/${companyId}/parties/${partyId}/withdraw`, { method: "POST", body: { reason }, csrf }),
   fleetReminders: (companyId: string, withinDays = 30) =>
     request<FleetReminder[]>(`/companies/${companyId}/fleet/reminders?within_days=${withinDays}`),
   createTruck: (companyId: string, csrf: string, body: TruckInput) =>
