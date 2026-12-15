@@ -16,6 +16,7 @@ Set `DATABASE_URL` for a non-default database. The repository Compose file provi
 
 Authentication configuration:
 - `TRUSTED_ORIGINS`: comma-separated exact origins, including scheme and port where applicable (required for login and state-changing authenticated requests).
+- `MAIL_PROVIDER`: `disabled` (default), `resend`, `console` (development; set `MAIL_DEV_SHOW_LINKS=1` to see reset links in the log) or `memory` (tests). `resend` also needs `RESEND_API_KEY`, `RESEND_FROM_EMAIL` and `APP_BASE_URL` (the web app's address, used in emailed links). See `docs/API.md` §8.
 - `COOKIE_SECURE=true`: production default; requires HTTPS. For local HTTP-only development, explicitly set false (the cookie name then changes and is not production-safe).
 - `SESSION_IDLE_MINUTES=30` and `SESSION_ABSOLUTE_HOURS=12`: bounded sliding idle and absolute session lifetimes.
 - `AUTH_RATE_LIMIT_KEY`: at least 32 random characters in production; HMAC key for privacy-preserving login throttle identifiers.

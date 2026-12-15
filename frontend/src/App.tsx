@@ -16,6 +16,7 @@ import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
 import type { UpkeepApi } from "./FleetUpkeep";
 import { ImpoundLot, JobImpound, type ImpoundApi } from "./Impound";
+import { JobNoticesPanel, type NoticesApi } from "./Notices";
 import { JobPaymentsPanel, ReceivablesPage, type PaymentsApi } from "./Payments";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
@@ -210,6 +211,12 @@ export default function App() {
     voidEntry: (entryId, reason, key) => api.voidPayment(companyId, csrf, entryId, reason, key),
     receivables: () => api.receivables(companyId)
   }), [companyId, csrf]);
+  const noticesApi = useMemo<NoticesApi>(() => ({
+    load: jobId => api.jobNotices(companyId, jobId),
+    parties: jobId => api.jobParties(companyId, jobId),
+    prepare: (jobId, body) => api.prepareNotice(companyId, csrf, jobId, body),
+    record: (noticeId, body) => api.recordNoticeEvent(companyId, csrf, noticeId, body)
+  }), [companyId, csrf]);
   const inspectionApi = useMemo<InspectionApi>(() => ({
     setup: () => api.inspectionSetup(companyId),
     submit: (truckId, body) => api.submitInspection(companyId, csrf, truckId, body)
@@ -277,8 +284,8 @@ export default function App() {
   }, [jobs, companyId, reportError]);
   const editCallApi: EditCallApi = useMemo(() => ({
     vehicle: jobId => api.jobVehicle(companyId, jobId),
-    saveDetails: (job, changes, reason) => api.updateJob(companyId, csrf, job.id, job.version, changes, reason),
-    saveVehicle: async (jobId, version, vehicle, reason) => { await api.setJobVehicle(companyId, csrf, jobId, version, vehicle, reason); },
+    saveDetails: (job, changes, reason, reprice) => api.updateJob(companyId, csrf, job.id, job.version, changes, reason, reprice),
+    saveVehicle: async (jobId, version, vehicle, reason, reprice) => { await api.setJobVehicle(companyId, csrf, jobId, version, vehicle, reason, reprice); },
     reload: jobId => api.job(companyId, jobId)
   }), [companyId, csrf]);
   const callEdited = useCallback((job: Job, message: string) => {
@@ -599,7 +606,10 @@ export default function App() {
       const fresh = await api.job(companyId, job.id);
       const quote = await api.acceptQuote(companyId, csrf, job.id, pendingEstimate.id, fresh.version);
       setPendingEstimate(null); setCustomerAccepted(false); setRequoteOpen(false);
-      setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
+      const total = new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100);
+      setJobActionMessage(["new", "quoted"].includes(fresh.status)
+        ? `Customer acceptance recorded. Accepted quote: ${total}. You can now assign a driver and truck.`
+        : `Customer acceptance recorded. The call's new accepted quote is ${total}.`);
       setJobs(await api.jobs(companyId));
     } catch (err) { reportError(err); }
     finally { setBusy(false); }
@@ -941,8 +951,8 @@ export default function App() {
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
-            {(selectedJob.status === "new" || (selectedJob.status === "quoted" && requoteOpen)) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
-              <h3>{selectedJob.status === "quoted" ? "Update the customer estimate" : "1. Prepare the customer estimate"}</h3>
+            {(selectedJob.status === "new" || (requoteOpen && selectedJob.status !== "cancelled")) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
+              <h3>{selectedJob.status === "new" ? "1. Prepare the customer estimate" : selectedJob.status === "quoted" ? "Update the customer estimate" : "Re-price this call"}</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => { setLoadedMiles(event.target.value); setLoadedMilesRoute(""); }} /></label>
                 <div className="span-two">
@@ -982,6 +992,7 @@ export default function App() {
             <JobStatusControls key={`${selectedJob.id}:${selectedJob.version}`} job={selectedJob} busy={busy || retryAfter > 0} change={officeStatusChange} />
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
+            <JobNoticesPanel key={`${companyId}:${selectedJob.id}:notices`} job={selectedJob} api={noticesApi} />
             <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} />
             <JobPaymentsPanel key={`${companyId}:${selectedJob.id}:${selectedJob.version}:payments`} job={selectedJob} api={paymentsApi} />
             <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
