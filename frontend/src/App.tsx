@@ -139,7 +139,11 @@ export default function App() {
   const reviseSchedule = useCallback((body: ScheduleRevision) => api.reviseSchedule(companyId, csrf, body), [companyId, csrf]);
   const publishSchedule = useCallback((versionId: string, pin: string) =>
     api.publishSchedule(companyId, csrf, versionId, { approver_user_id: user?.user_id ?? "", pin }), [companyId, csrf, user]);
-  const setApprovalPin = useCallback((pin: string, currentPassword: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword), [companyId, csrf]);
+  const setApprovalPin = useCallback((pin: string, currentPassword: string, emailCode?: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword, emailCode), [companyId, csrf]);
+  const pinCode = useMemo(() => ({
+    required: () => api.pinRequirements(companyId).then(result => result.email_code_required),
+    send: () => api.sendPinCode(companyId, csrf).then(result => result.detail)
+  }), [companyId, csrf]);
   const loadLiveLocations = useCallback(() => api.liveLocations(companyId), [companyId]);
   const reportLocation = useCallback((body: LocationReport) => api.reportLocation(companyId, csrf, body), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
@@ -798,7 +802,7 @@ export default function App() {
           {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         </section>
       </div> : page === "rates" && company && !driverMode ? <div className="content-area">
-        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
+        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} pinCode={pinCode} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
       </div> : page === "team" && company && !driverMode ? <div className="content-area">
         <Team key={company.company_id} team={teamApi} origin={window.location.origin} selfUserId={user?.user_id ?? ""} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">

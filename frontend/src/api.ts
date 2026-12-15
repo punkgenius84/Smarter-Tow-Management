@@ -454,8 +454,12 @@ export const api = {
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/revisions`, { method: "POST", body, csrf }),
   publishSchedule: (companyId: string, csrf: string, versionId: string, approval: { approver_user_id: string; pin: string }) =>
     request<RateSchedule>(`/companies/${companyId}/rate-schedules/${versionId}/publish`, { method: "POST", body: { approval }, csrf }),
-  setApprovalPin: (companyId: string, csrf: string, pin: string, currentPassword: string) =>
-    request<void>(`/companies/${companyId}/me/approval-pin`, { method: "PUT", body: { pin, current_password: currentPassword }, csrf }),
+  setApprovalPin: (companyId: string, csrf: string, pin: string, currentPassword: string, emailCode?: string) =>
+    request<void>(`/companies/${companyId}/me/approval-pin`, { method: "PUT", body: { pin, current_password: currentPassword, ...(emailCode ? { email_code: emailCode } : {}) }, csrf }),
+  pinRequirements: (companyId: string) =>
+    request<{ email_code_required: boolean }>(`/companies/${companyId}/me/approval-pin/requirements`),
+  sendPinCode: (companyId: string, csrf: string) =>
+    request<{ detail: string }>(`/companies/${companyId}/me/approval-pin/code`, { method: "POST", csrf }),
   assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {
