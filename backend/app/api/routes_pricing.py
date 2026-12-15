@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Query, Response, status
 
 from app import job_invoicing as inv
 from app import job_pricing as pricing
@@ -41,9 +41,13 @@ from app.api.schemas import (
     ScheduleRevisionIn,
     SnapshotOut,
 )
+from app.pin_recovery import send_pin_code
 from app.price_approval import (
     PinApproval,
+    PinCodeRejected,
     list_approvers,
+    pin_code_required,
+    request_pin_code,
     revoke_approval_pin,
     set_approval_pin,
 )
@@ -262,9 +266,34 @@ def approvers(actor: Reader, db: DB):
     return list_approvers(db, actor)
 
 
+@router.post("/me/approval-pin/code", status_code=status.HTTP_202_ACCEPTED)
+def request_pin_code_email(actor: Writer, db: DB, background: BackgroundTasks) -> dict[str, str]:
+    """Email a one-time code to your verified address for setting or changing your PIN."""
+    email, code, hashed = request_pin_code(db, actor)
+    db.commit()
+    background.add_task(send_pin_code, actor.user_id, actor.company_id, email, code, hashed)
+    return {"detail": "We've emailed you a code. It works once, for 10 minutes."}
+
+
+@router.get("/me/approval-pin/requirements")
+def pin_requirements(actor: Reader) -> dict[str, bool]:
+    """What setting a PIN needs here (the screen shows the code step only when true)."""
+    return {"email_code_required": pin_code_required()}
+
+
 @router.put("/me/approval-pin", status_code=status.HTTP_204_NO_CONTENT)
 def set_pin(body: PinIn, actor: Writer, db: DB) -> Response:
-    set_approval_pin(db, actor, pin=body.pin, current_password=body.current_password)
+    try:
+        set_approval_pin(
+            db,
+            actor,
+            pin=body.pin,
+            current_password=body.current_password,
+            email_code=body.email_code,
+        )
+    except PinCodeRejected:
+        db.commit()  # keep the counted try, so the 5-try limit holds
+        raise
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

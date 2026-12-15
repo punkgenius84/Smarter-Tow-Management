@@ -1,5 +1,5 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { ApiError, type Driver, type DriverInput, type Member, type Truck, type TruckInput } from "./api";
+import { FormEvent, Fragment, useCallback, useEffect, useState } from "react";
+import { ApiError, type Driver, type DriverInput, type DriverUpdate, type Member, type Truck, type TruckInput } from "./api";
 import { FleetReminders, TruckUpkeepPanel, type UpkeepApi } from "./FleetUpkeep";
 
 const label = (value: string) => value.replaceAll("_", " ");
@@ -15,6 +15,7 @@ export type FleetApi = {
   setTruckStatus: (truckId: string, status: string, reason: string) => Promise<Truck>;
   createDriver: (body: DriverInput) => Promise<Driver>;
   setDuty: (driverId: string, status: string) => Promise<Driver>;
+  updateDriver: (driverId: string, body: DriverUpdate) => Promise<Driver>;
 };
 
 const emptyTruck = {
@@ -57,8 +58,10 @@ export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: Upkeep
   const [statusReason, setStatusReason] = useState<Record<string, string>>({});
   const [driverOpen, setDriverOpen] = useState(false);
   const [driverMember, setDriverMember] = useState("");
+  const [editing, setEditing] = useState<{ id: string; phone: string; license_class: string; license_expires_on: string; light: boolean; medium: boolean; heavy: boolean; reason: string } | null>(null);
   const [licenseClass, setLicenseClass] = useState("");
   const [licenseExpires, setLicenseExpires] = useState("");
+  const [driverPhone, setDriverPhone] = useState("");
   const [classes, setClasses] = useState({ light: true, medium: false, heavy: false });
   const [recordsFor, setRecordsFor] = useState("");
   const [vinCheckFailed, setVinCheckFailed] = useState(false);
@@ -124,12 +127,12 @@ export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: Upkeep
     if (!classes.light && !classes.medium && !classes.heavy) { setError("Choose at least one truck class this driver may operate."); return; }
     void run(async () => {
       const created = await fleet.createDriver({
-        membership_id: driverMember, license_class: licenseClass || null, license_expires_on: licenseExpires || null,
+        membership_id: driverMember, ...(driverPhone.trim() ? { phone: driverPhone.trim() } : {}), license_class: licenseClass || null, license_expires_on: licenseExpires || null,
         can_operate_light: classes.light, can_operate_medium: classes.medium, can_operate_heavy: classes.heavy
       });
       setDrivers(current => [...current, created]);
       setMembers(current => current?.map(row => row.membership_id === created.membership_id ? { ...row, driver_id: created.id } : row) ?? null);
-      setDriverMember(""); setLicenseClass(""); setLicenseExpires(""); setClasses({ light: true, medium: false, heavy: false }); setDriverOpen(false);
+      setDriverMember(""); setDriverPhone(""); setLicenseClass(""); setLicenseExpires(""); setClasses({ light: true, medium: false, heavy: false }); setDriverOpen(false);
       return `${created.display_name} can now be assigned jobs once on duty.`;
     }, "The driver profile could not be added.");
   }
@@ -141,6 +144,33 @@ export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: Upkeep
       setDrivers(current => current.map(row => row.id === updated.id ? updated : row));
       return `${updated.display_name} is now ${label(updated.duty_status)}.`;
     }, "The duty status could not be changed.");
+  }
+
+  function startEdit(item: Driver) {
+    setError("");
+    setEditing({ id: item.id, phone: item.phone ?? "", license_class: item.license_class ?? "", license_expires_on: item.license_expires_on ?? "",
+      light: item.can_operate_light, medium: item.can_operate_medium, heavy: item.can_operate_heavy, reason: "" });
+  }
+
+  function saveEdit(event: FormEvent<HTMLFormElement>, item: Driver) {
+    event.preventDefault();
+    if (!editing) return;
+    const body: DriverUpdate = { reason: editing.reason.trim() };
+    if (editing.phone.trim() !== (item.phone ?? "")) body.phone = editing.phone.trim() || null;
+    if (editing.license_class !== (item.license_class ?? "")) body.license_class = editing.license_class || null;
+    if (editing.license_expires_on !== (item.license_expires_on ?? "")) body.license_expires_on = editing.license_expires_on || null;
+    if (editing.light !== item.can_operate_light) body.can_operate_light = editing.light;
+    if (editing.medium !== item.can_operate_medium) body.can_operate_medium = editing.medium;
+    if (editing.heavy !== item.can_operate_heavy) body.can_operate_heavy = editing.heavy;
+    if (Object.keys(body).length === 1) { setEditing(null); return; }
+    if (!body.reason) { setError("Give a short reason for the change. It goes in the history."); return; }
+    if (!editing.light && !editing.medium && !editing.heavy) { setError("Choose at least one truck class this driver may operate."); return; }
+    void run(async () => {
+      const updated = await fleet.updateDriver(item.id, body);
+      setDrivers(current => current.map(row => row.id === updated.id ? updated : row));
+      setEditing(null);
+      return `${updated.display_name}'s driver profile was updated.`;
+    }, "The driver profile could not be updated.");
   }
 
   const eligible = (members ?? []).filter(row => row.status === "active" && !row.driver_id);
@@ -192,6 +222,7 @@ export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: Upkeep
           <option value="">Choose…</option>
           {eligible.map(row => <option key={row.membership_id} value={row.membership_id}>{row.display_name} ({row.email})</option>)}
         </select></label>
+        <label>Phone (optional)<input type="tel" value={driverPhone} maxLength={40} onChange={event => setDriverPhone(event.target.value)} placeholder="(352) 555-0142" /></label>
         <label>License class (optional)<select value={licenseClass} onChange={event => setLicenseClass(event.target.value)}>
           <option value="">Not recorded</option>{LICENSE_CLASSES.map(item => <option key={item} value={item}>Class {item}</option>)}</select></label>
         <label>License expires (optional)<input type="date" value={licenseExpires} onChange={event => setLicenseExpires(event.target.value)} /></label>
@@ -202,13 +233,30 @@ export function FleetSetup({ fleet, upkeep }: { fleet: FleetApi; upkeep?: Upkeep
         <button className="primary" disabled={busy}>{busy ? "Saving…" : "Add driver"}</button>
       </form> : <p className="muted">Every active team member already has a driver profile. Invite someone first to add another driver.</p>)}
       {!drivers.length ? <p className="muted">No drivers yet.</p>
-        : <table className="data-table"><thead><tr><th>Name</th><th>May operate</th><th>Duty</th><th></th></tr></thead>
-          <tbody>{drivers.map(item => <tr key={item.id}>
+        : <table className="data-table"><thead><tr><th>Name</th><th>Phone</th><th>License</th><th>May operate</th><th>Duty</th><th></th></tr></thead>
+          <tbody>{drivers.map(item => <Fragment key={item.id}><tr>
             <td>{item.display_name}</td>
+            <td>{item.phone ? <a href={`tel:${item.phone}`}>{item.phone}</a> : "—"}</td>
+            <td>{item.license_class ? `Class ${item.license_class}` : "—"}{item.license_expires_on ? ` · expires ${item.license_expires_on}` : ""}</td>
             <td>{[item.can_operate_light && "light", item.can_operate_medium && "medium", item.can_operate_heavy && "heavy"].filter(Boolean).join(", ") || "—"}</td>
             <td><span className={`status-chip duty-${item.duty_status}`}>{label(item.duty_status)}</span></td>
-            <td><button type="button" className="quiet-button" disabled={busy} onClick={() => toggleDuty(item)}>{item.duty_status === "on_duty" ? "Go off duty" : "Put on duty"}</button></td>
-          </tr>)}</tbody></table>}
+            <td><button type="button" className="quiet-button" disabled={busy} onClick={() => toggleDuty(item)}>{item.duty_status === "on_duty" ? "Go off duty" : "Put on duty"}</button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => editing?.id === item.id ? setEditing(null) : startEdit(item)}>{editing?.id === item.id ? "Close" : "Edit"}</button></td>
+          </tr>
+          {editing?.id === item.id && <tr className="edit-row"><td colSpan={6}><form className="form-grid" onSubmit={event => saveEdit(event, item)} aria-label={`Edit ${item.display_name}`}>
+            <label>Phone<input type="tel" value={editing.phone} maxLength={40} onChange={event => setEditing({ ...editing, phone: event.target.value })} placeholder="(352) 555-0142" /></label>
+            <label>License class<select value={editing.license_class} onChange={event => setEditing({ ...editing, license_class: event.target.value })}>
+              <option value="">Not recorded</option>{LICENSE_CLASSES.map(cls => <option key={cls} value={cls}>Class {cls}</option>)}</select></label>
+            <label>License expires<input type="date" value={editing.license_expires_on} onChange={event => setEditing({ ...editing, license_expires_on: event.target.value })} /></label>
+            <fieldset className="check-group"><legend>May operate</legend>
+              {(["light", "medium", "heavy"] as const).map(key => <label key={key} className="check-row">
+                <input type="checkbox" checked={editing[key]} onChange={event => setEditing({ ...editing, [key]: event.target.checked })} /> {key}</label>)}
+            </fieldset>
+            <label className="span-two">Reason for the change<input value={editing.reason} maxLength={500} onChange={event => setEditing({ ...editing, reason: event.target.value })} placeholder="For example: renewed license" /></label>
+            <p className="fine-print span-two">The name comes from the person's account. To make a driver inactive, suspend them on the Team page.</p>
+            <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save changes"}</button>
+          </form></td></tr>}
+          </Fragment>)}</tbody></table>}
     </section>
   </div>;
 }

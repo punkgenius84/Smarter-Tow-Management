@@ -205,11 +205,22 @@ class TruckOut(Out):
 
 class DriverIn(In):
     membership_id: UUID
+    phone: str | None = Field(default=None, max_length=40)
     license_class: str | None = None
     license_expires_on: date | None = None
     can_operate_light: bool = False
     can_operate_medium: bool = False
     can_operate_heavy: bool = False
+
+
+class DriverUpdateIn(In):
+    phone: str | None = Field(default=None, max_length=40)
+    license_class: str | None = None
+    license_expires_on: date | None = None
+    can_operate_light: bool | None = None
+    can_operate_medium: bool | None = None
+    can_operate_heavy: bool | None = None
+    reason: str = Field(max_length=500)
 
 
 class MemberOut(Out):
@@ -230,6 +241,7 @@ class DriverOut(Out):
     id: UUID
     membership_id: UUID
     display_name: str
+    phone: str | None = None
     license_class: str | None
     license_expires_on: date | None
     can_operate_light: bool
@@ -470,6 +482,8 @@ class InvoiceIn(In):
 class PinIn(In):
     pin: str = Field(repr=False)
     current_password: str = Field(repr=False)
+    # Needed when the server sends mail: POST /me/approval-pin/code emails one.
+    email_code: str | None = Field(default=None, max_length=20, repr=False)
 
 
 class ApproverOut(Out):
