@@ -174,6 +174,7 @@ def update_job(job_id: UUID, body: JobDetailsIn, actor: Writer, db: DB):
         expected_version=body.expected_version,
         changes=body.changes,
         reason=body.reason,
+        reprice=body.reprice,
     )
     db.commit()
     return job
@@ -193,6 +194,7 @@ def set_vehicle(job_id: UUID, body: VehicleIn, actor: Writer, db: DB):
         expected_version=body.expected_version,
         vehicle=body.vehicle,
         reason=body.reason,
+        reprice=body.reprice,
     )
     db.commit()
     return vehicle

@@ -451,6 +451,20 @@ def _measurements_for_quote(
     return tuple(out.items())
 
 
+def repricing_open(db: Session, job: Job) -> bool:
+    """A dispatched job whose accepted quote stopped matching it, so it can be re-quoted.
+
+    That happens through a deliberate re-pricing correction (``jobs._repricing``, the only
+    way to change a quoted job's pricing basis after dispatch) or a company timezone change.
+    Cancelled jobs are never re-priced. A completed job can still get its new quote, because
+    it can't be invoiced without one.
+    """
+    if job.status in _REQUOTABLE or job.status == JobStatus.CANCELLED.value:
+        return False
+    quote = current_quote(db, job)
+    return quote is not None and not basis_still_matches(db, job, quote)
+
+
 def _pricing_inputs(
     db: Session,
     job: Job,
@@ -460,8 +474,11 @@ def _pricing_inputs(
     priced_at: datetime | None,
     measurements: Mapping[str, Any] | None = None,
 ) -> tuple[PricingContext, RateScheduleVersion]:
-    if job.status not in _REQUOTABLE:
-        raise JobError(f"Only new or quoted jobs can be priced (this one is {job.status}).")
+    if job.status not in _REQUOTABLE and not repricing_open(db, job):
+        raise JobError(
+            f"Only new or quoted jobs can be priced (this one is {job.status}), unless it was "
+            "re-priced after dispatch."
+        )
     if priced_at is not None and (not isinstance(priced_at, datetime) or priced_at.tzinfo is None):
         raise JobError("priced_at must be timezone-aware.")
     at = priced_at or effective_service_time(job)
@@ -778,8 +795,8 @@ def accept_quote(
     """Record that the customer accepted a sent estimate; ``new`` jobs move to ``quoted``.
 
     The estimate must belong to the job and still match its pricing basis (service type,
-    tow authority, vehicle class). Re-quoting is allowed only before dispatch; the earlier
-    accepted quote is superseded, not deleted.
+    tow authority, vehicle class). Re-quoting is allowed before dispatch, and after dispatch
+    only while ``repricing_open``; the earlier accepted quote is superseded, not deleted.
     """
     require_permission(db, actor, QUOTE_CREATE)
     job = _company_job(db, actor, job_id, lock=True)
@@ -788,8 +805,11 @@ def accept_quote(
             f"The job changed since you loaded it (version {job.version}, "
             f"you had {expected_version}). Reload and try again."
         )
-    if job.status not in _REQUOTABLE:
-        raise JobError(f"A quote can only be accepted before dispatch (job is {job.status}).")
+    if job.status not in _REQUOTABLE and not repricing_open(db, job):
+        raise JobError(
+            f"A quote can only be accepted before dispatch (job is {job.status}), or after a "
+            "deliberate re-pricing correction."
+        )
     eid = _uuid(estimate_id, "estimate_id")
     estimate = db.scalar(
         scope_to_company(
@@ -931,6 +951,7 @@ __all__ = [
     "accept_quote",
     "applicable_schedule",
     "basis_still_matches",
+    "repricing_open",
     "canonical_json",
     "create_schedule_draft",
     "current_quote",

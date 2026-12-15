@@ -162,6 +162,8 @@ class JobParty(Base):
     __tablename__ = "job_parties"
     __table_args__ = (
         UniqueConstraint("id", "company_id", name="uq_job_party_id_company"),
+        # Lets a notice name a party on its own job (Milestone 6 groundwork).
+        UniqueConstraint("id", "company_id", "job_id", name="uq_job_party_id_job"),
         UniqueConstraint("supersedes_id", name="uq_job_party_supersedes_once"),
         ForeignKeyConstraint(
             ["job_id", "company_id"], ["jobs.id", "jobs.company_id"],
