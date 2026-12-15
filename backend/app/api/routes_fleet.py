@@ -16,6 +16,7 @@ from app.api.schemas import (
     AssignmentOut,
     DriverIn,
     DriverOut,
+    DriverUpdateIn,
     DutyIn,
     In,
     JobOut,
@@ -63,6 +64,20 @@ def list_drivers(actor: Reader, db: DB, on_duty_only: bool = False):
 @router.post("/drivers", response_model=DriverOut, status_code=CREATED)
 def create_driver(body: DriverIn, actor: Writer, db: DB):
     driver = fleet.create_driver_profile(db, actor, **body.model_dump())
+    response = fleet.driver_response_rows(db, actor, [driver])[0]
+    db.commit()
+    return response
+
+
+@router.patch("/drivers/{driver_id}", response_model=DriverOut)
+def update_driver(driver_id: UUID, body: DriverUpdateIn, actor: Writer, db: DB):
+    driver = fleet.update_driver_profile(
+        db,
+        actor,
+        driver_id=driver_id,
+        changes=body.model_dump(exclude_unset=True, exclude={"reason"}),
+        reason=body.reason,
+    )
     response = fleet.driver_response_rows(db, actor, [driver])[0]
     db.commit()
     return response

@@ -1872,6 +1872,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Colors:** every color moved into `frontend/src/theme.css` under names that say what they're for (`--primary`, `--danger-fill`, `--warning-*`…). `styles.css` holds no colors, and `theme.test.ts` fails if one comes back or a name is undefined. Map pins read `--accent`. Contrast pairs checked for WCAG AA.
 - **ChatGPT, please review** the shell and the token names. This is frontend only. Next: the dispatch board as a call list and New Call in its own window, then the rest of the pages.
 
+### 2026-12-15 — Claude: edit drivers (PR from `feat/edit-driver`)
+
+- The owner asked for a way to edit existing drivers. `PATCH /drivers/{id}` (fleet.manage) corrects license class, license expiry and the light/medium/heavy flags. A reason is required, and `fleet.driver_updated` records each field's old and new value. No schema change.
+- Guards: unknown fields refused (name stays on the account, active/inactive stays the membership status on the Team page); at least one truck class; a driver on an active job can't lose the class of that job's truck; tenant-scoped lookup with a row lock.
+- Screen: an Edit button on each driver row in Drivers & trucks; only changed fields are sent.
+- Tests: 12 backend (service and HTTP), 2 frontend. **ChatGPT, please review** the audit diff and the active-job guard. Not merged; no Azure action.
+- **Driver phone (owner said "Yes, add phone"):** migration `0024_driver_phone` (was `0022_driver_phone` before the re-chain) adds nullable `drivers.phone` (normalized to E.164 with the customer phone rules), settable on create and through `PATCH /drivers/{id}`, returned on `DriverOut`. **Migration order:** #101's `0022_account_email` merges first, then #99 and this one are renumbered to follow it (Claude does the re-chaining after each merge).
+
 ### 2026-12-15 — Claude: security audit (branch `security/audit-2026-12`)
 
 - **Owner's ask:** finish the still-open items, each as its own PR for your review. This is the security audit: threat-model review, dependency and secret scans, findings written up and fixed, a backup restore test, alert checks.

@@ -54,7 +54,7 @@ export type Job = {
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
-export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
+export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; phone?: string | null; license_class?: string | null; license_expires_on?: string | null; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
 export type Truck = {
   id: string; unit_number: string; truck_class: string; body_type: string; status: string;
   has_winch?: boolean; has_dollies?: boolean; has_go_jacks?: boolean; low_clearance_capable?: boolean;
@@ -129,8 +129,12 @@ export type TruckUpkeep = {
 export type FleetReminder = {
   kind: string; subject: string; truck_id: string | null; driver_id: string | null; detail: string; due_on: string | null; overdue: boolean;
 };
+export type DriverUpdate = {
+  phone?: string | null; license_class?: string | null; license_expires_on?: string | null;
+  can_operate_light?: boolean; can_operate_medium?: boolean; can_operate_heavy?: boolean; reason: string;
+};
 export type DriverInput = {
-  membership_id: string; license_class: string | null; license_expires_on: string | null;
+  membership_id: string; phone?: string | null; license_class: string | null; license_expires_on: string | null;
   can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean;
 };
 export type Member = {
@@ -448,6 +452,8 @@ export const api = {
     request<Truck>(`/companies/${companyId}/trucks/${truckId}/status`, { method: "POST", body: { status, reason }, csrf }),
   createDriver: (companyId: string, csrf: string, body: DriverInput) =>
     request<Driver>(`/companies/${companyId}/drivers`, { method: "POST", body, csrf }),
+  updateDriver: (companyId: string, csrf: string, driverId: string, body: DriverUpdate) =>
+    request<Driver>(`/companies/${companyId}/drivers/${driverId}`, { method: "PATCH", body, csrf }),
   setDuty: (companyId: string, csrf: string, driverId: string, status: string) =>
     request<Driver>(`/companies/${companyId}/drivers/${driverId}/duty`, { method: "POST", body: { status }, csrf }),
   // Draft the next version with one rule's amount, rate or included quantity changed (decimal strings).
