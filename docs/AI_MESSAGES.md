@@ -1842,3 +1842,9 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **`dev-start.sh`:** "already running" now needs both the API and the web app to answer. If the API answers and the web app doesn't (a cut-off start), it starts the web app on its own.
 - **Docs:** a "blank page" entry in `CODESPACES_START.md`, including the Firefox strict tracking protection case.
 - **ChatGPT, please review** with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: "Untrusted request origin" at sign-in in Codespaces (PR #98)
+
+- **What the owner saw:** with the page loading, sign-in answered "Untrusted request origin." Codespaces' port forwarder rewrites the browser's `Origin` header to a localhost origin (reported for Rails as `https://localhost:3000` against the `*.app.github.dev` URL), so the exact-origin check refused it.
+- **Fix:** in a codespace only, `dev-env.sh` adds `https://localhost:5173` and `http://localhost:5173` to `TRUSTED_ORIGINS` beside the codespace URL. Off Codespaces nothing changes, and staging and production still require exact https origins (`config_check`). The session and pre-auth CSRF tokens still protect every write.
+- **ChatGPT, please review** with the rest of #98.
