@@ -55,9 +55,10 @@ def preview(db, actor, mapping=FULL, data=CSV, source="TowBook"):
 
 
 def run(db, actor, mapping=FULL, data=CSV, source="TowBook"):
-    sha = preview(db, actor, mapping, data, source)["file_sha256"]
+    shown = preview(db, actor, mapping, data, source)
     return run_import(db, actor, filename="calls.csv", content_base64=b64(data),
-                      mapping=mapping, source=source, expected_sha256=sha)
+                      mapping=mapping, source=source, expected_sha256=shown["file_sha256"],
+                      expected_plan_sha256=shown["plan_sha256"])
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -111,7 +112,8 @@ def test_preview_ties_calls_to_customers_and_saves_nothing(db: Session, shop) ->
     assert any("VIN not saved" in n for n in rows[7]["notes"])
     assert result["counts"] == {"create": 3, "exists": 0, "repeat": 1, "skip": 2,
                                 "new_customers": 1}
-    assert db.scalar(select(func.count()).select_from(ImportedCall)) == 0
+    assert db.scalar(select(func.count()).select_from(ImportedCall).where(
+        ImportedCall.company_id == shop.owner.company_id)) == 0
     assert "dedupe_key" not in rows[2] and "customer_id" not in rows[2]
 
 
@@ -128,7 +130,8 @@ def test_import_saves_history_only_once(db: Session, shop) -> None:
                      .where(ImportedCall.customer_id == pat.id)) == 2
     # History only: no dispatch jobs were made.
     assert db.scalar(select(func.count()).select_from(Job)) == jobs_before
-    (audit,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "calls.imported"))
+    (audit,) = db.scalars(select(AuditEvent).where(
+        AuditEvent.action == "calls.imported", AuditEvent.company_id == shop.owner.company_id))
     assert audit.details["created"] == 3 and "Pat" not in str(audit.details)
     again = run(db, shop.owner)
     assert again["created"] == 0 and again["customers_created"] == 0
@@ -172,7 +175,7 @@ def test_permission_and_company_scope(db: Session, shop) -> None:
 def test_file_must_match_preview(db: Session, shop) -> None:
     with pytest.raises(DataImportError, match="previewed"):
         run_import(db, shop.owner, filename="calls.csv", content_base64=b64(CSV), mapping=FULL,
-                   source="TowBook", expected_sha256="0" * 64)
+                   source="TowBook", expected_sha256="0" * 64, expected_plan_sha256="0" * 64)
     with pytest.raises(DataImportError, match="call date"):
         preview(db, shop.owner, {"call_ref": 0})
 
@@ -185,7 +188,8 @@ def test_http_call_import(db: Session, shop, http) -> None:
             "source": "TowBook"}
     shown = api.post("/calls/import/preview", body)
     assert shown.status_code == 200, shown.text
-    done = api.post("/calls/import", {**body, "file_sha256": shown.json()["file_sha256"]})
+    done = api.post("/calls/import", {**body, "file_sha256": shown.json()["file_sha256"],
+                                      "plan_sha256": shown.json()["plan_sha256"]})
     assert done.status_code == 200 and done.json()["created"] == 3
     pat = db.scalar(select(Customer).where(Customer.display_name == "Pat Lee"))
     history = api.get(f"/customers/{pat.id}/history")
@@ -294,3 +298,25 @@ def test_the_same_call_number_from_another_system_is_a_different_call(db: Sessio
 def test_the_source_system_is_required(db: Session, shop, source) -> None:
     with pytest.raises(DataImportError, match="system"):
         preview(db, shop.owner, source=source)
+
+
+def test_the_preview_returns_every_row_of_a_long_file(db: Session, shop) -> None:
+    lines = ["Call #,Date,Customer"] + [f"{n},12/01/2026,Customer {n}" for n in range(1, 451)]
+    shown = preview(db, shop.owner, {"call_ref": 0, "call_date": 1, "customer_name": 2},
+                    "\r\n".join(lines) + "\r\n")
+    assert shown["total"] == shown["shown"] == 450
+    assert [row["row"] for row in shown["rows"]] == list(range(2, 452))
+
+
+def test_an_import_whose_outcome_changed_after_the_preview_is_refused(db: Session, shop) -> None:
+    shown = preview(db, shop.owner)
+    # Someone adds Lou Park by hand after the owner looked: that row would now match a saved
+    # customer instead of making a new one.
+    create_customer(db, shop.owner, customer_type="individual", display_name="Lou Park",
+                    contacts=[])
+    with pytest.raises(DataImportError, match="changed since the preview"):
+        run_import(db, shop.owner, filename="calls.csv", content_base64=b64(CSV), mapping=FULL,
+                   source="TowBook", expected_sha256=shown["file_sha256"],
+                   expected_plan_sha256=shown["plan_sha256"])
+    assert db.scalar(select(func.count()).select_from(ImportedCall).where(
+        ImportedCall.company_id == shop.owner.company_id)) == 0

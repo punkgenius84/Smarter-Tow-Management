@@ -13,7 +13,7 @@ const read: ImportRead = {
   ]
 };
 const preview: ImportPreview = {
-  file_sha256: "a".repeat(64), counts: { create: 2, exists: 1, repeat: 0, skip: 0 }, shown: 3, total: 3,
+  file_sha256: "a".repeat(64), plan_sha256: "b".repeat(64), counts: { create: 2, exists: 1, repeat: 0, skip: 0 }, shown: 3, total: 3,
   rows: [
     { row: 2, name: "Pat Lee", customer_type: "individual", phones: ["+13525550142"], email: null, action: "create", problems: [] },
     { row: 3, name: "Marion County Sheriff", customer_type: "agency", phones: [], email: null, action: "create", problems: [] },
@@ -57,9 +57,32 @@ describe("CustomerImport", () => {
     expect(view.textContent).toContain("Already here");
     click(button(view, "Import 2 new customers"));
     await settle();
-    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "a".repeat(64));
+    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "a".repeat(64), "b".repeat(64));
     expect(onImported).toHaveBeenCalled();
     expect(view.textContent).toContain("Imported 2 new customers");
+  });
+
+  it("pages through every row of a long file and filters by result", async () => {
+    const rows = Array.from({ length: 450 }, (_, i) => ({
+      row: i + 2, name: `Customer ${i + 1}`, customer_type: "individual", phones: [], email: null,
+      action: (i === 449 ? "skip" : "create") as "skip" | "create", problems: i === 449 ? ["No name or company in this row."] : []
+    }));
+    const long: ImportPreview = { ...preview, counts: { create: 449, exists: 0, repeat: 0, skip: 1 }, rows, shown: 450, total: 450 };
+    const view = render(<CustomerImport api={makeApi({ preview: vi.fn(async () => long) })} />);
+    await pick(view);
+    click(button(view, "Preview import"));
+    await settle();
+    expect(view.textContent).toContain("Rows 1 to 200 of 450");
+    expect(view.textContent).not.toContain("Customer 450");
+    click(button(view, "Next rows"));
+    click(button(view, "Next rows"));
+    expect(view.textContent).toContain("Rows 401 to 450 of 450");
+    expect(view.textContent).toContain("Customer 450");
+    expect(button(view, "Next rows").disabled).toBe(true);
+    change(byLabel<HTMLSelectElement>(view, "Show"), "skip");
+    expect(view.textContent).toContain("Rows 1 to 1 of 1");
+    expect(view.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(button(view, "Next rows")).toBeUndefined();
   });
 
   it("changing a column clears the old preview", async () => {
@@ -105,7 +128,7 @@ const callRead: ImportRead = {
   ]
 };
 const callPreview: CallImportPreview = {
-  file_sha256: "b".repeat(64), counts: { create: 1, exists: 0, repeat: 0, skip: 1, new_customers: 1 }, shown: 2, total: 2,
+  file_sha256: "b".repeat(64), plan_sha256: "c".repeat(64), counts: { create: 1, exists: 0, repeat: 0, skip: 1, new_customers: 1 }, shown: 2, total: 2,
   rows: [
     { row: 2, call_date: "2026-12-01", call_ref: "1001", customer: "Pat Lee", customer_action: "new", phone: null, customer_type: "individual",
       service: "Accident", pickup: null, destination: null, vehicle: "2014 Mazda 6", plate: null, vin: null, truck: null, driver: null,
@@ -141,7 +164,7 @@ describe("CallImport", () => {
     expect(api.preview).toHaveBeenCalledWith(expect.anything(), expect.anything(), "TowBook");
     click(button(view, "Import 1 new call"));
     await settle();
-    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "b".repeat(64), "TowBook");
+    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "b".repeat(64), "c".repeat(64), "TowBook");
     expect(view.textContent).toContain("Imported 1 new call. Added 1 new customer.");
     expect(onImported).toHaveBeenCalled();
   });

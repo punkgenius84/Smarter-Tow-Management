@@ -79,7 +79,7 @@ export type ImportFile = { filename: string; content_base64: string };
 export type ImportRead = { file_kind: string; headers: string[]; row_count: number; sample: string[][]; suggested: ImportMapping; fields: { field: string; label: string }[] };
 export type ImportPlanRow = { row: number; name: string; customer_type: string | null; phones: string[]; email: string | null; action: "create" | "exists" | "repeat" | "skip"; problems: string[] };
 export type ImportCounts = { create: number; exists: number; repeat: number; skip: number };
-export type ImportPreview = { file_sha256: string; counts: ImportCounts; rows: ImportPlanRow[]; shown: number; total: number };
+export type ImportPreview = { file_sha256: string; plan_sha256: string; counts: ImportCounts; rows: ImportPlanRow[]; shown: number; total: number };
 export type ImportResult = { created: number; counts: ImportCounts };
 export type CallPlanRow = {
   row: number; call_date: string | null; call_ref: string | null; customer: string | null; customer_action: "matched" | "new" | "none";
@@ -88,7 +88,7 @@ export type CallPlanRow = {
   total_minor: number | null; paid_minor: number | null; action: "create" | "exists" | "repeat" | "skip"; problems: string[]; notes: string[];
 };
 export type CallImportCounts = ImportCounts & { new_customers: number };
-export type CallImportPreview = { file_sha256: string; counts: CallImportCounts; rows: CallPlanRow[]; shown: number; total: number };
+export type CallImportPreview = { file_sha256: string; plan_sha256: string; counts: CallImportCounts; rows: CallPlanRow[]; shown: number; total: number };
 export type CallImportResult = { created: number; customers_created: number; counts: CallImportCounts };
 export type ImportedCall = {
   id: string; source_system: string; call_ref: string | null; call_date: string; service: string | null; pickup: string | null; destination: string | null;
@@ -372,10 +372,10 @@ export const api = {
     request<ImportRead>(`/companies/${companyId}/calls/import/read`, { method: "POST", body: file, csrf }),
   callImportPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, source: string) =>
     request<CallImportPreview>(`/companies/${companyId}/calls/import/preview`, { method: "POST", body: { ...file, mapping, source }, csrf }),
-  importCalls: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string, source: string) =>
-    request<CallImportResult>(`/companies/${companyId}/calls/import`, { method: "POST", body: { ...file, mapping, source, file_sha256: fileSha256 }, csrf }),
-  importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
-    request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
+  importCalls: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string, source: string) =>
+    request<CallImportResult>(`/companies/${companyId}/calls/import`, { method: "POST", body: { ...file, mapping, source, file_sha256: fileSha256, plan_sha256: planSha256 }, csrf }),
+  importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string) =>
+    request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256, plan_sha256: planSha256 }, csrf }),
   customerHistory: (companyId: string, customerId: string) => request<CustomerHistory>(`/companies/${companyId}/customers/${customerId}/history`),
   contacts: (companyId: string, customerId: string) => request<Contact[]>(`/companies/${companyId}/customers/${customerId}/contacts`),
   history: (companyId: string, jobId: string) => request<JobEvent[]>(`/companies/${companyId}/jobs/${jobId}/history`),

@@ -8,7 +8,7 @@ import io
 import zipfile
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.authz import PermissionDenied
@@ -102,17 +102,28 @@ def test_import_creates_only_new_customers_once(db: Session, shop) -> None:
     preview = preview_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV),
                              mapping=MAPPING)
     done = run_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV), mapping=MAPPING,
-                      expected_sha256=preview["file_sha256"])
+                      expected_sha256=preview["file_sha256"],
+                      expected_plan_sha256=preview["plan_sha256"])
     assert done["created"] == 3
     pat = db.scalar(select(Customer).where(Customer.display_name == "Pat Lee"))
     contacts = {(c.kind, c.value, c.sms_consent) for c in db.scalars(
         select(CustomerContact).where(CustomerContact.customer_id == pat.id))}
     assert contacts == {("phone", "+13525550142", False), ("email", "pat@example.com", False)}
-    (audit,) = db.scalars(select(AuditEvent).where(AuditEvent.action == "customers.imported"))
+    (audit,) = db.scalars(select(AuditEvent).where(
+        AuditEvent.action == "customers.imported",
+        AuditEvent.company_id == shop.disp.company_id))
     assert audit.details["created"] == 3 and "Pat" not in str(audit.details)
-    # The same file again adds nothing.
+    # The old preview no longer matches what the file would do now, so it is refused.
+    with pytest.raises(DataImportError, match="Preview it again"):
+        run_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV), mapping=MAPPING,
+                   expected_sha256=preview["file_sha256"],
+                   expected_plan_sha256=preview["plan_sha256"])
+    # A fresh preview of the same file adds nothing.
+    fresh = preview_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV),
+                           mapping=MAPPING)
     again = run_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV), mapping=MAPPING,
-                       expected_sha256=preview["file_sha256"])
+                       expected_sha256=fresh["file_sha256"],
+                       expected_plan_sha256=fresh["plan_sha256"])
     # "Pat Lee again" now matches the saved Pat Lee by phone, so it counts as already here.
     assert again["created"] == 0 and again["counts"]["exists"] == 4
 
@@ -120,7 +131,40 @@ def test_import_creates_only_new_customers_once(db: Session, shop) -> None:
 def test_a_different_file_than_previewed_is_refused(db: Session, shop) -> None:
     with pytest.raises(DataImportError, match="previewed"):
         run_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV), mapping=MAPPING,
-                   expected_sha256="0" * 64)
+                   expected_sha256="0" * 64, expected_plan_sha256="0" * 64)
+
+
+def test_the_preview_returns_every_row_of_a_long_file(db: Session, shop) -> None:
+    lines = ["Customer Name,Account Type,Phone,Second Phone,Email"]
+    lines += [f"Customer {n},,,," for n in range(1, 451)]
+    content = b64("\n".join(lines) + "\n")
+    preview = preview_import(db, shop.disp, filename="t.csv", content_base64=content,
+                             mapping=MAPPING)
+    assert preview["total"] == preview["shown"] == 450
+    assert [row["row"] for row in preview["rows"]] == list(range(2, 452))
+    assert preview["rows"][-1]["name"] == "Customer 450"
+
+
+def test_an_import_whose_outcome_changed_after_the_preview_is_refused(db: Session, shop) -> None:
+    preview = preview_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV),
+                             mapping=MAPPING)
+    # Someone adds Pat Lee by hand after the owner looked at the preview.
+    create_customer(db, shop.disp, customer_type="individual", display_name="Pat Lee",
+                    contacts=[])
+    with pytest.raises(DataImportError, match="changed since the preview"):
+        run_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV), mapping=MAPPING,
+                   expected_sha256=preview["file_sha256"],
+                   expected_plan_sha256=preview["plan_sha256"])
+    assert db.scalar(select(func.count()).select_from(Customer).where(
+        Customer.display_name.like("Pat Lee%"))) == 1
+
+
+def test_the_same_preview_twice_has_the_same_fingerprint(db: Session, shop) -> None:
+    first = preview_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV),
+                           mapping=MAPPING)
+    second = preview_import(db, shop.disp, filename="t.csv", content_base64=b64(CSV),
+                            mapping=MAPPING)
+    assert first["plan_sha256"] == second["plan_sha256"] and len(first["plan_sha256"]) == 64
 
 
 def test_reads_xlsx_with_numbers_as_phone_numbers(db: Session, shop) -> None:
@@ -197,10 +241,25 @@ def test_http_import(db: Session, shop, http) -> None:
     body = {"filename": "t.csv", "content_base64": b64(CSV), "mapping": read.json()["suggested"]}
     preview = api.post("/customers/import/preview", body)
     assert preview.status_code == 200, preview.text
-    run = api.post("/customers/import", {**body, "file_sha256": preview.json()["file_sha256"]})
+    run = api.post("/customers/import", {**body, "file_sha256": preview.json()["file_sha256"],
+                                         "plan_sha256": preview.json()["plan_sha256"]})
     assert run.status_code == 200, run.text
     assert run.json()["created"] == 3
     bad = api.post("/customers/import/read", {"filename": "t.pdf", "content_base64": b64("%PDF")})
     assert bad.status_code == 422
     assert api.post("/customers/import/read", {"filename": "t.csv", "content_base64": b64(CSV)},
                     csrf=False).status_code == 403
+
+
+def test_a_skipped_row_does_not_hide_a_later_good_row(db: Session, shop) -> None:
+    content = b64("Customer Name,Company,Account Type,Phone,Email\r\n"
+                  "Dana Reyes,,,call me,dana@example.com\r\n"
+                  "Dana Reyes,,,,\r\n"
+                  "Dana R,,,,dana@example.com\r\n")
+    preview = preview_import(db, shop.disp, filename="t.csv", content_base64=content,
+                             mapping=MAPPING)
+    assert [row["action"] for row in preview["rows"]] == ["skip", "create", "create"]
+    done = run_import(db, shop.disp, filename="t.csv", content_base64=content, mapping=MAPPING,
+                      expected_sha256=preview["file_sha256"],
+                      expected_plan_sha256=preview["plan_sha256"])
+    assert done["created"] == 2

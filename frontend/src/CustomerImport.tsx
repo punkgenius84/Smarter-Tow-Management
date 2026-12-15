@@ -6,18 +6,21 @@ import { formatMoney } from "./money";
 export type ImportSteps<P, R> = {
   read: (file: ImportFile) => Promise<ImportRead>;
   preview: (file: ImportFile, mapping: ImportMapping) => Promise<P>;
-  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string) => Promise<R>;
+  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string) => Promise<R>;
 };
 export type ImportApi = ImportSteps<ImportPreview, ImportResult>;
 /** Past calls also name the system the file came from, so call numbers from two systems never collide. */
 export type CallImportApi = {
   read: (file: ImportFile) => Promise<ImportRead>;
   preview: (file: ImportFile, mapping: ImportMapping, source: string) => Promise<CallImportPreview>;
-  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string, source: string) => Promise<CallImportResult>;
+  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string, source: string) => Promise<CallImportResult>;
 };
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const ACTION_LABEL = { create: "New", exists: "Already here", repeat: "Repeat in file", skip: "Skipped" } as const;
+type Action = keyof typeof ACTION_LABEL;
+const ACTIONS = Object.keys(ACTION_LABEL) as Action[];
+const PAGE_SIZE = 200;
 
 function readBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -34,10 +37,10 @@ function problem(err: unknown, what: string): string {
   return err instanceof Error ? err.message : "Something went wrong. Try again.";
 }
 
-type PreviewBase<Row> = { file_sha256: string; counts: { create: number; exists: number; repeat: number; skip: number }; rows: Row[]; shown: number; total: number };
+type PreviewBase<Row> = { file_sha256: string; plan_sha256: string; counts: { create: number; exists: number; repeat: number; skip: number }; rows: Row[]; shown: number; total: number };
 type ResultBase = { created: number; counts: { exists: number; skip: number } };
 
-type Kind<Row, P extends PreviewBase<Row>, R extends ResultBase> = {
+type Kind<Row extends { action: Action }, P extends PreviewBase<Row>, R extends ResultBase> = {
   eyebrow: string;
   title: string;
   fileLabel: string;
@@ -56,7 +59,7 @@ type Kind<Row, P extends PreviewBase<Row>, R extends ResultBase> = {
 
 function plural(count: number, [one, many]: [string, string]) { return `${count} ${count === 1 ? one : many}`; }
 
-function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api, kind, onImported, options, optionsKey = "" }: {
+function DataImport<Row extends { action: Action }, P extends PreviewBase<Row>, R extends ResultBase>({ api, kind, onImported, options, optionsKey = "" }: {
   api: ImportSteps<P, R>; kind: Kind<Row, P, R>; onImported?: (result: R) => void;
   /** Extra choices shown with the column mapping. A change to optionsKey drops the preview. */
   options?: ReactNode; optionsKey?: string;
@@ -68,11 +71,14 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
   const [result, setResult] = useState<R | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [show, setShow] = useState<"all" | Action>("all");
+  const [page, setPage] = useState(0);
 
   useEffect(() => { setPreview(null); }, [optionsKey]);
 
   function reset() {
     setFile(null); setInfo(null); setMapping({}); setPreview(null); setResult(null); setError("");
+    setShow("all"); setPage(0);
   }
 
   async function pick(picked: File | undefined) {
@@ -96,7 +102,7 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
   async function check() {
     if (!file) return;
     setBusy(true); setError("");
-    try { setPreview(await api.preview(file, mapping)); }
+    try { setPreview(await api.preview(file, mapping)); setShow("all"); setPage(0); }
     catch (err) { setError(problem(err, kind.noun[1])); }
     finally { setBusy(false); }
   }
@@ -105,13 +111,18 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
     if (!file || !preview) return;
     setBusy(true); setError("");
     try {
-      const done = await api.run(file, mapping, preview.file_sha256);
+      const done = await api.run(file, mapping, preview.file_sha256, preview.plan_sha256);
       setResult(done); setPreview(null); onImported?.(done);
     } catch (err) { setError(problem(err, kind.noun[1])); }
     finally { setBusy(false); }
   }
 
   const ready = kind.ready(mapping);
+  // The preview holds every row; the screen pages through them so all can be checked.
+  const listed = preview ? (show === "all" ? preview.rows : preview.rows.filter(row => row.action === show)) : [];
+  const pages = Math.max(1, Math.ceil(listed.length / PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const pageRows = listed.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
 
   return <section className="panel customer-import">
     <div className="section-title"><div><p className="eyebrow">{kind.eyebrow}</p><h2>{kind.title}</h2></div></div>
@@ -142,10 +153,24 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
     </>}
     {preview && !result && <div className="import-preview">
       <p role="status"><strong>{preview.counts.create} new</strong>, {preview.counts.exists} already here, {preview.counts.repeat} repeated in the file, {preview.counts.skip} skipped.{kind.summary ? ` ${kind.summary(preview)}` : ""}</p>
-      {preview.shown < preview.total && <p className="muted">Showing the first {preview.shown} of {preview.total} rows.</p>}
+      <div className="import-paging">
+        <label>Show
+          <select value={show} onChange={event => { setShow(event.target.value as "all" | Action); setPage(0); }} disabled={busy}>
+            <option value="all">All rows ({preview.total})</option>
+            {ACTIONS.map(action => <option key={action} value={action}>{ACTION_LABEL[action]} ({preview.counts[action]})</option>)}
+          </select>
+        </label>
+        {listed.length > 0 && <span className="muted" role="status">
+          Rows {current * PAGE_SIZE + 1} to {current * PAGE_SIZE + pageRows.length} of {listed.length}
+        </span>}
+        {pages > 1 && <>
+          <button type="button" className="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous rows</button>
+          <button type="button" className="secondary" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next rows</button>
+        </>}
+      </div>
       <div className="table-wrap"><table>
         <thead><tr>{kind.headers.map(h => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{preview.rows.map(row => <tr key={kind.rowKey(row)}>{kind.cells(row).map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
+        <tbody>{pageRows.map(row => <tr key={kind.rowKey(row)}>{kind.cells(row).map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
       </table></div>
       <button type="button" disabled={busy || !preview.counts.create} onClick={() => void importNow()}>
         {preview.counts.create ? `Import ${plural(preview.counts.create, ["new " + kind.noun[0], "new " + kind.noun[1]])}` : "Nothing new to import"}
@@ -188,7 +213,7 @@ export function CallImport({ api, onImported }: { api: CallImportApi; onImported
   const steps = useMemo<ImportSteps<CallImportPreview, CallImportResult>>(() => ({
     read: api.read,
     preview: (file, mapping) => api.preview(file, mapping, system),
-    run: (file, mapping, sha) => api.run(file, mapping, sha, system)
+    run: (file, mapping, sha, plan) => api.run(file, mapping, sha, plan, system)
   }), [api, system]);
   const options = <label>Which system is this file from?
     <input value={source} maxLength={40} onChange={event => setSource(event.target.value)} />

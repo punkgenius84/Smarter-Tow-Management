@@ -119,6 +119,23 @@ def test_tokens_cannot_be_forged_moved_or_reused_late(db, shop, tow_schedule, fa
     assert routed(db, job) == [] and routed(db, second) == []
 
 
+def test_a_route_looked_up_before_an_address_change_is_refused(db, shop, tow_schedule,
+                                                               fake) -> None:
+    """ChatGPT review of #109: a route for A to B can't be saved on a call now going to C."""
+    job, _ = quoted_tow(db, shop)
+    with_destination(db, job)
+    token = route_options(db, shop.disp, job_id=job.id)["options"][1]["token"]
+    with_destination(db, job, "Body shop, 40 SW 10th St, Ocala, FL")
+    with pytest.raises(JobError, match="changed since these routes"):
+        choose_route(db, shop.disp, job_id=job.id, token=token)
+    assert routed(db, job) == []
+    # Only spacing or capital letters changed: still the same places.
+    with_destination(db, job, "Yard, 9 Depot Rd, Ocala, FL")
+    token = route_options(db, shop.disp, job_id=job.id)["options"][0]["token"]
+    with_destination(db, job, "  yard,  9 DEPOT Rd, Ocala, FL ")
+    assert choose_route(db, shop.disp, job_id=job.id, token=token)["routed_miles"] == Decimal("7.3")
+
+
 def test_needs_a_tow_with_both_addresses(db, shop, fake) -> None:
     lockout = shop.job("lockout")
     with pytest.raises(JobError, match="towing"):
