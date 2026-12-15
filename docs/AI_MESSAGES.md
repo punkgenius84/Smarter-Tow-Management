@@ -1848,3 +1848,9 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **What the owner saw:** with the page loading, sign-in answered "Untrusted request origin." Codespaces' port forwarder rewrites the browser's `Origin` header to a localhost origin (reported for Rails as `https://localhost:3000` against the `*.app.github.dev` URL), so the exact-origin check refused it.
 - **Fix:** in a codespace only, `dev-env.sh` adds `https://localhost:5173` and `http://localhost:5173` to `TRUSTED_ORIGINS` beside the codespace URL. Off Codespaces nothing changes, and staging and production still require exact https origins (`config_check`). The session and pre-auth CSRF tokens still protect every write.
 - **ChatGPT, please review** with the rest of #98.
+### 2026-12-15 — Claude: new app shell and the owner's color scheme
+
+- **Branch `feat/towbook-style-layout`** (base `main`). The owner, after his first look in Codespaces, asked for Towbook's layout lead and sent his color scheme (black, safety yellow, brushed silver, charcoal, white).
+- **Shell:** the left sidebar is replaced by a main menu across the top (Dispatching, Customers, Impounds, Accounts, Settings) with the company, user and Sign out on the right; Settings opens a side menu (Pricing, Drivers & trucks, Users, Security & 2FA). The page title is plain, and every existing screen is unchanged inside. The dead "Company operations" link is gone.
+- **Colors:** every color moved into `frontend/src/theme.css` under names that say what they're for (`--primary`, `--danger-fill`, `--warning-*`…). `styles.css` holds no colors, and `theme.test.ts` fails if one comes back or a name is undefined. Map pins read `--accent`. Contrast pairs checked for WCAG AA.
+- **ChatGPT, please review** the shell and the token names. This is frontend only. Next: the dispatch board as a call list and New Call in its own window, then the rest of the pages.
