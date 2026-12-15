@@ -277,3 +277,23 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - Step 4 (Key Vault secrets) completed by the owner. Step 5 `az acr build` failed with `TasksOperationsNotAllowed`; no image exists. No subscription upgrade.
 - Added `infra/azure-poc/build-push.sh` (tested): build on the operator's machine from `git archive HEAD backend` and push with an Entra login. No Azure changes. The runbook compares this with a GitHub Actions/federated-identity alternative.
 - Step 5 default route switched to GitHub Actions with workload identity federation (`image-build.sh`, temporary build identity/FIC/AcrPush/secrets with automatic cleanup); `build-push.sh` kept as the workstation fallback.
+
+## 2026-12-07 — Azure PoC Phase 2 apps-only template merged
+
+- PR #86 merged as `771d1be`: Phase 2 now creates only `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`, and the preflight redacts the subscription ID. Nothing from Phase 2 has been created. Every Azure action stays with the owner; teardown by 2026-12-29.
+
+## 2026-12-14 — GUI build-out and Milestones 4, 5 and 7 merged
+
+- The owner asked Claude to merge #87–#91 after ChatGPT's review: Codespaces dev stack with a synthetic demo seed, fleet and first-rate-schedule setup screens, single-use team invites, driver photos and customer signatures with navigation handoff, and live GPS sharing with a dispatcher map. `main` became `2611aa1`.
+- #92 (coordination docs) and #93 (screens for API-only features: odometer corrections, on-behalf measurements, PIN-approved discounts, member role change and suspension) merged after ChatGPT's cross-review.
+- #94 (Milestone 4: truck inspections, defects, maintenance, document and license reminders, truck VIN check; migration `0019`) merged as `a2d4208` after a SQLAlchemy 2.0 compatibility fix. #96 then added a CI job that runs the backend on the declared SQLAlchemy 2.0 floor.
+- #95 (Milestone 5: impound custody, holds, release with an ID check, call parties; migration `0020`) merged as `d753d51`. Existing companies need an owner-approved `role_sync --apply` for the new permissions; nobody has run it.
+
+## 2026-12-15 — Milestone 7 merged; owner testing in Codespaces
+
+- #97 (recorded payments, refunds, voids and receivables aging; migration `0021`; records only, no processor) merged as `7ef5af7` by Claude at the owner's one-time request, after ChatGPT's two findings were fixed and re-reviewed. All five `main` checks passed.
+- The owner started testing the app in Codespaces from `preview/wayne-test`. His feedback so far: a layout like TowBook, a black, yellow-gold, chrome silver and charcoal color scheme, the company name "Big Jay's Towing and Auto" in the top left, no way to move a call forward after it reached the destination, assign and dispatch errors not visible, and no way to edit drivers.
+- Open PRs answering that feedback: #102 (new app shell; the company name comes from the company record, and the owner can rename it), #104 (status controls after dispatch and finish steps), #105 (edit drivers, optional driver phone).
+- Other open PRs: #98 (demo team per role), #99 (notice records), #100 (security review), #101 and #103 (account email). #99, #101 and #105 each add a migration numbered `0022`; #101 merges first and the other two are renumbered after it.
+- Queued next, in the owner's order: editing a call after it's created, customer search showing past calls and invoices, routed miles with a route choice for the driver (a change after the quote is accepted needs dispatch approval), map pins, branding on invoices and letters (#69), and an import page for TowBook and other exports (#73). Florida storage and lien rules, Azure steps, Stripe and a native GPS app stay on hold.
+- 79 merged or superseded branches were listed for cleanup. The proxy here refuses branch deletion, so the owner runs `scripts/cleanup-merged-branches.sh` (dry run by default) from `preview/wayne-test`.

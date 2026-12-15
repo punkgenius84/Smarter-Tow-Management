@@ -6,40 +6,50 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-12-03, `main` @ `96d131b`)
+## Status snapshot (2026-12-15, `main` @ `7ef5af7`)
 
-Verified against the current `main` commit and GitHub Actions. PRs #46, #47, #49, #51, #53, #56, #58, #59 and #61 are merged. PR #56 delivered readiness/liveness, request IDs and redacted structured logs, paper back-entry, a printable run sheet and a paper-dispatch runbook. PR #59 (issue #57) delivered deployment preparation, recovery runbooks and the hosting comparison; its post-merge CI run [46902374830](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/46902374830) passed Backend checks (1,020 tests), Frontend build and Container release rehearsal. PR #61 clarified that restore-drill results are future acceptance criteria, not a completed drill; it merged as `02bf353`. PR #62 reconciled the Phase 0 status, and issue #57 is **closed** (2026-12-03). PRs #63 and #64 merged the Azure free-trial PoC **preparation**: IaC, guardrails, a read-only preflight and a guarded teardown. Nothing is deployed. #63's post-merge CI [47043209328](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47043209328) was green. After #64 merged (`a1a92cc`), main's Backend checks went red (run [47127285697](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47127285697)) because the lockfile drift check re-resolved against live PyPI and picked up a new FastAPI release; PR #65 fixed the check and merged as `96d131b`; main's post-merge CI [47129143211](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/47129143211) is green again: Backend checks (1,020 tests), Frontend build, Container release rehearsal, Azure PoC (109 tests). **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no environment is deployed.
+Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jobs on `7ef5af7` passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Container release rehearsal, Azure PoC template and guardrails). Since the 2026-12-03 snapshot, PRs #66, #68, #70–#72, #74–#77, #79–#82 and #84–#86 merged (Azure PoC preparation and Phase 1, docs reconciliation), then on 2026-12-14 the GUI build-out #87–#91, #92 (docs), #93 (screens for API-only features), #94 (Milestone 4), #95 (Milestone 5), #96 (SQLAlchemy 2.0 floor CI) and #97 (Milestone 7 recorded payments). **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no production environment is deployed.
 
 | Area | State | Evidence |
 | --- | --- | --- |
 | Tenant identity, memberships, roles, audit | **Done (backend)** | #1, #6, migration `0001` |
 | Browser sessions, CSRF, login throttling | **Done (API + E2E login)** | #4 (ADR-0006), #10, `0002`-`0004` |
 | Separate migrator/runtime DB roles | **Done** | #12 (ADR-0007 phase 1). RLS itself is *not* enabled. |
-| Fleet: trucks, driver profiles, duty | **API**; read-only fleet summary in the app | #13, #27, #31 |
-| Customers, jobs, vehicles, job event history | **API + E2E**: call intake with customer pick/create, customer directory, job history and notes | #16, #27, #31, #43 |
+| Team: invites, roles, suspension | **API + E2E** (single-use invite links, Team page, role change and suspension) | #89, #93 |
+| Fleet: trucks, driver profiles, duty | **API + E2E** (set up trucks and drivers in the app) | #13, #88 |
+| Truck inspections, defects, maintenance, document and license reminders, truck VIN check | **API + E2E** | #94 (`0019`) |
+| Customers, jobs, vehicles, job event history | **API + E2E** | #16, #31, #43 |
 | Job lifecycle state machine | **API + E2E** (dispatcher and driver status steps) | #18, #31 |
 | Assignment, queues, truck suitability | **API + E2E** (assign and dispatch) | #19, #31 |
-| Rate schedules, estimates, accepted quotes | **API + E2E**: estimate → customer acceptance → quote; rate-schedule screen (view versions and rule conditions, one-rule revision, PIN publish). Creating a schedule from scratch is API/CLI only. | #20, #24, #31, #49 |
-| Final measurements, odometer corrections, on-scene add-ons, invoices | **API + E2E** for invoice issuing and driver odometer / on-scene reports; odometer corrections and dispatcher on-behalf entry are **API only** | #21, #22, #26, #46, #47 |
-| Price-change approval PINs | **API + E2E** for setting your own PIN and publishing schedules; discount approvals and PIN revoke are **API only** | #25, #49 |
+| Rate schedules, estimates, accepted quotes | **API + E2E**, including a first schedule from a public starting sheet | #20, #24, #31, #49, #88 |
+| Final measurements, odometer corrections, on-scene add-ons, invoices, discounts with PIN | **API + E2E** | #21, #22, #26, #46, #47, #93 |
+| Driver photos, customer signatures, navigation handoff | **API + E2E** | #90 |
+| Live GPS sharing on active jobs, dispatcher map | **API + E2E** (browser location while a job is active; no native phone app) | #91 |
+| Impound custody: intake, lot spot, holds, release with ID check, call parties | **API + E2E**; no storage charges or legal rules | #95 (`0020`) |
+| Recorded payments, refunds, voids, receivables aging | **API + E2E**; records only, no card processor or money movement | #97 (`0021`) |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
-| Company-admin TOTP two-factor | **API + E2E** (sign-in step, enrollment, security page) | #30, #31 |
+| Company-admin TOTP two-factor | **API + E2E** | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
-| Account email (password reset, PIN recovery, notices) | **Plan only**, not authorized to build | #39 (`docs/EMAIL_RECOVERY_PLAN.md`) |
+| Dev stack and synthetic demo data (Codespaces) | **Done (dev only)** | #87 |
+| Account email (password reset, verification, PIN recovery, notices) | **Open PRs**, not merged: Phase A #101, Phase B #103 | `docs/EMAIL_RECOVERY_PLAN.md` |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
-| Dispatch continuity, redundancy, disaster recovery | **Plan approved**; targets and vendor-neutral criteria approved, but nothing deployed or drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
-| Maps/GPS, impound, Florida compliance, payments, integrations | **Not started** | |
+| Dispatch continuity, redundancy, disaster recovery | **Plan approved**; nothing drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
+| Florida notice timelines and letters (Milestone 6) | **Not started**; records-only groundwork in open PR #99; timelines wait on cited research | #67 |
+| Payment processing, integrations, data import, native GPS app | **Not started** | #73 (import) |
+
+**Open PRs on 2026-12-15:** #98 (demo team per role), #99 (notice records, migration `0022`), #100 (security review), #101 and #103 (account email; #101 adds migration `0022_account_email`), #102 (new app shell and tenant company name), #104 (status controls after dispatch), #105 (edit drivers and driver phone, migration `0022_driver_phone`). Three PRs each add a migration numbered `0022`; #101 lands first and the others are renumbered to follow it before they merge.
 
 **Launch gates (still open):**
 
 - **Hosting provider and deployment remain undecided.** The owner approved ADR-0009's vendor-neutral criteria, but has not selected a provider. `HOSTING_COMPARISON.md` (PR #59) scores Azure, AWS, Google Cloud and DigitalOcean against them without selecting one. No production environment, deploy workflow or runtime secret injection exists. The only IaC is the PoC's (`infra/azure-poc/`), which is not Phase 1 infrastructure.
-- **Azure free-trial PoC: prepared, not run.** The owner approved a bounded PoC on the free trial (US$200 credit, expiring 31 Dec 2026, spending limit acceptable) with synthetic data only. Before anything is created, the owner must do the same-day portal check and run the read-only preflight in Cloud Shell (`docs/AZURE_POC.md` steps 0–2). The preflight fetches live Retail Prices API records; its ten meter identities are unconfirmed until that run. Its output and projected credit draw go to the owner for review. No upgrade, Marketplace, DNS, real data or customer traffic.
+- **Azure free-trial PoC: Phase 1 deployed in Central US** (2026-12-07, synthetic data only), Phase 2 apps-only template merged in #86 and not run. Every Azure action is the owner's. Teardown by 2026-12-29 is mandatory. No upgrade, Marketplace, DNS, real data or customer traffic.
 - **Dispatch continuity / disaster recovery:** owner-approved targets and design only. The §7.1–7.6 runbooks are written (`operations/RUNBOOKS.md`, PR #59) but host-specific steps and rehearsal remain. The `RELIABILITY.md` §9 checklist remains required before the first real company: redundant app instances and database standby, PITR plus independent backups, monitoring, rehearsed runbooks, and passing restore/failover drills. No reliability or uptime claim may be published before deployment and testing.
 - **Duplicate prevention:** the mandatory pre-launch idempotency work for `send_estimate`, `create_customer` and `add_job_note` is **complete**, merged in PR #53 (`492be1c`), with sequential, concurrent, changed-payload and tenant-isolation coverage.
-- **Account email remains plan-only**; Step A has not been authorized.
+- **Account email** is in open PRs #101 and #103; mail stays off by default until a host configures it.
 - **PostgreSQL RLS** (ADR-0007 phases 2+) is not enabled.
-- **Screens missing for existing API features:** odometer corrections; dispatcher on-behalf measurements; discounts with PIN approval; creating a rate schedule from scratch. No API lists a company's approvers yet, so publishing uses the signed-in approver.
+- **Screens for API-only features** (odometer corrections, on-behalf measurements, discounts with PIN) shipped in #93. Building a rate schedule entirely from scratch is still API/CLI only. No API lists a company's approvers yet, so publishing uses the signed-in approver.
+- **Existing companies need an owner-approved `role_sync --apply`** to get the Milestone 5 and 7 permissions; nobody has run it.
 - **Tax:** jump-start taxability is pending accountant confirmation; currently untaxed (owner decision).
 - **Legal check before charging:** Florida auto-renewal statute review for billing (`BILLING.md`).
 
