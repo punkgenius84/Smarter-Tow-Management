@@ -62,6 +62,12 @@ export type CustomerHistoryRow = {
   total_minor: number | null; paid_minor: number | null; balance_minor: number | null; payment_status: string | null;
 };
 export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[] };
+export type RouteOption = { token: string; miles: string; minutes: number; summary: string; differs_from_quote: boolean };
+export type RouteOptions = { provider_label: string; quoted_miles: string | null; options: RouteOption[] };
+export type RouteStatus = {
+  job_id: string; routing_available: boolean; provider_label: string | null; quoted_miles: string | null;
+  routed_miles: string | null; routed_by: string | null; needs_approval: boolean;
+};
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
@@ -344,6 +350,11 @@ export const api = {
   // A discount carries a manager's or owner's PIN approval inline; the server checks it in the same call.
   issueInvoice: (companyId: string, csrf: string, jobId: string, body: InvoiceRequest) =>
     request<PricingDocument>(`/companies/${companyId}/jobs/${jobId}/invoice`, { method: "POST", body, csrf }),
+  routeStatus: (companyId: string, jobId: string) => request<RouteStatus>(`/companies/${companyId}/jobs/${jobId}/routes`),
+  routeLookup: (companyId: string, csrf: string, jobId: string) =>
+    request<RouteOptions>(`/companies/${companyId}/jobs/${jobId}/routes/lookup`, { method: "POST", body: {}, csrf }),
+  routeChoose: (companyId: string, csrf: string, jobId: string, token: string) =>
+    request<RouteStatus>(`/companies/${companyId}/jobs/${jobId}/routes/choose`, { method: "POST", body: { token }, csrf }),
   measurements: (companyId: string, jobId: string) =>
     request<Measurement[]>(`/companies/${companyId}/jobs/${jobId}/measurements`),
   // Values are decimal strings end to end; the server rejects JSON numbers for measurements.

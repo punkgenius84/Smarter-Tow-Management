@@ -58,6 +58,34 @@ class CustomerOut(Out):
     created_at: datetime
 
 
+class RouteChoiceIn(In):
+    token: str = Field(max_length=2000)
+
+
+class RouteOptionOut(Out):
+    token: str
+    miles: Decimal
+    minutes: int
+    summary: str
+    differs_from_quote: bool
+
+
+class RouteOptionsOut(Out):
+    provider_label: str
+    quoted_miles: Decimal | None
+    options: list[RouteOptionOut]
+
+
+class RouteStatusOut(Out):
+    job_id: UUID
+    routing_available: bool
+    provider_label: str | None
+    quoted_miles: Decimal | None
+    routed_miles: Decimal | None
+    routed_by: str | None
+    needs_approval: bool
+
+
 class CustomerHistoryRow(Out):
     job_id: UUID
     job_number: int

@@ -27,6 +27,7 @@ import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMe
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CompanyProfile } from "./CompanyProfile";
+import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
@@ -100,6 +101,7 @@ export default function App() {
   const [lowClearance, setLowClearance] = useState("");
   const [selectedJobId, setSelectedJobId] = useState("");
   const [loadedMiles, setLoadedMiles] = useState("");
+  const [loadedMilesRoute, setLoadedMilesRoute] = useState("");
   const [deadheadMiles, setDeadheadMiles] = useState("");
   const [serviceDistanceMiles, setServiceDistanceMiles] = useState("");
   const [winchFeet, setWinchFeet] = useState("");
@@ -124,7 +126,7 @@ export default function App() {
   const forcedDriverMode = driverMode && page !== "driver";
   const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
   useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
-  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setRequoteOpen(false); setEditOpen(false); setTruckCheck(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); if (jobId !== selectedJobId) { setLoadedMiles(""); setLoadedMilesRoute(""); } setRequoteOpen(false); setEditOpen(false); setTruckCheck(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const selectedJobVersion = selectedJob?.version;
@@ -221,6 +223,11 @@ export default function App() {
     deadhead: body => api.recordDeadhead(companyId, csrf, selectedJobId, body),
     routingEstimate: body => api.recordRoutingEstimate(companyId, csrf, selectedJobId, body)
   }), [companyId, csrf, selectedJobId]);
+  const routesApi = useMemo<RoutesApi>(() => ({
+    status: jobId => api.routeStatus(companyId, jobId),
+    lookup: jobId => api.routeLookup(companyId, csrf, jobId),
+    choose: (jobId, token) => api.routeChoose(companyId, csrf, jobId, token)
+  }), [companyId, csrf]);
   const issueInvoice = useCallback((body: InvoiceRequest) => api.issueInvoice(companyId, csrf, selectedJobId, body), [companyId, csrf, selectedJobId]);
   const loadApprovers = useCallback(() => api.approvers(companyId), [companyId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
@@ -529,7 +536,7 @@ export default function App() {
       setPaperCall(emptyPaperCall);
       clearActionKey(`create-job:${companyId}`);
       if (created.paper_ref) setJobActionMessage(`Paper call ${created.paper_ref} entered as job #${created.number}. Write #${created.number} next to it on the run sheet.`);
-      setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false);
+      setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false); setLoadedMiles(""); setLoadedMilesRoute("");
       setJobs(await api.jobs(companyId));
     } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
     finally { setBusy(false); }
@@ -569,7 +576,7 @@ export default function App() {
         towMeasurements.skates_dollies = { value: skatesDollies, source: "dispatcher_entered" };
       }
       const body = job.service_type === "tow"
-        ? { loaded_miles: loadedMiles.trim(), loaded_miles_source: "dispatcher_entered", measurements: towMeasurements }
+        ? { loaded_miles: loadedMiles.trim(), loaded_miles_source: loadedMilesRoute ? "routing_estimate" : "dispatcher_entered", measurements: towMeasurements }
         : { measurements: { service_distance_miles: { value: serviceDistanceMiles.trim(), source: "dispatcher_entered" } } };
       const estimateAction = estimateActionName(companyId, job.id, body);
       let estimate: Snapshot;
@@ -900,6 +907,7 @@ export default function App() {
               {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
               <FinishSteps job={job} forDriver />
               {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
+              {job.service_type === "tow" && job.destination_address && <RoutePicker key={`${companyId}:${job.id}:${job.status}:route`} jobId={job.id} mode="record" api={routesApi} forDriver />}
               <DriverMeasurements key={`${companyId}:${job.id}:${job.status}`} job={job} load={loadMeasurements} recordOdometer={recordOdometer} recordReport={recordReport} />
               <Evidence key={`${companyId}:${job.id}:evidence`} companyId={companyId} csrf={csrf} jobId={job.id} canAdd={FIELD_EVIDENCE_STATUSES.has(job.status)} />
             </article>;
@@ -936,7 +944,11 @@ export default function App() {
             {(selectedJob.status === "new" || (selectedJob.status === "quoted" && requoteOpen)) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
               <h3>{selectedJob.status === "quoted" ? "Update the customer estimate" : "1. Prepare the customer estimate"}</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
-                <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
+                <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => { setLoadedMiles(event.target.value); setLoadedMilesRoute(""); }} /></label>
+                <div className="span-two">
+                  <RoutePicker key={`${companyId}:${selectedJob.id}:estimate-route`} jobId={selectedJob.id} mode="estimate" api={routesApi} onPick={(option, label) => { setLoadedMiles(option.miles); setLoadedMilesRoute(`${label}: ${option.summary}`); }} />
+                  {loadedMilesRoute && <p className="fine-print">Loaded miles from the route ({loadedMilesRoute}). Typing a number replaces it.</p>}
+                </div>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
                 <label>Winch feet (leave blank if none)<input type="number" min="0" step="any" value={winchFeet} onChange={event => setWinchFeet(event.target.value)} /></label>
                 <label>Skates / dollies used<select value={skatesDollies} onChange={event => setSkatesDollies(event.target.value)} required><option value="">Select</option><option value="0">No</option><option value="1">Yes</option></select></label>
@@ -966,6 +978,7 @@ export default function App() {
               <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
               <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button>{!requoteOpen && <button type="button" className="quiet-button" disabled={busy} onClick={() => setRequoteOpen(true)}>Re-quote</button>}</div>
             </div>}
+            {selectedJob.service_type === "tow" && selectedJob.status !== "new" && !(selectedJob.status === "quoted" && requoteOpen) && !isClosed(selectedJob) && <div className="workflow-step"><h3>Route miles</h3><RoutePicker key={`${companyId}:${selectedJob.id}:${selectedJob.version}:route`} jobId={selectedJob.id} mode="record" api={routesApi} /></div>}
             <JobStatusControls key={`${selectedJob.id}:${selectedJob.version}`} job={selectedJob} busy={busy || retryAfter > 0} change={officeStatusChange} />
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
