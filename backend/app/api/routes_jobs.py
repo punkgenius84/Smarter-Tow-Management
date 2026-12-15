@@ -50,6 +50,7 @@ class ImportPreviewIn(ImportFileIn):
 
 class ImportRunIn(ImportPreviewIn):
     file_sha256: str = Field(min_length=64, max_length=64)
+    plan_sha256: str = Field(min_length=64, max_length=64)
 
 
 @router.post("/customers/import/read")
@@ -74,7 +75,8 @@ def import_preview(body: ImportPreviewIn, actor: Writer, db: DB):
 def import_run(body: ImportRunIn, actor: Writer, db: DB):
     result = data_import.run_import(db, actor, filename=body.filename,
                                     content_base64=body.content_base64, mapping=body.mapping,
-                                    expected_sha256=body.file_sha256)
+                                    expected_sha256=body.file_sha256,
+                                    expected_plan_sha256=body.plan_sha256)
     db.commit()
     return result
 

@@ -28,7 +28,9 @@ import base64
 import binascii
 import csv
 import hashlib
+import hmac
 import io
+import json
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -36,7 +38,7 @@ from dataclasses import dataclass
 from typing import Any
 from xml.etree import ElementTree
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.authz import require_permission
@@ -51,7 +53,6 @@ MAX_ROWS = 5000
 MAX_COLUMNS = 60
 MAX_CELL = 500
 MAX_XML_PART = 40 * 1024 * 1024
-PREVIEW_ROWS = 200
 READS_PER_HOUR = 60
 
 FIELDS = ("name", "company", "customer_type", "phone", "phone_2", "email")
@@ -382,10 +383,34 @@ def _plan(db: Session, actor: TenantContext, table: Table,
             entry["action"] = "exists"
         elif display.lower() in seen_names or any(v in seen_values for v in values):
             entry["action"] = "repeat"
-        seen_names.add(display.lower())
-        seen_values.update(values)
+        if entry["action"] == "create":
+            # Only a row that will be saved claims its name and contacts, so a skipped or
+            # already-here row never hides a later good row.
+            seen_names.add(display.lower())
+            seen_values.update(values)
         plan.append(entry)
     return plan
+
+
+# pg_advisory_xact_lock class key for imports: "STMI" as an integer.
+_IMPORT_LOCK = 0x53544D49
+
+
+def lock_imports(db: Session, actor: TenantContext) -> None:
+    """Run one import at a time per company, until this transaction ends.
+
+    Two runs of the same file at once would otherwise both plan a row as new and both save it.
+    The caller plans only after taking the lock, so the second run sees the first one's rows.
+    """
+    db.execute(text("SELECT pg_advisory_xact_lock(:k, hashtext(:c))"),
+               {"k": _IMPORT_LOCK, "c": str(actor.company_id)})
+
+
+def plan_sha256(plan: list[dict[str, Any]]) -> str:
+    """A fingerprint of every row's outcome, so the import does exactly what the preview showed."""
+    encoded = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                         default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _summary(plan: list[dict[str, Any]]) -> dict[str, int]:
@@ -413,18 +438,26 @@ def preview_import(db: Session, actor: TenantContext, *, filename: str, content_
         detail="Too many import steps for now. Try again later.")
     table = read_table(filename, content_base64)
     plan = _plan(db, actor, table, _mapping(mapping, len(table.headers)))
-    return {"file_sha256": table.sha256, "counts": _summary(plan), "rows": plan[:PREVIEW_ROWS],
-            "shown": min(len(plan), PREVIEW_ROWS), "total": len(plan)}
+    # Every row comes back (a file holds at most MAX_ROWS), so the owner can page through all of
+    # them before importing. plan_sha256 pins exactly what they were shown.
+    return {"file_sha256": table.sha256, "plan_sha256": plan_sha256(plan),
+            "counts": _summary(plan), "rows": plan, "shown": len(plan), "total": len(plan)}
 
 
 def run_import(db: Session, actor: TenantContext, *, filename: str, content_base64: str,
-               mapping: Mapping[str, Any], expected_sha256: str) -> dict[str, Any]:
+               mapping: Mapping[str, Any], expected_sha256: str,
+               expected_plan_sha256: str) -> dict[str, Any]:
     """Create the new customers the preview showed. Nothing else changes."""
     require_permission(db, actor, CUSTOMERS_MANAGE)
     table = read_table(filename, content_base64)
     if table.sha256 != expected_sha256:
         raise DataImportError("This isn't the file you previewed. Preview it again first.")
+    lock_imports(db, actor)
     plan = _plan(db, actor, table, _mapping(mapping, len(table.headers)))
+    if not hmac.compare_digest(plan_sha256(plan), expected_plan_sha256):
+        raise DataImportError(
+            "Your customers changed since the preview, so some rows would come out differently. "
+            "Preview it again first.")
     created = 0
     for entry in plan:
         if entry["action"] != "create":

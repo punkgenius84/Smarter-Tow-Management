@@ -258,7 +258,7 @@ export default function App() {
   const importApi = useMemo<ImportApi>(() => ({
     read: file => api.importRead(companyId, csrf, file),
     preview: (file, mapping) => api.importPreview(companyId, csrf, file, mapping),
-    run: (file, mapping, sha) => api.importCustomers(companyId, csrf, file, mapping, sha)
+    run: (file, mapping, sha, plan) => api.importCustomers(companyId, csrf, file, mapping, sha, plan)
   }), [companyId, csrf]);
   const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);

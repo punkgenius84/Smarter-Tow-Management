@@ -80,7 +80,7 @@ export type ImportFile = { filename: string; content_base64: string };
 export type ImportRead = { file_kind: string; headers: string[]; row_count: number; sample: string[][]; suggested: ImportMapping; fields: { field: ImportField; label: string }[] };
 export type ImportPlanRow = { row: number; name: string; customer_type: string | null; phones: string[]; email: string | null; action: "create" | "exists" | "repeat" | "skip"; problems: string[] };
 export type ImportCounts = { create: number; exists: number; repeat: number; skip: number };
-export type ImportPreview = { file_sha256: string; counts: ImportCounts; rows: ImportPlanRow[]; shown: number; total: number };
+export type ImportPreview = { file_sha256: string; plan_sha256: string; counts: ImportCounts; rows: ImportPlanRow[]; shown: number; total: number };
 export type ImportResult = { created: number; counts: ImportCounts };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; phone?: string | null; license_class?: string | null; license_expires_on?: string | null; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
@@ -355,8 +355,8 @@ export const api = {
     request<ImportRead>(`/companies/${companyId}/customers/import/read`, { method: "POST", body: file, csrf }),
   importPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping) =>
     request<ImportPreview>(`/companies/${companyId}/customers/import/preview`, { method: "POST", body: { ...file, mapping }, csrf }),
-  importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
-    request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
+  importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string) =>
+    request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256, plan_sha256: planSha256 }, csrf }),
   customerHistory: (companyId: string, customerId: string) => request<CustomerHistory>(`/companies/${companyId}/customers/${customerId}/history`),
   contacts: (companyId: string, customerId: string) => request<Contact[]>(`/companies/${companyId}/customers/${customerId}/contacts`),
   history: (companyId: string, jobId: string) => request<JobEvent[]>(`/companies/${companyId}/jobs/${jobId}/history`),

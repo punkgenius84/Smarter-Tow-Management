@@ -4,11 +4,13 @@ import { ApiError, type ImportField, type ImportFile, type ImportMapping, type I
 export type ImportApi = {
   read: (file: ImportFile) => Promise<ImportRead>;
   preview: (file: ImportFile, mapping: ImportMapping) => Promise<ImportPreview>;
-  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string) => Promise<ImportResult>;
+  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string, planSha256: string) => Promise<ImportResult>;
 };
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const ACTION_LABEL = { create: "New", exists: "Already here", repeat: "Repeat in file", skip: "Skipped" } as const;
+const PAGE_SIZE = 200;
+type Show = "all" | keyof typeof ACTION_LABEL;
 
 function readBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -38,9 +40,12 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [show, setShow] = useState<Show>("all");
+  const [page, setPage] = useState(0);
 
   function reset() {
     setFile(null); setInfo(null); setMapping({}); setPreview(null); setResult(null); setError("");
+    setShow("all"); setPage(0);
   }
 
   async function pick(picked: File | undefined) {
@@ -64,7 +69,7 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
   async function check() {
     if (!file) return;
     setBusy(true); setError("");
-    try { setPreview(await api.preview(file, mapping)); }
+    try { setPreview(await api.preview(file, mapping)); setShow("all"); setPage(0); }
     catch (err) { setError(problem(err)); }
     finally { setBusy(false); }
   }
@@ -73,13 +78,17 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
     if (!file || !preview) return;
     setBusy(true); setError("");
     try {
-      const done = await api.run(file, mapping, preview.file_sha256);
+      const done = await api.run(file, mapping, preview.file_sha256, preview.plan_sha256);
       setResult(done); setPreview(null); onImported?.(done);
     } catch (err) { setError(problem(err)); }
     finally { setBusy(false); }
   }
 
   const ready = mapping.name != null || mapping.company != null;
+  const listed = preview ? (show === "all" ? preview.rows : preview.rows.filter(row => row.action === show)) : [];
+  const pages = Math.max(1, Math.ceil(listed.length / PAGE_SIZE));
+  const current = Math.min(page, pages - 1);
+  const pageRows = listed.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
 
   return <section className="panel customer-import">
     <div className="section-title"><div><p className="eyebrow">IMPORT</p><h2>Import customers</h2></div></div>
@@ -108,10 +117,25 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
     </>}
     {preview && !result && <div className="import-preview">
       <p role="status"><strong>{preview.counts.create} new</strong>, {preview.counts.exists} already here, {preview.counts.repeat} repeated in the file, {preview.counts.skip} skipped.</p>
-      {preview.shown < preview.total && <p className="muted">Showing the first {preview.shown} of {preview.total} rows.</p>}
+      <div className="import-paging">
+        <label>Show
+          <select value={show} onChange={event => { setShow(event.target.value as Show); setPage(0); }} disabled={busy}>
+            <option value="all">All rows ({preview.total})</option>
+            {(Object.keys(ACTION_LABEL) as (keyof typeof ACTION_LABEL)[]).map(action =>
+              <option key={action} value={action}>{ACTION_LABEL[action]} ({preview.counts[action]})</option>)}
+          </select>
+        </label>
+        {listed.length > 0 && <span className="muted" role="status">
+          Rows {current * PAGE_SIZE + 1} to {current * PAGE_SIZE + pageRows.length} of {listed.length}
+        </span>}
+        {pages > 1 && <>
+          <button type="button" className="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous rows</button>
+          <button type="button" className="secondary" disabled={current >= pages - 1} onClick={() => setPage(current + 1)}>Next rows</button>
+        </>}
+      </div>
       <div className="table-wrap"><table>
         <thead><tr><th>Row</th><th>Customer</th><th>Type</th><th>Phone</th><th>Email</th><th>Result</th></tr></thead>
-        <tbody>{preview.rows.map(row => <tr key={row.row}>
+        <tbody>{pageRows.map(row => <tr key={row.row}>
           <td>{row.row}</td><td>{row.name}</td><td>{row.customer_type?.replaceAll("_", " ") ?? ""}</td>
           <td>{row.phones.join(", ")}</td><td>{row.email ?? ""}</td>
           <td>{ACTION_LABEL[row.action]}{row.problems.length ? `: ${row.problems.join(" ")}` : ""}</td>
