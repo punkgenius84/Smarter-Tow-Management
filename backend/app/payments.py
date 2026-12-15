@@ -386,7 +386,10 @@ def void_entry(
     if any(e.voids_id == target.id for e in entries):
         raise PaymentConflict("This entry is already voided.")
     invoice = db.get(PricingSnapshot, target.invoice_id)
-    assert invoice is not None and invoice.document_type == DocumentType.INVOICE_ISSUED.value
+    if invoice is None or invoice.document_type != DocumentType.INVOICE_ISSUED.value:
+        # Can't happen: entries reference issued invoices by foreign key. Checked explicitly
+        # so the guard also holds under `python -O`, which strips asserts.
+        raise RuntimeError("Payment entry does not reference an issued invoice.")
     before = _balance(invoice.total_minor, entries)
     if target.kind == PaymentKind.PAYMENT.value and target.amount_minor > before.net_paid_minor:
         raise PaymentConflict(
