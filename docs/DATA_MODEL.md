@@ -92,7 +92,8 @@ Driver and truck assignment must preserve history. Availability is not equivalen
 | job_parties | Owner, lienholder, insurer or other party on a call with postal address and source (built, issue #67; corrections supersede, removals are withdrawn rows; append-only) |
 | storage_charges | Effective-dated storage accrual and adjustments |
 | lien_cases | Case status and relevant parties |
-| notice_records | Notice content, recipients, dispatch, and delivery evidence |
+| notice_records | Notice content, recipients, dispatch, and delivery evidence (groundwork built, migration 0022: one notice or letter to one current call party with a mailing address, the recipient's name and address copied at the time, kind, method, subject, staff reference; no wording; append-only) |
+| notice_events | What happened to a notice (built, migration 0022: mailed with date and optional tracking number, delivered, returned with a reason, cancelled before mailing, notes; one mailed and one ending per notice; append-only) |
 | legal_deadline_events | Rule version, trigger, calculated date, review state |
 | auction_events | Scheduling, sale outcome, proceeds, and records |
 | law_enforcement_checks | Authorized source, time, actor, result, and follow-up |
@@ -151,3 +152,5 @@ The first versioned migration (`0001_tenant_identity`) establishes:
 All `created_at` columns default to `now()` in the database.
 
 SQLAlchemy models and an Alembic migration are present for these identity/tenancy records. This is a schema foundation only: it does not yet provide production authentication, session management, company provisioning, permission enforcement on API routes, PostgreSQL Row-Level Security, or a complete audit-writing service. Those remain explicit implementation work and must be completed before exposing tenant data endpoints.
+
+**Account email (migration `0022_account_email`, EMAIL_RECOVERY_PLAN.md §5):** `users.email_verified_at`; `account_tokens` (purpose `password_reset` | `email_verify` | `pin_reset`, hashed token, expiry, single use, attempt count, `membership_id` only for `pin_reset`; expired rows purged a day after expiry); `pending_notifications` (the security-notice outbox: kind, non-secret payload, `pending` | `sent` | `failed`, attempts, next attempt). Neither table is append-only; the audit trail stays in `audit_events`.

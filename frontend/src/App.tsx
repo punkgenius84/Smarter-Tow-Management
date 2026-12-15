@@ -14,6 +14,7 @@ import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
 import type { UpkeepApi } from "./FleetUpkeep";
 import { ImpoundLot, JobImpound, type ImpoundApi } from "./Impound";
+import { JobNoticesPanel, type NoticesApi } from "./Notices";
 import { JobPaymentsPanel, ReceivablesPage, type PaymentsApi } from "./Payments";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
@@ -194,6 +195,12 @@ export default function App() {
     refund: (jobId, body) => api.recordRefund(companyId, csrf, jobId, body),
     voidEntry: (entryId, reason, key) => api.voidPayment(companyId, csrf, entryId, reason, key),
     receivables: () => api.receivables(companyId)
+  }), [companyId, csrf]);
+  const noticesApi = useMemo<NoticesApi>(() => ({
+    load: jobId => api.jobNotices(companyId, jobId),
+    parties: jobId => api.jobParties(companyId, jobId),
+    prepare: (jobId, body) => api.prepareNotice(companyId, csrf, jobId, body),
+    record: (noticeId, body) => api.recordNoticeEvent(companyId, csrf, noticeId, body)
   }), [companyId, csrf]);
   const inspectionApi = useMemo<InspectionApi>(() => ({
     setup: () => api.inspectionSetup(companyId),
@@ -881,6 +888,7 @@ export default function App() {
             {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
+            <JobNoticesPanel key={`${companyId}:${selectedJob.id}:notices`} job={selectedJob} api={noticesApi} />
             <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} />
             <JobPaymentsPanel key={`${companyId}:${selectedJob.id}:${selectedJob.version}:payments`} job={selectedJob} api={paymentsApi} />
             <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>

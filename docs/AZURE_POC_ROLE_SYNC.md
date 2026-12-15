@@ -106,7 +106,10 @@ Expected output, one line per role that's missing something, like:
 Dry run: nothing was changed. Re-run with --apply to add these.
 ```
 
-If you see anything other than impound permissions in that list, stop and send it to Claude.
+Builds after 2026-12-14 add more lines like these: `payments.*` and `receivables.view`
+(Milestone 7, merged) and `notices.view` / `notices.manage` (Milestone 6 groundwork, once
+merged). If you see anything other than `impound.*`, `payments.*`, `receivables.view` or
+`notices.*` permissions in that list, stop and send it to Claude.
 
 3. If it looks right, apply it:
 
