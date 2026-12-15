@@ -282,6 +282,8 @@ export const api = {
   },
   me: () => request<User>("/auth/me"),
   companies: () => request<Company[]>("/auth/companies"),
+  renameCompany: (companyId: string, csrf: string, name: string) =>
+    request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
   verifyMfa: (csrf: string, body: { code?: string; recovery_code?: string }) =>
     request<{ csrf_token: string; user_id: string; email: string }>("/auth/mfa/verify", { method: "POST", body, csrf }),
