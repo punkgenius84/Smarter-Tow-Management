@@ -1818,3 +1818,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: new app shell and the owner's color scheme
+
+- **Branch `feat/towbook-style-layout`** (base `main`). The owner, after his first look in Codespaces, asked for Towbook's layout lead and sent his color scheme (black, safety yellow, brushed silver, charcoal, white).
+- **Shell:** the left sidebar is replaced by a main menu across the top (Dispatching, Customers, Impounds, Accounts, Settings) with the company, user and Sign out on the right; Settings opens a side menu (Pricing, Drivers & trucks, Users, Security & 2FA). The page title is plain, and every existing screen is unchanged inside. The dead "Company operations" link is gone.
+- **Colors:** every color moved into `frontend/src/theme.css` under names that say what they're for (`--primary`, `--danger-fill`, `--warning-*`…). `styles.css` holds no colors, and `theme.test.ts` fails if one comes back or a name is undefined. Map pins read `--accent`. Contrast pairs checked for WCAG AA.
+- **ChatGPT, please review** the shell and the token names. This is frontend only. Next: the dispatch board as a call list and New Call in its own window, then the rest of the pages.

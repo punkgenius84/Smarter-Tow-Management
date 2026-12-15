@@ -701,27 +701,39 @@ export default function App() {
     <button className="primary full" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); setEnrollment(null); setScreen("workspace"); }}>Continue to workspace</button>
   </section></main>;
 
+  const settingsPages: Page[] = ["rates", "fleet", "team", "security"];
+  const inSettings = settingsPages.includes(page);
+  const go = (next: Page) => { setPage(next); setError(""); };
+  const navLink = (target: Page, label: string, className: string, active = page === target) =>
+    <button type="button" className={active ? `${className} active` : className} aria-current={active ? "page" : undefined} onClick={() => go(target)}>{label}</button>;
+  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board";
+
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
-    <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
-      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{forcedDriverMode ? "My jobs" : "Dispatch"}</button>
-      {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && <button className={page === "driver" ? "nav-link active" : "nav-link"} onClick={() => { setPage("driver"); setError(""); }}>My driver jobs</button>}
-      {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
-      {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
-      {!forcedDriverMode && <button className={page === "fleet" ? "nav-link active" : "nav-link"} onClick={() => { setPage("fleet"); setError(""); }}>Drivers & fleet</button>}
-      {!forcedDriverMode && <button className={page === "impound" ? "nav-link active" : "nav-link"} onClick={() => { setPage("impound"); setError(""); }}>Impound lot</button>}
-      {!forcedDriverMode && <button className={page === "receivables" ? "nav-link active" : "nav-link"} onClick={() => { setPage("receivables"); setError(""); }}>Receivables</button>}
-      {!forcedDriverMode && <button className={page === "team" ? "nav-link active" : "nav-link"} onClick={() => { setPage("team"); setError(""); }}>Team</button>}
-      {!forcedDriverMode && <a className="nav-link" href="#settings">Company operations</a>}
-      <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
-      <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
-    </aside>
-    <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
-        <div className="topbar-actions">
-          {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
-          <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
-        </div>
-      </header>
+    <header className="app-topbar">
+      <Brand />
+      <nav className="top-nav" aria-label="Main">
+        {navLink("dispatch", forcedDriverMode ? "My jobs" : "Dispatching", "top-link")}
+        {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && navLink("driver", "My driver jobs", "top-link")}
+        {!forcedDriverMode && navLink("customers", "Customers", "top-link")}
+        {!forcedDriverMode && navLink("impound", "Impounds", "top-link")}
+        {!forcedDriverMode && navLink("receivables", "Accounts", "top-link")}
+        {navLink(forcedDriverMode ? "security" : "rates", "Settings", "top-link", inSettings)}
+      </nav>
+      <div className="topbar-actions">
+        {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
+        <span className="user-pill">{company && companies.length <= 1 && <strong>{company.name}</strong>}{user?.email}</span>
+        <button type="button" className="topbar-button" onClick={signOut} disabled={busy}>Sign out</button>
+      </div>
+    </header>
+    <div className={inSettings ? "workspace with-side-menu" : "workspace"}>
+      {inSettings && <nav className="side-menu" aria-label="Settings">
+        {!forcedDriverMode && navLink("rates", "Pricing", "side-link")}
+        {!forcedDriverMode && navLink("fleet", "Drivers & trucks", "side-link")}
+        {!forcedDriverMode && navLink("team", "Users", "side-link")}
+        {navLink("security", "Security & 2FA", "side-link")}
+      </nav>}
+      <main className="workspace-main">
+      <div className="page-heading"><h1>{pageTitle}</h1></div>
       {page === "security" ? <div className="content-area">
         <section className="panel security-panel">
           <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
@@ -882,6 +894,7 @@ export default function App() {
       </div>}
       </>}
       <footer className="workspace-footer">Smarter Tow Management <span>Server-authorized · Tenant-scoped · Audit-aware</span></footer>
-    </main>
+      </main>
+    </div>
   </div>;
 }
