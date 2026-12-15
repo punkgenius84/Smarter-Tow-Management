@@ -1,5 +1,5 @@
 import { CALL_TABS, type CallTab, inCallTab } from "./callTabs";
-import { BRAND } from "./brand";
+import { brandParts } from "./brand";
 import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuthority";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
@@ -24,16 +24,18 @@ import { DriverMeasurements } from "./DriverMeasurements";
 import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
+import { CompanyProfile } from "./CompanyProfile";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "security" | "driver";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
 
-function Brand() {
-  return <a className="brand" href="/" aria-label={`${BRAND.label} home`}><span className="brand-mark">{BRAND.mark}</span><span className="brand-name"><strong>{BRAND.lead}</strong> {BRAND.rest}</span></a>;
+function Brand({ name }: { name?: string | null }) {
+  const brand = brandParts(name);
+  return <a className="brand" href="/" aria-label={`${brand.label} home`}><span className="brand-mark">{brand.mark}</span><span className="brand-name"><strong>{brand.lead}</strong>{brand.rest ? ` ${brand.rest}` : ""}</span></a>;
 }
 
 /** Evidence loaders for one job, stable across renders so the panel doesn't reload. */
@@ -633,6 +635,12 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  const renameCompany = useCallback(async (name: string) => {
+    const updated = await api.renameCompany(companyId, csrf, name);
+    setCompanies(current => current.map(item => item.company_id === updated.company_id ? { ...item, name: updated.name } : item));
+    return updated.name;
+  }, [companyId, csrf]);
+
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
     if (!next || !companyId || retryAfter > 0) return;
@@ -646,7 +654,7 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">{BRAND.mark}</span><p>Checking your secure session…</p></main>;
+  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">{brandParts(null).mark}</span><p>Checking your secure session…</p></main>;
 
   if (screen === "invite" && inviteToken) return <main className="auth-screen"><section className="auth-card">
     <Brand />
@@ -710,16 +718,16 @@ export default function App() {
     <button className="primary full" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); setEnrollment(null); setScreen("workspace"); }}>Continue to workspace</button>
   </section></main>;
 
-  const settingsPages: Page[] = ["rates", "fleet", "team", "security"];
+  const settingsPages: Page[] = ["rates", "fleet", "team", "company", "security"];
   const inSettings = settingsPages.includes(page);
   const go = (next: Page) => { setPage(next); setError(""); };
   const navLink = (target: Page, label: string, className: string, active = page === target) =>
     <button type="button" className={active ? `${className} active` : className} aria-current={active ? "page" : undefined} onClick={() => go(target)}>{label}</button>;
-  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board";
+  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
 
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <header className="app-topbar">
-      <Brand />
+      <Brand name={company?.name} />
       <nav className="top-nav" aria-label="Main">
         {navLink("dispatch", forcedDriverMode ? "My jobs" : "Dispatching", "top-link")}
         {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && navLink("driver", "My driver jobs", "top-link")}
@@ -739,6 +747,7 @@ export default function App() {
         {!forcedDriverMode && navLink("rates", "Pricing", "side-link")}
         {!forcedDriverMode && navLink("fleet", "Drivers & trucks", "side-link")}
         {!forcedDriverMode && navLink("team", "Users", "side-link")}
+        {!forcedDriverMode && navLink("company", "Company", "side-link")}
         {navLink("security", "Security & 2FA", "side-link")}
       </nav>}
       <main className="workspace-main">
@@ -791,6 +800,8 @@ export default function App() {
         <ImpoundLot key={company.company_id} api={impoundApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
         <ReceivablesPage key={company.company_id} api={paymentsApi} />
+      </div> : page === "company" && company && !driverMode ? <div className="content-area">
+        <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
