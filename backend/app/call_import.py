@@ -22,6 +22,7 @@ nothing.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
@@ -33,12 +34,13 @@ from sqlalchemy.orm import Session
 
 from app.authz import effective_permissions, require_permission
 from app.data_import import (
-    PREVIEW_ROWS,
     READS_PER_HOUR,
     DataImportError,
     Table,
     columns,
     guess_type,
+    lock_imports,
+    plan_sha256,
     read_table,
     suggest_mapping,
 )
@@ -381,22 +383,29 @@ def preview_import(db: Session, actor: TenantContext, *, filename: str, content_
     table = read_table(filename, content_base64)
     plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)),
                  _source(source))
-    return {"file_sha256": table.sha256, "counts": _summary(plan),
-            "rows": [_public(e) for e in plan[:PREVIEW_ROWS]],
-            "shown": min(len(plan), PREVIEW_ROWS), "total": len(plan)}
+    # Every row comes back (a file holds at most 5,000) so the screen can page through all of
+    # them, and plan_sha256 pins exactly what was planned, matched customers included.
+    return {"file_sha256": table.sha256, "plan_sha256": plan_sha256(plan),
+            "counts": _summary(plan), "rows": [_public(e) for e in plan],
+            "shown": len(plan), "total": len(plan)}
 
 
 def run_import(db: Session, actor: TenantContext, *, filename: str, content_base64: str,
                mapping: Mapping[str, Any], source: Any,
-               expected_sha256: str) -> dict[str, Any]:
+               expected_sha256: str, expected_plan_sha256: str) -> dict[str, Any]:
     """Save the calls the preview showed as new, creating their new customers."""
     _check(db, actor)
     source_name = _source(source)
     table = read_table(filename, content_base64)
     if table.sha256 != expected_sha256:
         raise DataImportError("This isn't the file you previewed. Preview it again first.")
+    lock_imports(db, actor)
     plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)),
                  source_name)
+    if not hmac.compare_digest(plan_sha256(plan), expected_plan_sha256):
+        raise DataImportError(
+            "Your customers or calls changed since the preview, so some rows would come out "
+            "differently. Preview it again first.")
     created_customers: dict[str, Any] = {}
     created = 0
     for entry in plan:
