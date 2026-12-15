@@ -163,3 +163,7 @@ this change already has them.
 
 To start over with an empty database, delete the codespace and create a new one. On your own
 computer: `docker compose down -v` at the repo root (this deletes the local database volume).
+
+## Starting over with a fresh dev database
+
+If the app won't start because the database came from an older branch whose migrations were renumbered (alembic says it can't locate a revision), run `bash scripts/dev-reset-db.sh`, type `RESET`, then `bash scripts/dev-start.sh`. It deletes only the local, made-up demo data and makes new demo logins.
