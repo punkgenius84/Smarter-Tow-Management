@@ -46,7 +46,7 @@ export type Company = { company_id: string; membership_id: string; name: string;
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
 export type Job = {
   id: string; number: number; version: number; source: string; service_type: string;
-  status: string; urgency: string | null; customer_id?: string | null; billing_customer_id?: string | null; pickup_address: string; pickup_notes: string | null;
+  status: string; held_from_status?: string | null; tow_authority?: string | null; urgency: string | null; customer_id?: string | null; billing_customer_id?: string | null; pickup_address: string; pickup_notes: string | null;
   destination_address: string | null; destination_notes: string | null; created_at: string;
   /** When the call was received; earlier than created_at for a back-entered paper call. */
   received_at?: string; paper_ref?: string | null;
@@ -304,6 +304,7 @@ export const api = {
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
+  truckSuitability: (companyId: string, jobId: string, truckId: string) => request<{ verdict: string; reasons: string[]; missing: string[] }>(`/companies/${companyId}/jobs/${jobId}/trucks/${truckId}/suitability`),
   driverQueue: (companyId: string, driverId: string) => request<{ id: string; job_id: string; state: string }[]>(`/companies/${companyId}/drivers/${driverId}/queue`),
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
@@ -443,9 +444,9 @@ export const api = {
         idempotency_key: idempotencyKey
       }, csrf
     }),
-  changeStatus: (companyId: string, csrf: string, job: Job, to_status: string, idempotencyKey: string) =>
+  changeStatus: (companyId: string, csrf: string, job: Job, to_status: string, idempotencyKey: string, reason?: string) =>
     request<Job>(`/companies/${companyId}/jobs/${job.id}/status`, {
-      method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: idempotencyKey }
+      method: "POST", csrf, body: { expected_version: job.version, to_status, idempotency_key: idempotencyKey, ...(reason?.trim() ? { reason: reason.trim() } : {}) }
     })
 };
 

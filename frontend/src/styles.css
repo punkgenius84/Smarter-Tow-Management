@@ -71,3 +71,5 @@
 .modal{width:min(100%,820px);padding:22px 24px;border:1px solid var(--line);border-top:3px solid var(--stripe);border-radius:12px;background:var(--panel);box-shadow:0 24px 80px var(--shadow)}
 .modal .new-call-form{margin:0}.modal h2{margin:0;font-size:20px}
 @media(max-width:720px){.modal-backdrop{padding:0}.modal{min-height:100vh;border-radius:0}.call-table th:nth-child(5),.call-table td:nth-child(5){display:none}}
+.finish-steps{margin:10px 0 14px;padding:12px 14px;border:1px solid var(--accent);border-radius:10px;background:var(--field)}.finish-steps h3{margin:0 0 6px;font-size:14px;color:var(--accent)}.finish-steps ol{margin:0;padding-left:20px;line-height:1.6}.job-status-controls label{display:grid;gap:6px;margin:10px 0}.job-status-controls .assignment-actions{display:flex;flex-wrap:wrap;gap:8px}
+.notice-box{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--field);display:flex;flex-wrap:wrap;gap:8px;align-items:center}.notice-box p{margin:0;flex-basis:100%}
