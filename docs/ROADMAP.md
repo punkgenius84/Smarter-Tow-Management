@@ -6,9 +6,9 @@
 
 This roadmap separates the long-term product vision from the order in which we should build and validate it. A planned capability is not an implemented capability.
 
-## Status snapshot (2026-12-15, `main` @ `7ef5af7`)
+## Status snapshot (2026-12-15, `main` @ `97adc50`)
 
-Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jobs on `7ef5af7` passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Container release rehearsal, Azure PoC template and guardrails). Since the 2026-12-03 snapshot, PRs #66, #68, #70–#72, #74–#77, #79–#82 and #84–#86 merged (Azure PoC preparation and Phase 1, docs reconciliation), then on 2026-12-14 the GUI build-out #87–#91, #92 (docs), #93 (screens for API-only features), #94 (Milestone 4), #95 (Milestone 5), #96 (SQLAlchemy 2.0 floor CI) and #97 (Milestone 7 recorded payments). **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no production environment is deployed.
+Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jobs on `97adc50` passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Container release rehearsal, Azure PoC template and guardrails). Since the 2026-12-03 snapshot, PRs #66, #68, #70–#72, #74–#77, #79–#82 and #84–#86 merged (Azure PoC preparation and Phase 1, docs reconciliation), then on 2026-12-14 the GUI build-out #87–#91, #92 (docs), #93 (screens for API-only features), #94 (Milestone 4), #95 (Milestone 5), #96 (SQLAlchemy 2.0 floor CI) and #97 (Milestone 7 recorded payments), and on 2026-12-15 the ChatGPT review handoff notes (`8caedb2`) and #114 (audit tests no longer depend on row order, `97adc50`). **API** means tested through the backend HTTP API; **E2E** means the workflow is also available in the web app. Neither means production-ready: no production environment is deployed.
 
 | Area | State | Evidence |
 | --- | --- | --- |
@@ -36,9 +36,10 @@ Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jo
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
 | Dispatch continuity, redundancy, disaster recovery | **Plan approved**; nothing drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Florida notice timelines and letters (Milestone 6) | **Not started**; records-only groundwork in open PR #99; timelines wait on cited research | #67 |
-| Payment processing, integrations, data import, native GPS app | **Not started** | #73 (import) |
+| Payment processing, integrations, native GPS app | **Not started** | |
+| Customer and past-call import (TowBook and other exports) | **Open PRs** #112 and #113, not merged | #73 |
 
-**Open PRs on 2026-12-15:** #98 (demo team per role), #99 (notice records, migration `0022`), #100 (security review), #101 and #103 (account email; #101 adds migration `0022_account_email`), #102 (new app shell and tenant company name), #104 (status controls after dispatch), #105 (edit drivers and driver phone, migration `0022_driver_phone`). Three PRs each add a migration numbered `0022`; #101 lands first and the others are renumbered to follow it before they merge.
+**Open PRs on 2026-12-15:** #98 (demo team per role), #99 (notice records), #100 (security review), #101 and #103 (account email), #102 (new app shell and tenant company name), #104 (status controls after dispatch), #105 (edit drivers and driver phone), #106 (this status catch-up), #107 (edit a call), #108 (customer history), #109 (route miles), #110 (map pins), #111 (company branding), #112 (customer import) and #113 (past-call import). #99 to #113 are stacked: #99 and #103 on #101, #102 on #99, #104 and #105 on #102, #107 on #104, then #108 to #113 each on the one before, with #111 also carrying #105. The migrations form one chain: `0021_payments` → `0022_account_email` (#101) → `0023_notices` (#99) → `0024_driver_phone` (#105) → `0025_company_branding` (#111) → `0026_imported_calls` (#113). Proposed merge order, one at a time with merge commits, retargeting each next PR to `main`: #100, #101, #103, #99, #102, #104, #105, #107 to #113; #98 and #106 any time. Re-check this list against GitHub right before each merge.
 
 **Launch gates (still open):**
 
