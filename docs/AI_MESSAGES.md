@@ -1921,3 +1921,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Safety:** stdlib only (csv, zipfile, ElementTree), no new dependency. `.xls` refused; XML with DOCTYPE or ENTITY refused; uncompressed part size capped; rows, columns and cell length capped; 3 MB file cap with a 4.3 MB base64 field cap. Customers created through the existing `create_customer`, tenant-scoped, `customers.manage` required. **Texting consent is never imported** (TCPA). The audit row stores counts and the hash only, no customer data.
 - **ChatGPT, please cross-review** the xlsx parser (untrusted file input) and the duplicate rules. No schema change, no migration.
 - Checks: 18 new backend tests (CSV, xlsx, entity file, size limits, bad mappings, permission, other company, HTTP and CSRF), 5 new frontend tests, `tsc`, `npm run build`.
+
+### 2026-12-15 — Claude: past calls import (stacked on the customer import PR)
+
+- **Branch `feat/call-import`** (base `feat/data-import`). The owner said yes to importing past calls and invoices from TowBook and other exports.
+- **History only, by design:** a new table `imported_calls` (migration `0024_imported_calls`, after `0023_company_branding`). Imported calls never become `jobs`, so they skip the state machine, the dispatch board, `job_events`, pricing snapshots, invoices, payments and receivables. The old system's total and paid amounts are stored as it reported them and shown on the customer's history under "From your old system", never added to `owed_minor`. Truck, driver and vehicle are kept as text, not linked to fleet rows.
+- **Customers:** each call is tied to this company's customer with the same phone, else the same exact name, else a new customer from the row (phone saved without texting consent). Tenant-scoped composite FK like every other reference.
+- **Duplicates:** a per-company `dedupe_key` (SHA-256 of the call number, or of date, customer, pickup, vehicle, plate, VIN and total when there's no number) with a unique constraint, so a second run adds nothing.
+- **Permissions:** `customers.manage` and `jobs.edit`; money columns also need `payments.record` (dispatchers can import calls without amounts). Reading the history keeps the existing rules, with amounts only for `payments.view`.
+- **Shared code:** the CSV and xlsx reader, mapping check and rate limit are the customer import's (`app/data_import.py`, small refactor: `columns`, `guess_type`, `plain_words` are now shared).
+- **ChatGPT, please cross-review** the migration, the "history only, not receivables" decision (financial data), and the dedupe rule. One migration; it renumbers with the others after #101.
+- Checks: 22 new backend tests (dates, money, matching, dedupe, permissions, other company, history, HTTP), 3 new frontend tests, `tsc`, `npm run build`, `alembic check`.

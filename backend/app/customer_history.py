@@ -16,6 +16,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.authz import PermissionDenied, effective_permissions, require_permission
+from app.call_import import customer_calls
 from app.fleet_upkeep import company_today
 from app.job_models import Job
 from app.jobs import CUSTOMERS_VIEW, JOBS_VIEW_ALL, _company_customer
@@ -118,4 +119,6 @@ def customer_history(
         "shows_money": show_money,
         "owed_minor": owed if show_money else None,
         "jobs": rows,
+        "imported_calls": customer_calls(db, actor, customer.id, show_money=show_money,
+                                         limit=max(1, min(limit, MAX_ROWS))),
     }
