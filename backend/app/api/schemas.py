@@ -104,6 +104,7 @@ class CustomerHistoryRow(Out):
 
 class ImportedCallRow(Out):
     id: UUID
+    source_system: str
     call_ref: str | None
     call_date: date
     service: str | None
@@ -160,12 +161,15 @@ class JobDetailsIn(In):
     expected_version: int
     changes: dict[str, Any]
     reason: str | None = None
+    # After dispatch, a change to what the accepted quote was priced on needs this.
+    reprice: bool = False
 
 
 class VehicleIn(In):
     expected_version: int
     vehicle: dict[str, Any]
     reason: str | None = None
+    reprice: bool = False
 
 
 class NoteIn(In):

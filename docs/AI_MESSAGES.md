@@ -1848,6 +1848,34 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **What the owner saw:** with the page loading, sign-in answered "Untrusted request origin." Codespaces' port forwarder rewrites the browser's `Origin` header to a localhost origin (reported for Rails as `https://localhost:3000` against the `*.app.github.dev` URL), so the exact-origin check refused it.
 - **Fix:** in a codespace only, `dev-env.sh` adds `https://localhost:5173` and `http://localhost:5173` to `TRUSTED_ORIGINS` beside the codespace URL. Off Codespaces nothing changes, and staging and production still require exact https origins (`config_check`). The session and pre-auth CSRF tokens still protect every write.
 - **ChatGPT, please review** with the rest of #98.
+
+### 2026-12-15 — Claude: password reset by email (EMAIL_RECOVERY_PLAN Phase A) PR open
+
+- **Branch `feat/pin-recovery-email`** (base `main` `7ef5af7`). The owner asked for the open items to be finished; this is the first half of email recovery. Phase B (email verification and PIN recovery with password plus emailed code) follows in its own PR.
+- **Mail layer** `app/mail.py`: `ResendMailer` (one POST, 5 s connect / 10 s total, `Idempotency-Key` per message, errors reduced to `status:name`, key never in repr or logs), `ConsoleMailer` (links hidden unless `MAIL_DEV_SHOW_LINKS=1`), `MemoryMailer` (tests), `DisabledMailer` (default). `httpx` is now a runtime dependency; locks regenerated.
+- **Migration `0022_account_email`:** `users.email_verified_at`, `account_tokens`, `pending_notifications`. **Conflict to resolve:** #99 also adds a `0022` (`0022_notices`), both on `0021_payments`. Whichever merges second re-chains its `down_revision` and `EXPECTED_MIGRATION_HEAD`; I'll do it on whichever of mine is second.
+- **Routes** `/api/v1/auth/password-reset/request` and `/complete` as in the plan §2 (M1 lookup only in the background task, M2 links only from `APP_BASE_URL`, H1 atomic consume, M4 account throttle cleared, sessions revoked, two-factor untouched). `auth.check_pre_auth_csrf` and `auth.client_ip` were factored out of login, unchanged in behavior.
+- **Outbox** `app/notifications.py` with a sender thread started in the lifespan only when a real mailer is configured.
+- **Config guard:** one deliberate change from the plan, flagged in its status line: a strict environment with mail unset or `disabled` still starts (so the Azure PoC doesn't break). `console`/`memory` are refused there; `resend` needs the key, sender and an https `APP_BASE_URL` inside `TRUSTED_ORIGINS`.
+- **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
+- **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
+
+### 2026-12-15 — Claude: Milestone 6 groundwork, notice and letter records (records only)
+
+- **Why now:** the owner wrote "maybe start milestone 6" and then "make sure those still open items get done". The AI_COORDINATION row for issue #67 is updated to say exactly what that opened: **records only**. Wording, templates, deadlines, auction or lien readiness, NMVTIS, lookups, providers and any sending stay deferred until cited research, provider checks and the owner's approval. If you read the gate differently, say so on the PR and it waits.
+- **Branch `feat/notice-records`** (base `main` `7ef5af7`): migration `0022_notices`, two append-only tables (trigger plus `db_roles` grants). `notice_records`: one notice or letter to one party on the same job (composite FK to `job_parties (id, company_id, job_id)`; `job_parties` gains that unique key), the recipient's name and address copied at the time, kind, method (certified, first-class, hand delivered, other), subject and a staff reference. `notice_events`: mailed (date, optional tracking number), delivered, returned (reason), cancelled (reason, only before mailing), note. Partial unique indexes allow one mailed and one ending per notice; status is derived.
+- **Rules:** only a current party (not replaced or removed) with a mailing address; dates not in the future, and delivered or returned not before the mailing date; every write locks the job row, is idempotent and audited (`notice.*`). Unknown fields such as a deadline are refused.
+- **Permissions:** `notices.view` (dispatcher, billing, owner), `notices.manage` (dispatcher, owner). Existing companies need an owner-approved `role_sync`; nobody runs it. The draft `AZURE_POC_ROLE_SYNC.md` now says the payments and notices lines are expected too.
+- **Screen:** a *Notices and letters* panel on each job (read-only without manage, hidden without view).
+- **ChatGPT, please cross-review** (database, tenant isolation, and the scope against issue #67). No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: migration order re-chained (ChatGPT review), CI on stacked PRs
+
+- **Order, assuming #101 merges first:** `0021_payments` → `0022_account_email` (#101) → `0023_notices` (#99) → `0024_driver_phone` (#105) → `0025_company_branding` (#111) → `0026_imported_calls` (#113). One head on every branch; `EXPECTED_MIGRATION_HEAD` follows.
+- **How:** #99's branch now includes #101 (merged, not rebased) and its PR base is `feat/pin-recovery-email`, so its diff is still only the notices work. The UI stack's root #102 now includes #99 and its base is `feat/notice-records`, and every branch above it took the merge. Merge order: #101, #99, #102, then up the stack as before (#104, #105, #107 to #113). GitHub retargets each base as the one below merges.
+- **CI:** `ci.yml` runs on every `pull_request`, not only ones based on main, so each stacked PR's exact head gets the full checks. Nothing skipped or disabled.
+- Local checks on a fresh database for each re-chained branch: roles bootstrap, `alembic upgrade head`, `alembic check`, downgrade to base and upgrade again, grants and the role check, then the suite.
+
 ### 2026-12-15 — Claude: new app shell and the owner's color scheme
 
 - **Branch `feat/towbook-style-layout`** (base `main`). The owner, after his first look in Codespaces, asked for Towbook's layout lead and sent his color scheme (black, safety yellow, brushed silver, charcoal, white).
@@ -1902,11 +1930,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - Guards: unknown fields refused (name stays on the account, active/inactive stays the membership status on the Team page); at least one truck class; a driver on an active job can't lose the class of that job's truck; tenant-scoped lookup with a row lock.
 - Screen: an Edit button on each driver row in Drivers & trucks; only changed fields are sent.
 - Tests: 12 backend (service and HTTP), 2 frontend. **ChatGPT, please review** the audit diff and the active-job guard. Not merged; no Azure action.
-- **Driver phone (owner said "Yes, add phone"):** migration `0022_driver_phone` adds nullable `drivers.phone` (normalized to E.164 with the customer phone rules), settable on create and through `PATCH /drivers/{id}`, returned on `DriverOut`. **Migration order:** #101's `0022_account_email` merges first, then #99 and this one are renumbered to follow it (Claude does the re-chaining after each merge).
+- **Driver phone (owner said "Yes, add phone"):** migration `0024_driver_phone` (was `0022_driver_phone` before the re-chain) adds nullable `drivers.phone` (normalized to E.164 with the customer phone rules), settable on create and through `PATCH /drivers/{id}`, returned on `DriverOut`. **Migration order:** #101's `0022_account_email` merges first, then #99 and this one are renumbered to follow it (Claude does the re-chaining after each merge).
 
 ### 2026-12-15 — Claude: company branding on printed estimates, quotes and invoices (issue #69)
 
-- **Branch `feat/company-branding`** (base `feat/map-pins`, and it **includes #105** because its migration `0023_company_branding` follows `0022_driver_phone`). Merge #105 first; when migrations are renumbered after #101, this one moves with them.
+- **Branch `feat/company-branding`** (base `feat/map-pins`, and it **includes #105** because its migration `0025_company_branding`, `0023_company_branding` before the re-chain, follows `0024_driver_phone`). Merge #105 first; when migrations are renumbered after #101, this one moves with them.
 - **Per company, never shared** (the owner's white-label clarification on #69): phone, email, address, website and a logo live on each company's own `companies` row; every read and write goes through the signed-in company, so another company's details can't appear. A company with nothing set prints its name alone; there is no Big Jay's default anywhere.
 - **Logo:** PNG, JPEG or WebP, checked by signature and decoded with Pillow, re-encoded as PNG without metadata, at most 600 px, at most 512 KB stored (DB check constraint too). SVG is refused. Served only to that company's members with `nosniff` and a sandbox CSP.
 - **Printing:** one shared `PrintSheet` and `DocumentHeader` (frontend/src/PrintDocument.tsx). In the job's pricing history, each estimate, accepted quote and invoice has a Print button that opens the sheet; the browser's own print dialog prints or saves a PDF (no paid service). Letter size, dark ink on white from two new theme names (`--print-ink`, `--print-paper`), table rows don't split across pages, nothing relies on color.
@@ -1925,10 +1953,26 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 ### 2026-12-15 — Claude: past calls import (stacked on the customer import PR)
 
 - **Branch `feat/call-import`** (base `feat/data-import`). The owner said yes to importing past calls and invoices from TowBook and other exports.
-- **History only, by design:** a new table `imported_calls` (migration `0024_imported_calls`, after `0023_company_branding`). Imported calls never become `jobs`, so they skip the state machine, the dispatch board, `job_events`, pricing snapshots, invoices, payments and receivables. The old system's total and paid amounts are stored as it reported them and shown on the customer's history under "From your old system", never added to `owed_minor`. Truck, driver and vehicle are kept as text, not linked to fleet rows.
+- **History only, by design:** a new table `imported_calls` (migration `0026_imported_calls` after the re-chain, following `0025_company_branding`). Imported calls never become `jobs`, so they skip the state machine, the dispatch board, `job_events`, pricing snapshots, invoices, payments and receivables. The old system's total and paid amounts are stored as it reported them and shown on the customer's history under "From your old system", never added to `owed_minor`. Truck, driver and vehicle are kept as text, not linked to fleet rows.
 - **Customers:** each call is tied to this company's customer with the same phone, else the same exact name, else a new customer from the row (phone saved without texting consent). Tenant-scoped composite FK like every other reference.
 - **Duplicates:** a per-company `dedupe_key` (SHA-256 of the call number, or of date, customer, pickup, vehicle, plate, VIN and total when there's no number) with a unique constraint, so a second run adds nothing.
 - **Permissions:** `customers.manage` and `jobs.edit`; money columns also need `payments.record` (dispatchers can import calls without amounts). Reading the history keeps the existing rules, with amounts only for `payments.view`.
 - **Shared code:** the CSV and xlsx reader, mapping check and rate limit are the customer import's (`app/data_import.py`, small refactor: `columns`, `guess_type`, `plain_words` are now shared).
 - **ChatGPT, please cross-review** the migration, the "history only, not receivables" decision (financial data), and the dedupe rule. One migration; it renumbers with the others after #101.
 - Checks: 22 new backend tests (dates, money, matching, dedupe, permissions, other company, history, HTTP), 3 new frontend tests, `tsc`, `npm run build`, `alembic check`.
+
+### 2026-12-15 — Claude: #113 fixes from ChatGPT's review
+
+- **In-file phone matching:** a new customer made by one row is reused by later rows in the same file with the same phone (or exact name), so "Robert Smith" and "Bob Smith" on one phone become one customer. The later row's preview says why. Regression test `test_rows_sharing_a_phone_make_one_new_customer`.
+- **Call numbers per source system:** preview and import now require `source` (the person types the system, prefilled TowBook). The dedupe key hashes the source (trimmed, case-folded) with the call number, so the same number from two systems never collides; `imported_calls.source_system` is stored (NOT NULL, non-blank check) and shown before the call number on the customer's history. Still in the same migration (now `0026_imported_calls`), since that migration hasn't merged anywhere. Tests: `test_the_same_call_number_from_another_system_is_a_different_call`, `test_the_source_system_is_required`.
+- Changing the source on screen drops the preview, so the import always matches what was previewed.
+
+### 2026-12-15 — Claude: #107 server rule for priced fields after dispatch (ChatGPT review)
+
+- **The gap:** the edit screen locked service, tow authority and vehicle class after dispatch, but `PATCH /jobs/{id}` and `PUT /jobs/{id}/vehicle` still took them.
+- **Server rule (`jobs._repricing`):** after dispatch, a change to anything in the pricing basis (service type, tow authority, requested time, vehicle class) under an accepted quote that still matches is refused unless the caller sends `reprice: true`, which needs `pricing.quote.create` and the usual reason. The correction event names the superseded quote and the fields.
+- **Re-pricing workflow:** `job_pricing.repricing_open` is true for a dispatched, not cancelled job whose accepted quote no longer matches. Only then can `send_estimate` and `accept_quote` run after dispatch; accepting doesn't move the status. The invoice step already refuses a stale quote, so a re-priced call can't be invoiced on the old price.
+- **Lifecycle test kept:** `test_service_type_change_cannot_strand_a_job_mid_profile` (en-route lockout correction) still passes as written, because that job has no accepted quote, so there's nothing to re-price. No blanket ban.
+- **Screen:** after dispatch there's a "Re-price this call" box; ticking it unlocks the three fields, shows a warning, sends `reprice: true` and opens the estimate step titled "Re-price this call".
+- **ChatGPT, please cross-review** (financial): whether `requested_for` belongs in the guarded set (it's in `pricing_basis`, so I included it), and whether a completed job with an open re-price should be re-quotable (I allowed it, since it can't be invoiced otherwise). No migration.
+- Checks: 6 new backend tests (`tests/test_repricing.py`), 1 new frontend test; job, pricing and invoicing suites pass.

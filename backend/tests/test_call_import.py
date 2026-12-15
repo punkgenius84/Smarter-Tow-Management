@@ -49,15 +49,15 @@ def b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
 
 
-def preview(db, actor, mapping=FULL, data=CSV):
+def preview(db, actor, mapping=FULL, data=CSV, source="TowBook"):
     return preview_import(db, actor, filename="calls.csv", content_base64=b64(data),
-                          mapping=mapping)
+                          mapping=mapping, source=source)
 
 
-def run(db, actor, mapping=FULL, data=CSV):
-    sha = preview(db, actor, mapping, data)["file_sha256"]
+def run(db, actor, mapping=FULL, data=CSV, source="TowBook"):
+    sha = preview(db, actor, mapping, data, source)["file_sha256"]
     return run_import(db, actor, filename="calls.csv", content_base64=b64(data),
-                      mapping=mapping, expected_sha256=sha)
+                      mapping=mapping, source=source, expected_sha256=sha)
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -172,7 +172,7 @@ def test_permission_and_company_scope(db: Session, shop) -> None:
 def test_file_must_match_preview(db: Session, shop) -> None:
     with pytest.raises(DataImportError, match="previewed"):
         run_import(db, shop.owner, filename="calls.csv", content_base64=b64(CSV), mapping=FULL,
-                   expected_sha256="0" * 64)
+                   source="TowBook", expected_sha256="0" * 64)
     with pytest.raises(DataImportError, match="call date"):
         preview(db, shop.owner, {"call_ref": 0})
 
@@ -181,7 +181,8 @@ def test_http_call_import(db: Session, shop, http) -> None:
     api = sign_in(db, shop.owner)
     read = api.post("/calls/import/read", {"filename": "c.csv", "content_base64": b64(CSV)})
     assert read.status_code == 200, read.text
-    body = {"filename": "c.csv", "content_base64": b64(CSV), "mapping": read.json()["suggested"]}
+    body = {"filename": "c.csv", "content_base64": b64(CSV), "mapping": read.json()["suggested"],
+            "source": "TowBook"}
     shown = api.post("/calls/import/preview", body)
     assert shown.status_code == 200, shown.text
     done = api.post("/calls/import", {**body, "file_sha256": shown.json()["file_sha256"]})
@@ -190,3 +191,40 @@ def test_http_call_import(db: Session, shop, http) -> None:
     history = api.get(f"/customers/{pat.id}/history")
     assert history.status_code == 200
     assert history.json()["imported_calls"][0]["call_date"] == "2026-12-03"
+
+
+def test_rows_sharing_a_phone_make_one_new_customer(db: Session, shop) -> None:
+    """ChatGPT review on #113: two names with one phone in the same file are one customer."""
+    data = (
+        "Call #,Date,Customer,Phone\r\n"
+        "2001,12/01/2026,Robert Smith,352-555-0199\r\n"
+        "2002,12/02/2026,Bob Smith,(352) 555-0199\r\n"
+        "2003,12/03/2026,Robert Smith,\r\n"
+    )
+    mapping = {"call_ref": 0, "call_date": 1, "customer_name": 2, "phone": 3}
+    shown = preview(db, shop.owner, mapping, data)
+    assert shown["counts"]["new_customers"] == 1
+    assert any("Same phone" in n for n in shown["rows"][1]["notes"])
+    done = run(db, shop.owner, mapping, data)
+    assert done == {"created": 3, "customers_created": 1, "counts": done["counts"]}
+    (robert,) = db.scalars(select(Customer).where(Customer.display_name.like("%Smith")))
+    assert robert.display_name == "Robert Smith"
+    assert db.scalar(select(func.count()).select_from(ImportedCall)
+                     .where(ImportedCall.customer_id == robert.id)) == 3
+
+
+def test_the_same_call_number_from_another_system_is_a_different_call(db: Session, shop) -> None:
+    """ChatGPT review on #113: call numbers are only unique within one source system."""
+    assert run(db, shop.owner)["created"] == 3
+    other = run(db, shop.owner, source="Beacon")
+    assert other["created"] == 3 and other["counts"]["exists"] == 0
+    # Same system again: nothing new, even if typed with other spacing or case.
+    assert run(db, shop.owner, source="  towbook ")["created"] == 0
+    sources = set(db.scalars(select(ImportedCall.source_system)))
+    assert sources == {"TowBook", "Beacon"}
+
+
+@pytest.mark.parametrize("source", ["", "   ", "x" * 41])
+def test_the_source_system_is_required(db: Session, shop, source) -> None:
+    with pytest.raises(DataImportError, match="system"):
+        preview(db, shop.owner, source=source)

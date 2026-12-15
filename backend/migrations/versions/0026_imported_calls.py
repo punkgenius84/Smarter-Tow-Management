@@ -11,8 +11,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = '0024_imported_calls'
-down_revision: str | None = '0023_company_branding'
+revision: str = '0026_imported_calls'
+down_revision: str | None = '0025_company_branding'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -22,6 +22,7 @@ def upgrade() -> None:
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('company_id', sa.Uuid(), nullable=False),
     sa.Column('customer_id', sa.Uuid(), nullable=True),
+    sa.Column('source_system', sa.String(length=40), nullable=False),
     sa.Column('call_ref', sa.String(length=60), nullable=True),
     sa.Column('call_date', sa.Date(), nullable=False),
     sa.Column('service', sa.String(length=80), nullable=True),
@@ -42,6 +43,7 @@ def upgrade() -> None:
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'),
               nullable=False),
     sa.CheckConstraint("dedupe_key ~ '^[0-9a-f]{64}$'", name='ck_imported_call_dedupe_key'),
+    sa.CheckConstraint("btrim(source_system) <> ''", name='ck_imported_call_source'),
     sa.CheckConstraint("file_sha256 ~ '^[0-9a-f]{64}$'", name='ck_imported_call_file_sha'),
     sa.CheckConstraint('paid_minor IS NULL OR paid_minor BETWEEN 0 AND 1000000000',
                        name='ck_imported_call_paid'),

@@ -91,7 +91,7 @@ export type CallImportCounts = ImportCounts & { new_customers: number };
 export type CallImportPreview = { file_sha256: string; counts: CallImportCounts; rows: CallPlanRow[]; shown: number; total: number };
 export type CallImportResult = { created: number; customers_created: number; counts: CallImportCounts };
 export type ImportedCall = {
-  id: string; call_ref: string | null; call_date: string; service: string | null; pickup: string | null; destination: string | null;
+  id: string; source_system: string; call_ref: string | null; call_date: string; service: string | null; pickup: string | null; destination: string | null;
   vehicle: string | null; plate: string | null; truck: string | null; driver: string | null; reason: string | null; status: string | null;
   total_minor: number | null; paid_minor: number | null;
 };
@@ -251,6 +251,20 @@ export function inviteTokenFromHash(hash: string): string | null {
   return match ? match[1] : null;
 }
 
+export type NoticeEvent = {
+  id: string; kind: "mailed" | "delivered" | "returned" | "cancelled" | "note"; happened_on: string | null;
+  tracking_number: string | null; note: string | null; recorded_by: string; recorded_at: string;
+};
+export type NoticeRow = {
+  id: string; kind: "notice" | "letter"; method: string; subject: string; reference: string | null;
+  status: "prepared" | "mailed" | "delivered" | "returned" | "cancelled";
+  recipient: { party_id: string; role: string; name: string; address_line1: string; address_line2: string | null; city: string; state: string; postal_code: string };
+  mailed_on: string | null; tracking_number: string | null; prepared_by: string; prepared_at: string; events: NoticeEvent[];
+};
+export type JobNotices = { job_id: string; notices: NoticeRow[]; can_manage: boolean };
+export type NoticeInput = { party_id: string; kind: string; method: string; subject: string; reference: string | null; idempotency_key: string };
+export type NoticeEventInput = { kind: string; happened_on: string | null; tracking_number: string | null; note: string | null; idempotency_key: string };
+
 export type PaymentEntry = {
   id: string;
   kind: "payment" | "refund" | "void";
@@ -356,10 +370,10 @@ export const api = {
     request<ImportPreview>(`/companies/${companyId}/customers/import/preview`, { method: "POST", body: { ...file, mapping }, csrf }),
   callImportRead: (companyId: string, csrf: string, file: ImportFile) =>
     request<ImportRead>(`/companies/${companyId}/calls/import/read`, { method: "POST", body: file, csrf }),
-  callImportPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping) =>
-    request<CallImportPreview>(`/companies/${companyId}/calls/import/preview`, { method: "POST", body: { ...file, mapping }, csrf }),
-  importCalls: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
-    request<CallImportResult>(`/companies/${companyId}/calls/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
+  callImportPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, source: string) =>
+    request<CallImportPreview>(`/companies/${companyId}/calls/import/preview`, { method: "POST", body: { ...file, mapping, source }, csrf }),
+  importCalls: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string, source: string) =>
+    request<CallImportResult>(`/companies/${companyId}/calls/import`, { method: "POST", body: { ...file, mapping, source, file_sha256: fileSha256 }, csrf }),
   importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
     request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
   customerHistory: (companyId: string, customerId: string) => request<CustomerHistory>(`/companies/${companyId}/customers/${customerId}/history`),
@@ -368,13 +382,13 @@ export const api = {
   addNote: (companyId: string, csrf: string, jobId: string, note: string, idempotencyKey: string) =>
     request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note, idempotency_key: idempotencyKey }, csrf }),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
-  updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null) =>
-    request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason }, csrf }),
+  updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason, reprice }, csrf }),
   locateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number) =>
     request<LocateResult>(`/companies/${companyId}/jobs/${jobId}/locate`, { method: "POST", body: { expected_version: expectedVersion }, csrf }),
   jobVehicle: (companyId: string, jobId: string) => request<JobVehicle | null>(`/companies/${companyId}/jobs/${jobId}/vehicle`),
-  setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null) =>
-    request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason }, csrf }),
+  setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason, reprice }, csrf }),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
@@ -491,6 +505,11 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
   receivables: (companyId: string, asOf?: string) =>
     request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
+  jobNotices: (companyId: string, jobId: string) => request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`),
+  prepareNotice: (companyId: string, csrf: string, jobId: string, body: NoticeInput) =>
+    request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`, { method: "POST", body, csrf }),
+  recordNoticeEvent: (companyId: string, csrf: string, noticeId: string, body: NoticeEventInput) =>
+    request<JobNotices>(`/companies/${companyId}/notices/${noticeId}/events`, { method: "POST", body, csrf }),
   jobParties: (companyId: string, jobId: string) => request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`),
   addParty: (companyId: string, csrf: string, jobId: string, body: PartyInput) =>
     request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`, { method: "POST", body, csrf }),
