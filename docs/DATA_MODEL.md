@@ -92,8 +92,8 @@ Driver and truck assignment must preserve history. Availability is not equivalen
 | job_parties | Owner, lienholder, insurer or other party on a call with postal address and source (built, issue #67; corrections supersede, removals are withdrawn rows; append-only) |
 | storage_charges | Effective-dated storage accrual and adjustments |
 | lien_cases | Case status and relevant parties |
-| notice_records | Notice content, recipients, dispatch, and delivery evidence (groundwork built, migration 0022: one notice or letter to one current call party with a mailing address, the recipient's name and address copied at the time, kind, method, subject, staff reference; no wording; append-only) |
-| notice_events | What happened to a notice (built, migration 0022: mailed with date and optional tracking number, delivered, returned with a reason, cancelled before mailing, notes; one mailed and one ending per notice; append-only) |
+| notice_records | Notice content, recipients, dispatch, and delivery evidence (groundwork built, migration 0023: one notice or letter to one current call party with a mailing address, the recipient's name and address copied at the time, kind, method, subject, staff reference; no wording; append-only) |
+| notice_events | What happened to a notice (built, migration 0023: mailed with date and optional tracking number, delivered, returned with a reason, cancelled before mailing, notes; one mailed and one ending per notice; append-only) |
 | legal_deadline_events | Rule version, trigger, calculated date, review state |
 | auction_events | Scheduling, sale outcome, proceeds, and records |
 | law_enforcement_checks | Authorized source, time, actor, result, and follow-up |
