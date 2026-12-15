@@ -308,7 +308,7 @@ export const api = {
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>; customer_id?: string;
-    received_at?: string; paper_ref?: string;
+    received_at?: string; paper_ref?: string; tow_authority?: string;
   }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;
