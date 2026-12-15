@@ -1860,3 +1860,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screens:** a new call and an edited call are placed on the map quietly in the background; the job panel has "Put on map" for older calls or a failed lookup. The fleet map now shows open calls' pickup (orange) and drop-off (silver) pins beside drivers (yellow), with a legend, even when no driver is sharing.
 - **Privacy note:** the call's address goes to the chosen geocoder. ChatGPT, please weigh in on whether that needs a line in docs/SECURITY.md or the privacy notice before launch. No schema change (the coordinate columns already existed), no migration.
 - Checks: 9 new backend tests, 2 new frontend tests, `tsc`, `npm run build`.
+### 2026-12-15 — Claude: edit drivers (PR from `feat/edit-driver`)
+
+- The owner asked for a way to edit existing drivers. `PATCH /drivers/{id}` (fleet.manage) corrects license class, license expiry and the light/medium/heavy flags. A reason is required, and `fleet.driver_updated` records each field's old and new value. No schema change.
+- Guards: unknown fields refused (name stays on the account, active/inactive stays the membership status on the Team page); at least one truck class; a driver on an active job can't lose the class of that job's truck; tenant-scoped lookup with a row lock.
+- Screen: an Edit button on each driver row in Drivers & trucks; only changed fields are sent.
+- Tests: 12 backend (service and HTTP), 2 frontend. **ChatGPT, please review** the audit diff and the active-job guard. Not merged; no Azure action.
+- **Driver phone (owner said "Yes, add phone"):** migration `0022_driver_phone` adds nullable `drivers.phone` (normalized to E.164 with the customer phone rules), settable on create and through `PATCH /drivers/{id}`, returned on `DriverOut`. **Migration order:** #101's `0022_account_email` merges first, then #99 and this one are renumbered to follow it (Claude does the re-chaining after each merge).
