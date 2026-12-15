@@ -34,6 +34,11 @@ type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspac
 type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
+/** True while an open call has an address that isn't on the map yet. */
+function needsMapPoint(job: Job): boolean {
+  return (!!job.pickup_address && job.pickup_lat == null) || (!!job.destination_address && job.destination_lat == null);
+}
+
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
 
 function Brand({ name }: { name?: string | null }) {
@@ -282,10 +287,26 @@ export default function App() {
     saveVehicle: async (jobId, version, vehicle, reason) => { await api.setJobVehicle(companyId, csrf, jobId, version, vehicle, reason); },
     reload: jobId => api.job(companyId, jobId)
   }), [companyId, csrf]);
+  /** Look up map points for a call's addresses. Quiet unless asked: a call works without a pin. */
+  const placeOnMap = useCallback(async (job: Job, quiet: boolean) => {
+    try {
+      const result = await api.locateJob(companyId, csrf, job.id, job.version);
+      setJobs(current => current.map(row => row.id === result.job.id ? { ...row, ...result.job } : row));
+      if (!quiet) {
+        const missed = result.not_found.map(kind => kind === "pickup" ? "the pickup" : "the destination");
+        setJobActionMessage(missed.length
+          ? `Couldn't find ${missed.join(" or ")} on the map. Check the street address, city and state.`
+          : result.located.length ? "The call is on the map." : "The call's addresses are already on the map.");
+      }
+    } catch (err) {
+      if (!quiet) reportError(err);
+    }
+  }, [companyId, csrf, reportError]);
   const callEdited = useCallback((job: Job, message: string) => {
     setJobs(current => current.map(row => row.id === job.id ? { ...row, ...job } : row));
     if (message) { setEditOpen(false); setJobActionMessage(message); }
-  }, []);
+    if (needsMapPoint(job)) void placeOnMap(job, true);
+  }, [placeOnMap]);
   const refreshJobs = useCallback(async () => {
     try { setJobs(await api.jobs(companyId)); } catch (err) { reportError(err); }
   }, [companyId, reportError]);
@@ -539,6 +560,7 @@ export default function App() {
       if (created.paper_ref) setJobActionMessage(`Paper call ${created.paper_ref} entered as job #${created.number}. Write #${created.number} next to it on the run sheet.`);
       setSelectedJobId(created.id); setPendingEstimate(null); setCustomerAccepted(false); setLoadedMiles(""); setLoadedMilesRoute("");
       setJobs(await api.jobs(companyId));
+      void placeOnMap(created, true);
     } catch (err) { clearRejectedActionKey(err, `create-job:${companyId}`); reportError(err); }
     finally { setBusy(false); }
   }
@@ -935,7 +957,7 @@ export default function App() {
             <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
           </form></div></div>}
           {selectedJob && <section className="panel job-actions">
-            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{!isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
+            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{!isClosed(selectedJob) && needsMapPoint(selectedJob) && <button className="quiet-button" disabled={busy} onClick={() => placeOnMap(selectedJob, false)}>Put on map</button>}{!isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
             {editOpen && <EditCall key={selectedJob.id} job={selectedJob} customers={customers} api={editCallApi} onSaved={callEdited} onRequoteNeeded={() => setRequoteOpen(true)} onClose={() => setEditOpen(false)} />}
@@ -1022,7 +1044,7 @@ export default function App() {
                   </tr>)}</tbody>
                 </table>}
             </section>
-            <LiveMap key={`${companyId}:map`} load={loadLiveLocations} />
+            <LiveMap key={`${companyId}:map`} load={loadLiveLocations} jobs={jobs} />
           </div>
           <section className="panel fleet-summary" id="drivers"><div className="section-title"><div><p className="eyebrow">RESOURCES</p><h2>Drivers & trucks</h2></div></div>
             <div className="resource-columns"><div><h3>Drivers</h3>{drivers.length ? drivers.map(driver => <p key={driver.id}>Driver · <span className="muted">{driver.duty_status.replaceAll("_", " ")}</span></p>) : <p className="muted">No driver records available to this role.</p>}</div>

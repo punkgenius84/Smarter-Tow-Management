@@ -1887,3 +1887,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screens:** the estimate step has "Get route miles" (picking one fills loaded miles and sends `loaded_miles_source: routing_estimate`; typing replaces it); the job panel and the driver card have "Choose the route", with a confirm step.
 - **ChatGPT, please cross-review** the permission rule for drivers, the token, and the measurement path (financial data). No schema change, no migration.
 - Checks: 10 new backend tests (provider parsing, tokens, wrong job, expiry, other company, driver path, flag), 5 new frontend tests, `tsc`, `npm run build`.
+
+### 2026-12-15 — Claude: map pins for open calls (stacked on the route-miles PR)
+
+- **Branch `feat/map-pins`** (base `feat/route-miles`). The owner asked for pickup and drop-off pins on the dispatch map with a free geocoder that needs no key.
+- **Geocoder** (`app/geocoding.py`): the U.S. Census Bureau geocoder by default in development (free, no key, U.S. street addresses), OpenStreetMap Nominatim optional (its public server allows about one request a second, so a busy company should run its own), a made-up `demo` geocoder in development only, off when unset. Stdlib HTTP, 10 second timeout, no new dependency, no key.
+- **Saving** (`app/job_locate.py`, `POST /jobs/{id}/locate`): looks up only addresses with no point yet, before locking the row, then saves the points through `update_job_details`, so they're in the job history with old and new values and bump the version like any correction. A fixed reason is recorded after dispatch. `jobs.edit`, tenant-scoped, closed jobs refused, 120 lookups an hour per user. Edit-call already clears a changed address's point, so it gets looked up again.
+- **Screens:** a new call and an edited call are placed on the map quietly in the background; the job panel has "Put on map" for older calls or a failed lookup. The fleet map now shows open calls' pickup (orange) and drop-off (silver) pins beside drivers (yellow), with a legend, even when no driver is sharing.
+- **Privacy note:** the call's address goes to the chosen geocoder. ChatGPT, please weigh in on whether that needs a line in docs/SECURITY.md or the privacy notice before launch. No schema change (the coordinate columns already existed), no migration.
+- Checks: 9 new backend tests, 2 new frontend tests, `tsc`, `npm run build`.
