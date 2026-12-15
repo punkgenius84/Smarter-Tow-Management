@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { LocationSharing, type GeoLike } from "./LocationSharing";
-import { ageLabel, LiveMap } from "./LiveMap";
+import { ageLabel, jobPins, LiveMap } from "./LiveMap";
 import { click, render, settle } from "./testDom";
 
 const leaflet = vi.hoisted(() => ({ maps: [] as { container: HTMLElement; removed: boolean }[] }));
@@ -114,5 +114,28 @@ describe("LiveMap after an empty spell", () => {
     expect(leaflet.maps[1].container).toBe(view.querySelector(".live-map"));
     expect(leaflet.maps[1].container).not.toBe(leaflet.maps[0].container);
     vi.useRealTimers();
+  });
+});
+
+describe("call pins", () => {
+  const base = { number: 7, version: 1, source: "phone", service_type: "tow", urgency: null, pickup_notes: null, destination_notes: null, created_at: "" };
+  it("pins open calls whose addresses were placed, and skips the rest", () => {
+    const pins = jobPins([
+      { ...base, id: "a", status: "dispatched", pickup_address: "1 Main St", pickup_lat: "29.187200", pickup_lng: "-82.140100", destination_address: "Yard", destination_lat: null, destination_lng: null },
+      { ...base, id: "b", status: "completed", pickup_address: "2 Oak", pickup_lat: "29.1", pickup_lng: "-82.1", destination_address: null },
+      { ...base, id: "c", status: "new", pickup_address: "3 Elm", destination_address: "4 Pine", destination_lat: "29.2", destination_lng: "-82.2" }
+    ]);
+    expect(pins.map(pin => [pin.key, pin.kind, pin.lat])).toEqual([["a:pickup", "pickup", 29.1872], ["c:destination", "destination", 29.2]]);
+  });
+
+  it("draws the map for call pins even when no driver is sharing", async () => {
+    leaflet.maps.length = 0;
+    const jobs = [{ ...base, id: "a", status: "new", pickup_address: "1 Main St", pickup_lat: "29.1", pickup_lng: "-82.1", destination_address: null }];
+    const view = render(<LiveMap load={vi.fn(async () => [])} jobs={jobs} />);
+    await settle(); await settle();
+    expect(view.textContent).toContain("No driver is sharing");
+    expect(view.querySelector(".live-map")).not.toBeNull();
+    expect(view.textContent).toContain("Pickup");
+    expect(leaflet.maps).toHaveLength(1);
   });
 });

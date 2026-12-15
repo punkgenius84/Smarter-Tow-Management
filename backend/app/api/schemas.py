@@ -178,14 +178,29 @@ class JobOut(Out):
     customer_id: UUID | None
     billing_customer_id: UUID | None
     pickup_address: str
+    pickup_lat: Decimal | None = None
+    pickup_lng: Decimal | None = None
     pickup_notes: str | None
     destination_address: str | None
+    destination_lat: Decimal | None = None
+    destination_lng: Decimal | None = None
     destination_notes: str | None
     requested_for: datetime | None
     created_at: datetime
     updated_at: datetime
     received_at: datetime
     paper_ref: str | None
+
+
+class LocateIn(In):
+    expected_version: int
+
+
+class LocateOut(Out):
+    job: JobOut
+    located: list[str]
+    not_found: list[str]
+    geocoder_label: str | None
 
 
 class VehicleOut(Out):

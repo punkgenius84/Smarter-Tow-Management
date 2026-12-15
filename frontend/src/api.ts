@@ -48,9 +48,12 @@ export type Job = {
   id: string; number: number; version: number; source: string; service_type: string;
   status: string; held_from_status?: string | null; tow_authority?: string | null; urgency: string | null; customer_id?: string | null; billing_customer_id?: string | null; pickup_address: string; pickup_notes: string | null;
   destination_address: string | null; destination_notes: string | null; created_at: string;
+  /** Map points, as decimal strings; null until the address is looked up. */
+  pickup_lat?: string | null; pickup_lng?: string | null; destination_lat?: string | null; destination_lng?: string | null;
   /** When the call was received; earlier than created_at for a back-entered paper call. */
   received_at?: string; paper_ref?: string | null;
 };
+export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
   color: string | null; plate: string | null; plate_state: string | null; drivable: boolean | null; keys_present: boolean | null;
@@ -341,6 +344,8 @@ export const api = {
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
   updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null, reprice = false) =>
     request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason, reprice }, csrf }),
+  locateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number) =>
+    request<LocateResult>(`/companies/${companyId}/jobs/${jobId}/locate`, { method: "POST", body: { expected_version: expectedVersion }, csrf }),
   jobVehicle: (companyId: string, jobId: string) => request<JobVehicle | null>(`/companies/${companyId}/jobs/${jobId}/vehicle`),
   setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null, reprice = false) =>
     request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason, reprice }, csrf }),

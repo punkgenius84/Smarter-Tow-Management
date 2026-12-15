@@ -45,6 +45,10 @@ if [[ -z "${ROUTING_PROVIDER:-}" ]]; then
   if [[ -n "${ROUTING_API_KEY:-}" ]]; then export ROUTING_PROVIDER=ors; else export ROUTING_PROVIDER=demo; fi
 fi
 
+# Map pins: the free U.S. Census geocoder (no key). It sends the call's address to
+# geocoding.geo.census.gov. Set GEOCODER=demo to test offline, or off to turn it off.
+export GEOCODER="${GEOCODER:-census}"
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export REPO_ROOT
 if [[ -x "$REPO_ROOT/backend/.venv/bin/python" ]]; then

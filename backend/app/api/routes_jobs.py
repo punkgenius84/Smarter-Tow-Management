@@ -19,12 +19,15 @@ from app.api.schemas import (
     JobDetailsIn,
     JobIn,
     JobOut,
+    LocateIn,
+    LocateOut,
     NoteIn,
     StatusIn,
     VehicleIn,
     VehicleOut,
 )
 from app.customer_history import customer_history
+from app.job_locate import locate_job
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: jobs"])
 CREATED = status.HTTP_201_CREATED
@@ -109,6 +112,14 @@ def create_job(body: JobIn, actor: Writer, db: DB):
 @router.get("/jobs/{job_id}", response_model=JobOut)
 def get_job(job_id: UUID, actor: Reader, db: DB):
     return svc.get_job(db, actor, job_id=job_id)
+
+
+@router.post("/jobs/{job_id}/locate", response_model=LocateOut)
+def locate(job_id: UUID, body: LocateIn, actor: Writer, db: DB):
+    # A POST with CSRF: it saves map points and spends an address lookup.
+    result = locate_job(db, actor, job_id=job_id, expected_version=body.expected_version)
+    db.commit()
+    return result
 
 
 @router.patch("/jobs/{job_id}", response_model=JobOut)

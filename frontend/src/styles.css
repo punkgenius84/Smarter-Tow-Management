@@ -85,3 +85,8 @@
 .route-picker { display: grid; gap: 8px; margin-top: 8px; }
 .route-options ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .route-options li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); }
+.map-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 8px; }
+.legend-driver { background: var(--accent); }
+.legend-pickup { background: var(--warning); }
+.legend-destination { background: var(--silver); }
