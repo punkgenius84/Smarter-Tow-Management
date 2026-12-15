@@ -9,6 +9,7 @@ import { customerActionName, estimateActionName, noteActionName } from "./retryK
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
 import { PaperCallFields } from "./PaperCallFields";
 import { JobHistoryList } from "./JobHistory";
+import { FinishSteps, JobStatusControls, statusLabel } from "./JobStatusControls";
 import { InvoicePanel } from "./InvoicePanel";
 import { RateSchedules } from "./RateSchedules";
 import { FleetSetup, type FleetApi } from "./FleetSetup";
@@ -106,6 +107,8 @@ export default function App() {
   const [selectedDriverId, setSelectedDriverId] = useState("");
   const [selectedTruckId, setSelectedTruckId] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
+  const [requoteOpen, setRequoteOpen] = useState(false);
+  const [truckCheck, setTruckCheck] = useState<{ verdict: string; reasons: string[]; missing: string[] } | null>(null);
   const [jobActionMessage, setJobActionMessage] = useState("");
   const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
   const [customerAccepted, setCustomerAccepted] = useState(false);
@@ -120,9 +123,17 @@ export default function App() {
   const forcedDriverMode = driverMode && page !== "driver";
   const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
   useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
-  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setRequoteOpen(false); setTruckCheck(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
+  const selectedJobVersion = selectedJob?.version;
+  useEffect(() => {
+    setTruckCheck(null);
+    if (!companyId || !selectedJobId || !selectedTruckId) return;
+    let live = true;
+    api.truckSuitability(companyId, selectedJobId, selectedTruckId).then(result => { if (live) setTruckCheck(result); }, () => { if (live) setTruckCheck(null); });
+    return () => { live = false; };
+  }, [companyId, selectedJobId, selectedTruckId, selectedJobVersion]);
   const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
   const updateIntake = (patch: Partial<IntakeDraft>) => {
     if (patch.selection !== undefined) setCustomerSelection(patch.selection);
@@ -139,7 +150,11 @@ export default function App() {
   const reviseSchedule = useCallback((body: ScheduleRevision) => api.reviseSchedule(companyId, csrf, body), [companyId, csrf]);
   const publishSchedule = useCallback((versionId: string, pin: string) =>
     api.publishSchedule(companyId, csrf, versionId, { approver_user_id: user?.user_id ?? "", pin }), [companyId, csrf, user]);
-  const setApprovalPin = useCallback((pin: string, currentPassword: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword), [companyId, csrf]);
+  const setApprovalPin = useCallback((pin: string, currentPassword: string, emailCode?: string) => api.setApprovalPin(companyId, csrf, pin, currentPassword, emailCode), [companyId, csrf]);
+  const pinCode = useMemo(() => ({
+    required: () => api.pinRequirements(companyId).then(result => result.email_code_required),
+    send: () => api.sendPinCode(companyId, csrf).then(result => result.detail)
+  }), [companyId, csrf]);
   const loadLiveLocations = useCallback(() => api.liveLocations(companyId), [companyId]);
   const reportLocation = useCallback((body: LocationReport) => api.reportLocation(companyId, csrf, body), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
@@ -565,7 +580,7 @@ export default function App() {
     try {
       const fresh = await api.job(companyId, job.id);
       const quote = await api.acceptQuote(companyId, csrf, job.id, pendingEstimate.id, fresh.version);
-      setPendingEstimate(null); setCustomerAccepted(false);
+      setPendingEstimate(null); setCustomerAccepted(false); setRequoteOpen(false);
       setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
       setJobs(await api.jobs(companyId));
     } catch (err) { reportError(err); }
@@ -578,7 +593,18 @@ export default function App() {
     const assignmentKey = `assignment:${job.id}`;
     const dispatchKey = `status:${job.id}:dispatched`;
     try {
-      const assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, actionKey(assignmentKey), overrideReason);
+      let assignment: { state: string };
+      try {
+        assignment = await api.assignJob(companyId, csrf, job.id, selectedDriverId, selectedTruckId, actionKey(assignmentKey), overrideReason);
+      } catch (err) {
+        // An earlier try may have assigned the driver and then failed to dispatch.
+        // Pick that assignment up instead of leaving the job stuck.
+        if (!(err instanceof ApiError && err.status === 409)) throw err;
+        clearRejectedActionKey(err, assignmentKey);
+        const existing = (await api.driverQueue(companyId, selectedDriverId)).find(item => item.job_id === job.id);
+        if (!existing) throw err;
+        assignment = existing;
+      }
       if (assignment.state !== "active") {
         setJobActionMessage("Assignment added to the driver's queue. It will become dispatch-ready when the driver is free.");
         return;
@@ -589,7 +615,21 @@ export default function App() {
       setJobActionMessage("Driver and truck assigned. Job dispatched successfully.");
       setJobs(await api.jobs(companyId));
       setOverrideReason("");
-    } catch (err) { clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err); }
+    } catch (err) {
+      clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err);
+      if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
+    }
+    finally { setBusy(false); }
+  }
+
+  async function putOnDuty(driverId: string) {
+    if (!companyId || retryAfter > 0) return;
+    setBusy(true); setError(""); setJobActionMessage("");
+    try {
+      await api.setDuty(companyId, csrf, driverId, "on_duty");
+      setDrivers(await api.drivers(companyId));
+      setSelectedDriverId(driverId);
+    } catch (err) { reportError(err); }
     finally { setBusy(false); }
   }
 
@@ -613,7 +653,10 @@ export default function App() {
       clearActionKey(dispatchKey);
       setJobActionMessage("The queued assignment is now active and the job has been dispatched.");
       setJobs(await api.jobs(companyId));
-    } catch (err) { clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err); }
+    } catch (err) {
+      clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err);
+      if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
+    }
     finally { setBusy(false); }
   }
 
@@ -659,6 +702,20 @@ export default function App() {
       clearActionKey(statusKey);
       setJobs(current => current.map(item => item.id === updated.id ? updated : item));
     } catch (err) { clearRejectedActionKey(err, `status:${job.id}:${next}`); reportError(err); }
+    finally { setBusy(false); }
+  }
+
+  async function officeStatusChange(job: Job, toStatus: string, reason: string): Promise<boolean> {
+    if (!companyId || retryAfter > 0) return false;
+    setBusy(true); setError(""); setJobActionMessage("");
+    const statusKey = `office-status:${job.id}:${job.version}:${toStatus}`;
+    try {
+      const updated = await api.changeStatus(companyId, csrf, job, toStatus, actionKey(statusKey), reason);
+      clearActionKey(statusKey);
+      setJobs(current => current.map(item => item.id === updated.id ? updated : item));
+      setJobActionMessage(`Job #${updated.number} is now ${statusLabel(updated.status).toLowerCase()}.`);
+      return true;
+    } catch (err) { clearRejectedActionKey(err, statusKey); reportError(err); return false; }
     finally { setBusy(false); }
   }
 
@@ -799,7 +856,7 @@ export default function App() {
           {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         </section>
       </div> : page === "rates" && company && !driverMode ? <div className="content-area">
-        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
+        <RateSchedules key={company.company_id} list={listSchedules} revise={reviseSchedule} publish={publishSchedule} setPin={setApprovalPin} pinCode={pinCode} approverLabel={user?.email ?? "you"} sheets={listRateSheets} draftFromSheet={draftFromSheet} />
       </div> : page === "team" && company && !driverMode ? <div className="content-area">
         <Team key={company.company_id} team={teamApi} origin={window.location.origin} selfUserId={user?.user_id ?? ""} />
       </div> : page === "fleet" && company && !driverMode ? <div className="content-area">
@@ -819,7 +876,7 @@ export default function App() {
           {!driverMode && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
           <p className="fine-print">{company.name} · times in {company.timezone}</p>
         </div>
-        {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
+        {error && !(selectedJob && !driverMode && !newCallOpen) && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
           <TruckInspection key={`${companyId}:inspection`} api={inspectionApi} />
           <LocationSharing report={reportLocation} geo={typeof navigator !== "undefined" && "geolocation" in navigator ? navigator.geolocation : null} hasActiveJob={jobs.some(job => FIELD_EVIDENCE_STATUSES.has(job.status) && job.status !== "completed")} />
@@ -830,6 +887,7 @@ export default function App() {
               <h2>{job.service_type.replaceAll("_", " ")}</h2><p><strong>Pickup</strong><br />{job.pickup_address}<br /><a className="nav-out" href={directionsUrl(job.pickup_address)} target="_blank" rel="noreferrer">Navigate to pickup</a></p>
               {job.destination_address && <p><strong>Destination</strong><br />{job.destination_address}<br /><a className="nav-out" href={directionsUrl(job.destination_address)} target="_blank" rel="noreferrer">Navigate to destination</a></p>}
               {job.pickup_notes && <p className="muted">{job.pickup_notes}</p>}
+              <FinishSteps job={job} forDriver />
               {next && <button className="primary full touch-button" disabled={busy || retryAfter > 0} onClick={() => advance(job)}>Mark {next.replaceAll("_", " ")}</button>}
               <DriverMeasurements key={`${companyId}:${job.id}:${job.status}`} job={job} load={loadMeasurements} recordOdometer={recordOdometer} recordReport={recordReport} />
               <Evidence key={`${companyId}:${job.id}:evidence`} companyId={companyId} csrf={csrf} jobId={job.id} canAdd={FIELD_EVIDENCE_STATUSES.has(job.status)} />
@@ -861,9 +919,10 @@ export default function App() {
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
+            {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
-            {selectedJob.status === "new" && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
-              <h3>1. Prepare the customer estimate</h3>
+            {(selectedJob.status === "new" || (selectedJob.status === "quoted" && requoteOpen)) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
+              <h3>{selectedJob.status === "quoted" ? "Update the customer estimate" : "1. Prepare the customer estimate"}</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>
@@ -878,15 +937,24 @@ export default function App() {
             </div>}
             {selectedJob.status === "quoted" && <div className="workflow-step">
               <h3>2. Assign a qualified driver and truck</h3>
+              {!drivers.some(driver => driver.duty_status === "on_duty") && <div className="notice-box" role="status">
+                <p>No driver is on duty, so nobody can be picked yet.</p>
+                {drivers.map(driver => <button key={driver.id} type="button" className="secondary" disabled={busy || retryAfter > 0} onClick={() => putOnDuty(driver.id)}>Put {driver.display_name} on duty</button>)}
+                {!drivers.length && <p className="fine-print">Add a driver in Drivers &amp; fleet first.</p>}
+              </div>}
+              {!trucks.some(truck => truck.status === "in_service") && <p className="notice-box" role="status">No truck is in service. Mark one in service in Drivers &amp; fleet.</p>}
               <div className="form-grid">
                 <label>On-duty driver<select value={selectedDriverId} onChange={event => setSelectedDriverId(event.target.value)}><option value="">Select driver</option>{drivers.filter(driver => driver.duty_status === "on_duty").map(driver => <option key={driver.id} value={driver.id}>{driver.display_name}</option>)}</select></label>
                 <label>Truck in service<select value={selectedTruckId} onChange={event => setSelectedTruckId(event.target.value)}><option value="">Select truck</option>{trucks.filter(truck => truck.status === "in_service").map(truck => <option key={truck.id} value={truck.id}>Unit {truck.unit_number} · {truck.truck_class}</option>)}</select></label>
                 <label className="span-two">Suitability override reason (only if required)<input value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="Leave blank unless dispatch policy requires an override" /></label>
               </div>
+              {truckCheck && truckCheck.verdict !== "suitable" && <p className="notice-box" role="status">{truckCheck.verdict === "unknown"
+                ? `The system can't confirm this truck fits the vehicle${truckCheck.missing.length ? ` (missing: ${truckCheck.missing.join(", ").replaceAll("_", " ")})` : ""}. Add the vehicle details, or type an override reason above.`
+                : `This truck may not fit the vehicle: ${truckCheck.reasons.join("; ")}. Pick another truck, or type an override reason above.`}</p>}
               <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
-              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button></div>
+              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button>{!requoteOpen && <button type="button" className="quiet-button" disabled={busy} onClick={() => setRequoteOpen(true)}>Re-quote</button>}</div>
             </div>}
-            {!["new", "quoted"].includes(selectedJob.status) && <p className="fine-print">This job is currently {selectedJob.status.replaceAll("_", " ")}. The next available actions depend on its server-side lifecycle state.</p>}
+            <JobStatusControls key={`${selectedJob.id}:${selectedJob.version}`} job={selectedJob} busy={busy || retryAfter > 0} change={officeStatusChange} />
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
             <JobNoticesPanel key={`${companyId}:${selectedJob.id}:notices`} job={selectedJob} api={noticesApi} />

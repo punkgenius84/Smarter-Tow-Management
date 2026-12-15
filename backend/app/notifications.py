@@ -45,6 +45,40 @@ NOTICES: dict[str, tuple[str, str]] = {
         "The password for your Smarter Tow account was changed {when}. Everywhere you "
         "were signed in has been signed out.",
     ),
+    "approval_pin_set": (
+        "Your Smarter Tow price-approval PIN was set",
+        "A price-approval PIN was set for your account at {company} {when}.",
+    ),
+    "approval_pin_changed": (
+        "Your Smarter Tow price-approval PIN was changed",
+        "The price-approval PIN for your account at {company} was changed {when}. "
+        "The old PIN no longer works.",
+    ),
+    "approval_pin_revoked": (
+        "Your Smarter Tow price-approval PIN was removed",
+        "Your price-approval PIN at {company} was removed by {by} {when}. You can't "
+        "approve price changes there until you set a new one.",
+    ),
+    "mfa_enabled": (
+        "Two-factor sign-in was turned on for your Smarter Tow account",
+        "Two-factor sign-in with an authenticator app was turned on for your account {when}.",
+    ),
+    "mfa_disabled": (
+        "Two-factor sign-in was turned off for your Smarter Tow account",
+        "Two-factor sign-in was turned off for your account {when}. Signing in now needs "
+        "only your password.",
+    ),
+    "mfa_recovery_codes_regenerated": (
+        "New two-factor recovery codes for your Smarter Tow account",
+        "New two-factor recovery codes were made for your account {when}. The old codes "
+        "no longer work.",
+    ),
+    "mfa_reset_by_support": (
+        "Two-factor sign-in was reset on your Smarter Tow account",
+        "Smarter Tow support removed the two-factor setup on your account {when}, and "
+        "everywhere you were signed in has been signed out. You'll set up two-factor again "
+        "at your next sign-in.",
+    ),
 }
 
 
@@ -66,7 +100,22 @@ def _when(value: str | None) -> str:
 
 def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
     subject, body = NOTICES[kind]
-    return subject, body.format(when=_when(payload.get("at"))) + _FOOTER
+    facts = {
+        "when": _when(payload.get("at")),
+        "company": _plain(payload.get("company"), "your company"),
+        "by": _plain(payload.get("by"), "a company owner"),
+    }
+    return subject, body.format(**facts) + _FOOTER
+
+
+def _plain(value: object, fallback: str) -> str:
+    """A short single-line fact for a notice (never a link or anything multi-line)."""
+    if not isinstance(value, str):
+        return fallback
+    cleaned = " ".join(value.split())[:120]
+    if not cleaned or "://" in cleaned:
+        return fallback
+    return cleaned
 
 
 def deliver_due(session_factory: Callable[[], Session], mailer: Mailer, limit: int = 20) -> int:
