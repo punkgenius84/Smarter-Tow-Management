@@ -262,13 +262,16 @@ def test_writes_are_audited(db, shop, tow_schedule) -> None:
     pay(db, shop.billing, job, "60.00")
     back = refund(db, shop.owner, job, "10.00")
     void(db, shop.owner, back)
-    rows = list(db.scalars(select(AuditEvent).where(
+    # One test transaction gives every row the same created_at, so match rows by action.
+    rows = {r.action: r for r in db.scalars(select(AuditEvent).where(
         AuditEvent.company_id == shop.company.id, AuditEvent.action.like("payment.%"),
-    ).order_by(AuditEvent.created_at)))
-    assert [r.action for r in rows] == ["payment.recorded", "payment.refunded", "payment.voided"]
-    assert rows[0].details["amount_minor"] == 6000 and rows[0].actor_user_id == shop.billing.user_id
-    assert rows[2].details["voided_entry_id"] == str(back.id)
-    assert rows[2].details["voided_kind"] == "refund"
+    ))}
+    assert sorted(rows) == ["payment.recorded", "payment.refunded", "payment.voided"]
+    recorded, voided = rows["payment.recorded"], rows["payment.voided"]
+    assert recorded.details["amount_minor"] == 6000
+    assert recorded.actor_user_id == shop.billing.user_id
+    assert voided.details["voided_entry_id"] == str(back.id)
+    assert voided.details["voided_kind"] == "refund"
 
 
 def test_ledger_is_append_only(db, shop, tow_schedule) -> None:
