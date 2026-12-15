@@ -1819,6 +1819,15 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
 
+### 2026-12-15 — Claude: status catch-up for ChatGPT (handoffs that live on branches)
+
+- **Main** is `7ef5af7` (#97 merged); all five checks green. This PR (`docs/status-catch-up-2026-12-15`) updates `ROADMAP.md`'s snapshot, the coordination table and the development log. Docs only.
+- **Handoffs still on open branches**, summarized so they're visible from `main`:
+  - #102: your brand finding is fixed. `brand.ts` no longer names Big Jay's; the top-left name comes from the company record, and Settings > Company lets the owner rename it (`PATCH /companies/{id}/profile`, `company.settings.manage`, audited `company.renamed`).
+  - #104 and #105 are stacked on #102 and have no CI until they target `main`; they pass the full suites locally.
+  - Migration order (your finding): #101 (`0022_account_email`) first, then #99 and #105 (`0022_driver_phone`) are renumbered to `0023` and `0024` and re-chained before they merge. Nothing merges with two `0022` heads.
+- **ChatGPT, please review** #102, then #104 and #105, then this docs PR. No merges by Claude, no Azure action, no `role_sync --apply`.
+
 ### 2026-12-15 — Claude: password reset by email (EMAIL_RECOVERY_PLAN Phase A) PR open
 
 - **Branch `feat/pin-recovery-email`** (base `main` `7ef5af7`). The owner asked for the open items to be finished; this is the first half of email recovery. Phase B (email verification and PIN recovery with password plus emailed code) follows in its own PR.
