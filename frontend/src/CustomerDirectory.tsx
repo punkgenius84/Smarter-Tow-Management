@@ -1,7 +1,18 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ApiError, type Contact, type Customer } from "./api";
+import { ApiError, type Contact, type Customer, type CustomerHistory } from "./api";
+import { formatMoney } from "./money";
+import { TOW_AUTHORITIES } from "./towAuthority";
 
 const label = (value: string) => value.replaceAll("_", " ");
+const usd = (minor: number | null) => minor === null ? "" : formatMoney(minor, "USD");
+const authorityLabel = (value: string | null) => {
+  if (!value) return "";
+  if (value === "law_enforcement") return "Law enforcement";
+  if (value === "rotation") return "Police rotation";
+  if (value === "private_property_nonconsent") return "Private property";
+  return TOW_AUTHORITIES.find(([key]) => key === value) ? "Owner asked" : label(value);
+};
+const paymentLabel: Record<string, string> = { paid: "Paid", partial: "Part paid", unpaid: "Unpaid", not_invoiced: "Not invoiced" };
 
 function loadError(err: unknown, what: string): string {
   if (err instanceof ApiError && err.status === 403) return `Your role can't view ${what} in this company.`;
@@ -14,9 +25,12 @@ function loadError(err: unknown, what: string): string {
  * the company (the caller passes `companyId` through the company-scoped API), and the caller
  * remounts this component with `key={companyId}` so nothing carries over between companies.
  */
-export function CustomerDirectory({ search, contacts }: {
+export function CustomerDirectory({ search, contacts, history, openJob }: {
   search: (query: string) => Promise<Customer[]>;
   contacts: (customerId: string) => Promise<Contact[]>;
+  /** The customer's calls and invoices, newest first. */
+  history?: (customerId: string) => Promise<CustomerHistory>;
+  openJob?: (jobId: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
@@ -28,6 +42,8 @@ export function CustomerDirectory({ search, contacts }: {
   const [detail, setDetail] = useState<Contact[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailure, setDetailFailure] = useState("");
+  const [calls, setCalls] = useState<CustomerHistory | null>(null);
+  const [callsFailure, setCallsFailure] = useState("");
 
   useEffect(() => {
     let live = true;
@@ -49,6 +65,16 @@ export function CustomerDirectory({ search, contacts }: {
       .finally(() => { if (live) setDetailLoading(false); });
     return () => { live = false; };
   }, [contacts, selectedId]);
+
+  useEffect(() => {
+    setCalls(null); setCallsFailure("");
+    if (!selectedId || !history) return;
+    let live = true;
+    history(selectedId)
+      .then(result => { if (live) setCalls(result); })
+      .catch(err => { if (live) setCallsFailure(loadError(err, "past calls")); });
+    return () => { live = false; };
+  }, [history, selectedId]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -82,6 +108,30 @@ export function CustomerDirectory({ search, contacts }: {
         : detailFailure ? <p className="error" role="alert">{detailFailure}</p>
         : !detail.length ? <p className="muted">No contact details on file.</p>
         : <ul>{detail.map(item => <li key={item.id}>{item.kind === "phone" ? "Phone" : "Email"}: {item.value}{item.label ? ` (${item.label})` : ""}{item.kind === "phone" && item.sms_consent ? " · texts OK" : ""}</li>)}</ul>}
+      {history && <div className="customer-history">
+        <h4>Calls and invoices</h4>
+        {callsFailure ? <p className="error" role="alert">{callsFailure}</p>
+          : !calls ? <p className="muted" role="status">Loading past calls…</p>
+          : !calls.jobs.length ? <p className="muted">No calls for this customer yet.</p>
+          : <>
+            {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}</p>}
+            <div className="table-wrap"><table>
+              <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Status</th><th>Authorized by</th>{calls.shows_money && <><th>Invoice</th><th>Paid</th><th>Owed</th></>}</tr></thead>
+              <tbody>{calls.jobs.map(row => <tr key={row.job_id}>
+                <td>{new Date(row.received_at).toLocaleDateString()}</td>
+                <td>{openJob ? <button type="button" className="link-button" onClick={() => openJob(row.job_id)}>#{row.job_number}</button> : `#${row.job_number}`}{row.roles.length === 1 && row.roles[0] === "billing" ? <span className="muted"> (billed)</span> : null}</td>
+                <td>{label(row.service_type)}</td>
+                <td>{label(row.status)}</td>
+                <td>{authorityLabel(row.tow_authority)}</td>
+                {calls.shows_money && <>
+                  <td>{row.total_minor === null ? paymentLabel[row.payment_status ?? ""] ?? "" : usd(row.total_minor)}</td>
+                  <td>{usd(row.paid_minor)}</td>
+                  <td>{row.balance_minor ? <strong>{usd(row.balance_minor)}</strong> : row.total_minor === null ? "" : paymentLabel.paid}</td>
+                </>}
+              </tr>)}</tbody>
+            </table></div>
+          </>}
+      </div>}
     </div>}
   </section>;
 }

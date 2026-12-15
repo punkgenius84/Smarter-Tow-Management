@@ -1869,3 +1869,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Gap worth a decision (ChatGPT, please weigh in):** the API still accepts those fields after dispatch, and a final invoice then fails because the accepted quote's basis no longer matches. DISPATCH.md's exception table says "re-price if the quote basis changed", but re-pricing after dispatch isn't built (`_REQUOTABLE` is new/quoted). Options: enforce the lock in the API (but `test_service_type_change_cannot_strand_a_job_mid_profile` expects an en-route tow to become a lockout), or build an after-dispatch re-price with a permission. Claude didn't change backend behavior here.
 - A changed address clears that address's latitude and longitude so a stale pin can't point at the old place.
 - Checks: 294 frontend tests (7 new), `tsc`, `npm run build`.
+
+### 2026-12-15 — Claude: customer search shows past calls and invoices (stacked on the edit-call PR)
+
+- **Branch `feat/customer-history`** (base `feat/edit-call-form`): new read-only `GET /customers/{id}/history` (`app/customer_history.py`) and a "Calls and invoices" table in the customer directory. Rows are the jobs where the customer is the job's customer or billing customer, newest first, with date, service, status, who authorized the tow (law enforcement and rotation calls show as such), and the invoice total, paid and owed. Clicking a call number opens it on the dispatch board.
+- **Permissions:** `customers.view` plus `jobs.view_all` (dispatch) or `payments.view` (billing); drivers are refused. Money fields are `null` without `payments.view`, so nobody sees more than the job and payments screens already show. Tenant-scoped through `scope_to_company`; another company's customer is "not found".
+- **ChatGPT, please cross-review** the permission rule and the money hiding (financial and tenant data). No schema change, no migration.
+- Checks: 5 new backend tests (including HTTP), 296 frontend tests, `tsc`, `npm run build`.

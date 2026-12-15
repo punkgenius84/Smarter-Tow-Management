@@ -61,6 +61,7 @@ Event history leaves out the internal `request_hash` and idempotency keys.
 All routes below sit under `/api/v1/companies/{company_id}`.
 
 - **Customers:** `GET/POST /customers`, `GET/POST /customers/{id}/contacts`
+- **Customer history:** `GET /customers/{id}/history?limit=` (1 to 200, default 100) lists the jobs where the customer is the job's customer or billing customer, newest first, with date received, service, status, tow authority, pickup and `roles` (`customer`, `billing`). Needs `customers.view` plus `jobs.view_all` (dispatch) or `payments.view` (billing). With `payments.view` each row also has the latest issued invoice's date, `total_minor`, net `paid_minor`, `balance_minor` and `payment_status` (`paid`, `partial`, `unpaid`, `not_invoiced`), and `owed_minor` totals the balances; without it those fields are `null`. Read-only.
 - **Jobs:** `GET/POST /jobs` (`?status=`, `?limit=` ≤ 500), `GET/PATCH /jobs/{id}`, `GET/PUT /jobs/{id}/vehicle`, `POST /jobs/{id}/notes`, `POST /jobs/{id}/status`, `GET /jobs/{id}/history`
 - **Company profile:** `PATCH /profile` `{name}` (`company.settings.manage`, owner): renames the company shown in the app's top left; audited as `company.renamed` with old and new values.
 - **Fleet:** `GET/POST /trucks`, `POST /trucks/{id}/status`, `GET/POST /drivers`, `PATCH /drivers/{id}` (phone, license class and expiry, truck classes; reason required, audited as `fleet.driver_updated` with old and new values), `POST /drivers/{id}/duty`, `GET/PUT /drivers/{id}/queue`, `GET /me/jobs`

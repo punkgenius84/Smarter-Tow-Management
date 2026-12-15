@@ -77,3 +77,6 @@
 .header-actions { display: flex; gap: 8px; align-items: center; }
 .edit-call h3 { margin: 0; }
 .edit-call .checkbox { display: flex; gap: 8px; align-items: center; }
+.customer-history { margin-top: 16px; }
+.customer-history h4 { margin: 0 0 8px; }
+.link-button { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
