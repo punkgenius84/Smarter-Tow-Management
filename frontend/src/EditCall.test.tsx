@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { ApiError, type Job, type JobVehicle } from "./api";
 import { EditCall, type EditCallApi } from "./EditCall";
 import { byLabel, change, click, render, settle } from "./testDom";
@@ -27,9 +27,9 @@ function fakeApi(over: Partial<EditCallApi> = {}): EditCallApi {
 const button = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll("button")].find(item => item.textContent?.includes(text)) as HTMLButtonElement;
 
-async function open(j: Job, api: EditCallApi, extra: { onSaved?: ReturnType<typeof vi.fn>; onRequote?: ReturnType<typeof vi.fn> } = {}) {
-  const onSaved = extra.onSaved ?? vi.fn();
-  const onRequote = extra.onRequote ?? vi.fn();
+async function open(j: Job, api: EditCallApi, extra: { onSaved?: Mock<(job: Job, message: string) => void>; onRequote?: Mock<() => void> } = {}) {
+  const onSaved = extra.onSaved ?? vi.fn<(job: Job, message: string) => void>();
+  const onRequote = extra.onRequote ?? vi.fn<() => void>();
   const root = render(<EditCall job={j} customers={[{ id: "c1", customer_type: "person", display_name: "Pat Lee", created_at: "" }]} api={api} onSaved={onSaved} onRequoteNeeded={onRequote} onClose={vi.fn()} />);
   await settle();
   return { root, onSaved, onRequote };
@@ -69,7 +69,7 @@ describe("EditCall", () => {
 
   it("re-prices a dispatched call only when the dispatcher asks to", async () => {
     const api = fakeApi();
-    const onRequote = vi.fn();
+    const onRequote = vi.fn<() => void>();
     const { root, onSaved } = await open(job({ status: "en_route" }), api, { onRequote });
     click(byLabel(root, "Re-price this call (change service, tow authority or vehicle class)"));
     await settle();
