@@ -133,6 +133,19 @@ def route_status(db: Session, actor: TenantContext, *, job_id: UUID) -> dict[str
     }
 
 
+def _places(job: Job) -> str:
+    """A fingerprint of the pickup and drop-off a route was looked up for.
+
+    A route choice carries it, so a route for A to B can't be saved after the call was
+    edited to go somewhere else (ChatGPT review of #109).
+    """
+    def norm(address: str | None) -> str:
+        return " ".join((address or "").split()).lower()
+
+    joined = "\x1f".join((norm(job.pickup_address), norm(job.destination_address)))
+    return hashlib.sha256(joined.encode()).hexdigest()
+
+
 def route_options(db: Session, actor: TenantContext, *, job_id: UUID) -> dict[str, Any]:
     job = _job_for_routes(db, actor, job_id, lock=False)
     _usable(job)
@@ -158,6 +171,7 @@ def route_options(db: Session, actor: TenantContext, *, job_id: UUID) -> dict[st
                 "token": _sign({
                     "job": str(job.id), "company": str(actor.company_id), "miles": str(o.miles),
                     "summary": o.summary, "provider": provider.label, "exp": expires,
+                    "places": _places(job),
                 }),
                 "miles": o.miles,
                 "minutes": o.minutes,
@@ -174,6 +188,9 @@ def choose_route(db: Session, actor: TenantContext, *, job_id: UUID, token: Any)
     job = _job_for_routes(db, actor, job_id, lock=True)
     if claims.get("job") != str(job.id) or claims.get("company") != str(actor.company_id):
         raise JobError("That route choice is for a different job. Load the routes again.")
+    if not hmac.compare_digest(str(claims.get("places", "")), _places(job)):
+        raise JobError("The pickup or drop-off changed since these routes were looked up. "
+                       "Load the routes again.")
     _usable(job)
     _not_invoiced(db, job)
     miles = Decimal(claims["miles"])
