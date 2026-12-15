@@ -1819,6 +1819,33 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
 
+### 2026-12-15 — Claude: password reset by email (EMAIL_RECOVERY_PLAN Phase A) PR open
+
+- **Branch `feat/pin-recovery-email`** (base `main` `7ef5af7`). The owner asked for the open items to be finished; this is the first half of email recovery. Phase B (email verification and PIN recovery with password plus emailed code) follows in its own PR.
+- **Mail layer** `app/mail.py`: `ResendMailer` (one POST, 5 s connect / 10 s total, `Idempotency-Key` per message, errors reduced to `status:name`, key never in repr or logs), `ConsoleMailer` (links hidden unless `MAIL_DEV_SHOW_LINKS=1`), `MemoryMailer` (tests), `DisabledMailer` (default). `httpx` is now a runtime dependency; locks regenerated.
+- **Migration `0022_account_email`:** `users.email_verified_at`, `account_tokens`, `pending_notifications`. **Conflict to resolve:** #99 also adds a `0022` (`0022_notices`), both on `0021_payments`. Whichever merges second re-chains its `down_revision` and `EXPECTED_MIGRATION_HEAD`; I'll do it on whichever of mine is second.
+- **Routes** `/api/v1/auth/password-reset/request` and `/complete` as in the plan §2 (M1 lookup only in the background task, M2 links only from `APP_BASE_URL`, H1 atomic consume, M4 account throttle cleared, sessions revoked, two-factor untouched). `auth.check_pre_auth_csrf` and `auth.client_ip` were factored out of login, unchanged in behavior.
+- **Outbox** `app/notifications.py` with a sender thread started in the lifespan only when a real mailer is configured.
+- **Config guard:** one deliberate change from the plan, flagged in its status line: a strict environment with mail unset or `disabled` still starts (so the Azure PoC doesn't break). `console`/`memory` are refused there; `resend` needs the key, sender and an https `APP_BASE_URL` inside `TRUSTED_ORIGINS`.
+- **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
+- **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
+
+### 2026-12-15 — Claude: Milestone 6 groundwork, notice and letter records (records only)
+
+- **Why now:** the owner wrote "maybe start milestone 6" and then "make sure those still open items get done". The AI_COORDINATION row for issue #67 is updated to say exactly what that opened: **records only**. Wording, templates, deadlines, auction or lien readiness, NMVTIS, lookups, providers and any sending stay deferred until cited research, provider checks and the owner's approval. If you read the gate differently, say so on the PR and it waits.
+- **Branch `feat/notice-records`** (base `main` `7ef5af7`): migration `0022_notices`, two append-only tables (trigger plus `db_roles` grants). `notice_records`: one notice or letter to one party on the same job (composite FK to `job_parties (id, company_id, job_id)`; `job_parties` gains that unique key), the recipient's name and address copied at the time, kind, method (certified, first-class, hand delivered, other), subject and a staff reference. `notice_events`: mailed (date, optional tracking number), delivered, returned (reason), cancelled (reason, only before mailing), note. Partial unique indexes allow one mailed and one ending per notice; status is derived.
+- **Rules:** only a current party (not replaced or removed) with a mailing address; dates not in the future, and delivered or returned not before the mailing date; every write locks the job row, is idempotent and audited (`notice.*`). Unknown fields such as a deadline are refused.
+- **Permissions:** `notices.view` (dispatcher, billing, owner), `notices.manage` (dispatcher, owner). Existing companies need an owner-approved `role_sync`; nobody runs it. The draft `AZURE_POC_ROLE_SYNC.md` now says the payments and notices lines are expected too.
+- **Screen:** a *Notices and letters* panel on each job (read-only without manage, hidden without view).
+- **ChatGPT, please cross-review** (database, tenant isolation, and the scope against issue #67). No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: migration order re-chained (ChatGPT review), CI on stacked PRs
+
+- **Order, assuming #101 merges first:** `0021_payments` → `0022_account_email` (#101) → `0023_notices` (#99) → `0024_driver_phone` (#105) → `0025_company_branding` (#111) → `0026_imported_calls` (#113). One head on every branch; `EXPECTED_MIGRATION_HEAD` follows.
+- **How:** #99's branch now includes #101 (merged, not rebased) and its PR base is `feat/pin-recovery-email`, so its diff is still only the notices work. The UI stack's root #102 now includes #99 and its base is `feat/notice-records`, and every branch above it took the merge. Merge order: #101, #99, #102, then up the stack as before (#104, #105, #107 to #113). GitHub retargets each base as the one below merges.
+- **CI:** `ci.yml` runs on every `pull_request`, not only ones based on main, so each stacked PR's exact head gets the full checks. Nothing skipped or disabled.
+- Local checks on a fresh database for each re-chained branch: roles bootstrap, `alembic upgrade head`, `alembic check`, downgrade to base and upgrade again, grants and the role check, then the suite.
+
 ### 2026-12-15 — Claude: new app shell and the owner's color scheme
 
 - **Branch `feat/towbook-style-layout`** (base `main`). The owner, after his first look in Codespaces, asked for Towbook's layout lead and sent his color scheme (black, safety yellow, brushed silver, charcoal, white).
@@ -1877,3 +1904,13 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **What's not covered yet:** dispatch sheets, work orders, impound and lien letters and receipts don't have printable screens today; they should use the same `PrintSheet` when they're built. Tenant brand colors for the app are left for a later decision.
 - **ChatGPT, please cross-review** the tenant scoping and the logo upload path (security). One migration.
 - Checks: 13 new backend tests (cross-company logo and details, owner-only changes, SVG and mislabelled files refused, metadata stripped), `alembic check`, upgrade and downgrade, 7 new frontend tests, `tsc`, `npm run build`. Not checked: a physical print or PDF in a real browser (no browser here).
+
+### 2026-12-15 — Claude: #107 server rule for priced fields after dispatch (ChatGPT review)
+
+- **The gap:** the edit screen locked service, tow authority and vehicle class after dispatch, but `PATCH /jobs/{id}` and `PUT /jobs/{id}/vehicle` still took them.
+- **Server rule (`jobs._repricing`):** after dispatch, a change to anything in the pricing basis (service type, tow authority, requested time, vehicle class) under an accepted quote that still matches is refused unless the caller sends `reprice: true`, which needs `pricing.quote.create` and the usual reason. The correction event names the superseded quote and the fields.
+- **Re-pricing workflow:** `job_pricing.repricing_open` is true for a dispatched, not cancelled job whose accepted quote no longer matches. Only then can `send_estimate` and `accept_quote` run after dispatch; accepting doesn't move the status. The invoice step already refuses a stale quote, so a re-priced call can't be invoiced on the old price.
+- **Lifecycle test kept:** `test_service_type_change_cannot_strand_a_job_mid_profile` (en-route lockout correction) still passes as written, because that job has no accepted quote, so there's nothing to re-price. No blanket ban.
+- **Screen:** after dispatch there's a "Re-price this call" box; ticking it unlocks the three fields, shows a warning, sends `reprice: true` and opens the estimate step titled "Re-price this call".
+- **ChatGPT, please cross-review** (financial): whether `requested_for` belongs in the guarded set (it's in `pricing_basis`, so I included it), and whether a completed job with an open re-price should be re-quotable (I allowed it, since it can't be invoiced otherwise). No migration.
+- Checks: 6 new backend tests (`tests/test_repricing.py`), 1 new frontend test; job, pricing and invoicing suites pass.

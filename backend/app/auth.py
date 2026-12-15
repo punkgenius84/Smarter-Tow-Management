@@ -122,6 +122,24 @@ def _check_csrf(request: Request, session: UserSession, csrf_token: str | None) 
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF validation failed.")
 
 
+def check_pre_auth_csrf(request: Request, header_token: str | None) -> None:
+    """Origin plus the double-submit pre-auth token, for calls made before a session."""
+    _check_origin(request)
+    preauth_cookie = request.cookies.get(PREAUTH_COOKIE_NAME)
+    if (
+        not header_token
+        or not preauth_cookie
+        or not hmac.compare_digest(header_token, preauth_cookie)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed."
+        )
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
 def _rate_limit_key(value: str) -> str:
     return hmac.new(RATE_LIMIT_KEY.encode(), value.encode(), hashlib.sha256).hexdigest()
 
@@ -500,16 +518,7 @@ def login(
     db: Annotated[Session, Depends(get_db)],
     pre_auth_csrf: Annotated[str | None, Header(alias="X-Pre-Auth-CSRF")] = None,
 ) -> dict[str, object]:
-    _check_origin(request)
-    preauth_cookie = request.cookies.get(PREAUTH_COOKIE_NAME)
-    if (
-        not pre_auth_csrf
-        or not preauth_cookie
-        or not hmac.compare_digest(pre_auth_csrf, preauth_cookie)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Pre-auth CSRF validation failed."
-        )
+    check_pre_auth_csrf(request, pre_auth_csrf)
     normalized_email = str(payload.email).strip().lower()
     client_ip = request.client.host if request.client else "unknown"
     user = db.scalar(select(User).where(User.email == normalized_email))
