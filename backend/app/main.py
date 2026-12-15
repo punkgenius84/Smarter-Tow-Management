@@ -17,6 +17,7 @@ from app.auth import router as auth_router
 from app.config_check import is_strict, require_valid
 from app.db import SessionLocal, engine
 from app.db_roles import assert_safe_runtime_role
+from app.email_verify import router as email_verify_router
 from app.mail import get_mailer
 from app.mfa_routes import router as mfa_router
 from app.notifications import NoticeSender
@@ -59,6 +60,7 @@ app.include_router(operations_router)
 app.include_router(auth_router)
 app.include_router(mfa_router)
 app.include_router(password_reset_router)
+app.include_router(email_verify_router)
 app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(fleet_upkeep_router)
