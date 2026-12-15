@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -23,6 +23,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -548,3 +549,69 @@ class JobEvent(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
+
+
+# ------------------------------------------------------------------ imported history
+
+
+MAX_IMPORTED_MINOR = 1_000_000_000  # $10 million: well past any one tow
+
+
+class ImportedCall(Base):
+    """A past call brought over from another system's export (owner request, 2026-12-15).
+
+    History only: it never enters the dispatch board, the job state machine or the invoice
+    and payment ledger. Truck, driver and vehicle stay as the old system wrote them, and the
+    money columns are what the old system said, shown apart from this company's own invoices.
+    ``dedupe_key`` (from the source system plus the call number, or plus the row's details)
+    makes importing the same call twice a no-op without colliding across systems.
+    """
+
+    __tablename__ = "imported_calls"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["customer_id", "company_id"],
+            ["customers.id", "customers.company_id"],
+            name="fk_imported_call_customer_company",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("company_id", "dedupe_key", name="uq_imported_call_dedupe"),
+        CheckConstraint("dedupe_key ~ '^[0-9a-f]{64}$'", name="ck_imported_call_dedupe_key"),
+        CheckConstraint("btrim(source_system) <> ''", name="ck_imported_call_source"),
+        CheckConstraint("file_sha256 ~ '^[0-9a-f]{64}$'", name="ck_imported_call_file_sha"),
+        CheckConstraint(
+            f"total_minor IS NULL OR total_minor BETWEEN 0 AND {MAX_IMPORTED_MINOR}",
+            name="ck_imported_call_total",
+        ),
+        CheckConstraint(
+            f"paid_minor IS NULL OR paid_minor BETWEEN 0 AND {MAX_IMPORTED_MINOR}",
+            name="ck_imported_call_paid",
+        ),
+        Index("ix_imported_calls_customer", "company_id", "customer_id", "call_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id: Mapped[uuid.UUID] = _company_id()
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # The system the file came from, as the importer named it (part of the dedupe key).
+    source_system: Mapped[str] = mapped_column(String(40), nullable=False)
+    call_ref: Mapped[str | None] = mapped_column(String(60))
+    call_date: Mapped[date] = mapped_column(Date, nullable=False)
+    service: Mapped[str | None] = mapped_column(String(80))
+    pickup: Mapped[str | None] = mapped_column(String(300))
+    destination: Mapped[str | None] = mapped_column(String(300))
+    vehicle: Mapped[str | None] = mapped_column(String(200))
+    plate: Mapped[str | None] = mapped_column(String(20))
+    vin: Mapped[str | None] = mapped_column(String(17))
+    truck: Mapped[str | None] = mapped_column(String(80))
+    driver: Mapped[str | None] = mapped_column(String(120))
+    reason: Mapped[str | None] = mapped_column(String(120))
+    status: Mapped[str | None] = mapped_column(String(60))
+    total_minor: Mapped[int | None] = mapped_column(BigInteger)
+    paid_minor: Mapped[int | None] = mapped_column(BigInteger)
+    dedupe_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    imported_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = _created_at()

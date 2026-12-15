@@ -102,12 +102,32 @@ class CustomerHistoryRow(Out):
     payment_status: str | None
 
 
+class ImportedCallRow(Out):
+    id: UUID
+    source_system: str
+    call_ref: str | None
+    call_date: date
+    service: str | None
+    pickup: str | None
+    destination: str | None
+    vehicle: str | None
+    plate: str | None
+    truck: str | None
+    driver: str | None
+    reason: str | None
+    status: str | None
+    total_minor: int | None
+    paid_minor: int | None
+
+
 class CustomerHistoryOut(Out):
     customer_id: UUID
     display_name: str
     shows_money: bool
     owed_minor: int | None
     jobs: list[CustomerHistoryRow]
+    # Past calls brought over from another system (history only; never in owed_minor).
+    imported_calls: list[ImportedCallRow] = []
 
 
 # ------------------------------------------------------------------ jobs

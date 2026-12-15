@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 from pydantic import Field
 
-from app import data_import
+from app import call_import, data_import
 from app import jobs as svc
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
@@ -53,6 +53,15 @@ class ImportRunIn(ImportPreviewIn):
     plan_sha256: str = Field(min_length=64, max_length=64)
 
 
+class CallImportPreviewIn(ImportPreviewIn):
+    source: str = Field(max_length=100)
+
+
+class CallImportRunIn(CallImportPreviewIn):
+    file_sha256: str = Field(min_length=64, max_length=64)
+    plan_sha256: str = Field(min_length=64, max_length=64)
+
+
 @router.post("/customers/import/read")
 def import_read(body: ImportFileIn, actor: Writer, db: DB):
     """The file's columns and first rows, with a suggested mapping. Saves nothing."""
@@ -76,6 +85,35 @@ def import_run(body: ImportRunIn, actor: Writer, db: DB):
     result = data_import.run_import(db, actor, filename=body.filename,
                                     content_base64=body.content_base64, mapping=body.mapping,
                                     expected_sha256=body.file_sha256,
+                                    expected_plan_sha256=body.plan_sha256)
+    db.commit()
+    return result
+
+
+@router.post("/calls/import/read")
+def calls_import_read(body: ImportFileIn, actor: Writer, db: DB):
+    """Past calls: the file's columns and a suggested mapping. Saves nothing."""
+    result = call_import.read_file(db, actor, filename=body.filename,
+                                   content_base64=body.content_base64)
+    db.commit()  # the rate-limit count only
+    return result
+
+
+@router.post("/calls/import/preview")
+def calls_import_preview(body: CallImportPreviewIn, actor: Writer, db: DB):
+    """What each past call would become. Saves nothing."""
+    result = call_import.preview_import(db, actor, filename=body.filename,
+                                        content_base64=body.content_base64, mapping=body.mapping,
+                                        source=body.source)
+    db.commit()  # the rate-limit count only
+    return result
+
+
+@router.post("/calls/import")
+def calls_import_run(body: CallImportRunIn, actor: Writer, db: DB):
+    result = call_import.run_import(db, actor, filename=body.filename,
+                                    content_base64=body.content_base64, mapping=body.mapping,
+                                    source=body.source, expected_sha256=body.file_sha256,
                                     expected_plan_sha256=body.plan_sha256)
     db.commit()
     return result
