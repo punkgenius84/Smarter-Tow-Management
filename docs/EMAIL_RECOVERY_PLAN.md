@@ -1,6 +1,8 @@
 # Account email: password reset, PIN recovery, security notices (plan)
 
-**Status:** **Phase A (password reset, mail layer, outbox) implemented on branch `feat/pin-recovery-email`, awaiting ChatGPT's review.** Phase B (email verification, PIN recovery, the other notices) is next. Plan revised with the owner's decisions and Claude's review findings (H1-H2, M1-M5, L1-L4 on PR #39).
+**Status:** **Phase A (password reset, mail layer, outbox) implemented on branch `feat/pin-recovery-email` (PR #101), and Phase B (email verification, PIN changes needing password plus emailed code, all security notices) on branch `feat/pin-email-code` (stacked on #101); both await ChatGPT's review.** Phase B needed no new migration: `account_tokens` and `email_verified_at` from Phase A already cover it. Plan revised with the owner's decisions and Claude's review findings (H1-H2, M1-M5, L1-L4 on PR #39).
+
+**Second deliberate change, §3 (for review):** with mail off, an emailed code can't be sent, so setting a PIN still needs only the password, as before Phase B. The code becomes required the moment a real mail provider is configured, and the audit row records `via`. Requiring it with mail off would leave no way to set a PIN on the Azure PoC or in development.
 
 **One deliberate change from §1 (for review):** a strict environment with `MAIL_PROVIDER` unset or `disabled` still starts, with email recovery simply off. Refusing to start would break the existing Azure PoC, which has no mail settings. `console` and `memory` are refused there, and `resend` must be fully configured.
 

@@ -28,13 +28,14 @@ function setup(rows: RateSchedule[] = [v1], overrides: Partial<{
   list: () => Promise<RateSchedule[]>;
   revise: (body: ScheduleRevision) => Promise<RateSchedule>;
   publish: (versionId: string, pin: string) => Promise<RateSchedule>;
-  setPin: (pin: string, password: string) => Promise<void>;
+  setPin: (pin: string, password: string, code?: string) => Promise<void>;
+  pinCode: { required: () => Promise<boolean>; send: () => Promise<string> };
 }> = {}) {
   const list = vi.fn(overrides.list ?? (async () => rows));
   const revise = vi.fn(overrides.revise ?? (async (_: ScheduleRevision) => schedule("v9", 9, "draft")));
   const publish = vi.fn(overrides.publish ?? (async (id: string) => ({ ...schedule(id, 2, "published") })));
   const setPin = vi.fn(overrides.setPin ?? (async () => undefined));
-  const view = render(<RateSchedules list={list} revise={revise} publish={publish} setPin={setPin} approverLabel="owner@example.com" />);
+  const view = render(<RateSchedules list={list} revise={revise} publish={publish} setPin={setPin} pinCode={overrides.pinCode} approverLabel="owner@example.com" />);
   return { view, list, revise, publish, setPin };
 }
 const button = (view: HTMLElement, text: string | RegExp) =>
@@ -392,6 +393,29 @@ describe("RateSchedules approval PIN setup", () => {
     await settle();
     expect(alertText(ctx.view)).toBe("Choose a less guessable PIN (no repeated or sequential digits).");
     expect(byLabel<HTMLInputElement>(ctx.view, "Account password").value).toBe("");
+  });
+
+  it("asks for no email code when the server doesn't need one", async () => {
+    const ctx = await openPin({ pinCode: { required: async () => false, send: vi.fn() } });
+    await settle();
+    expect(button(ctx.view, "Email me a code")).toBeUndefined();
+  });
+
+  it("emails a code and sends it with the PIN when the server needs one", async () => {
+    const send = vi.fn(async () => "We've emailed you a code. It works once, for 10 minutes.");
+    const ctx = await openPin({ pinCode: { required: async () => true, send } });
+    await settle();
+    fill(ctx.view, "482913", "482913", "correct horse");
+    expect(alertText(ctx.view)).toBe("Enter the 8-digit code from your email.");
+    expect(ctx.setPin).not.toHaveBeenCalled();
+    click(button(ctx.view, "Email me a code")!);
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(ctx.view.querySelector(".success-note")?.textContent).toContain("emailed you a code");
+    change(byLabel<HTMLInputElement>(ctx.view, "Code from your email"), "1234 5678");
+    fill(ctx.view, "482913", "482913", "correct horse");
+    await settle();
+    expect(ctx.setPin).toHaveBeenCalledWith("482913", "correct horse", "12345678");
   });
 });
 
