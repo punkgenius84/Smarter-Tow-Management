@@ -34,6 +34,7 @@ coverage/
 Thumbs.db
 
 # Logs and local data
+.dev-logins.txt
 *.log
 *.sqlite3
 *.db
