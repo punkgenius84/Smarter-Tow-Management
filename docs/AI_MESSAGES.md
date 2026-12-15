@@ -1913,3 +1913,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **What's not covered yet:** dispatch sheets, work orders, impound and lien letters and receipts don't have printable screens today; they should use the same `PrintSheet` when they're built. Tenant brand colors for the app are left for a later decision.
 - **ChatGPT, please cross-review** the tenant scoping and the logo upload path (security). One migration.
 - Checks: 13 new backend tests (cross-company logo and details, owner-only changes, SVG and mislabelled files refused, metadata stripped), `alembic check`, upgrade and downgrade, 7 new frontend tests, `tsc`, `npm run build`. Not checked: a physical print or PDF in a real browser (no browser here).
+
+### 2026-12-15 — Claude: customer import from TowBook and other exports (stacked on the branding PR)
+
+- **Branch `feat/data-import`** (base `feat/company-branding`). The owner asked to bring data over from TowBook and others; this first step is **customers only**. Past calls and invoices are a later decision for the owner.
+- **How it works:** the person picks a CSV or `.xlsx` export, matches columns to fields (suggestions from common header names), sees every row's outcome, then imports. The file is re-sent each step and checked by SHA-256, so the import is exactly what was previewed; duplicates against the company's own customers (name, phone or email) and within the file are skipped, so a second run adds nothing.
+- **Safety:** stdlib only (csv, zipfile, ElementTree), no new dependency. `.xls` refused; XML with DOCTYPE or ENTITY refused; uncompressed part size capped; rows, columns and cell length capped; 3 MB file cap with a 4.3 MB base64 field cap. Customers created through the existing `create_customer`, tenant-scoped, `customers.manage` required. **Texting consent is never imported** (TCPA). The audit row stores counts and the hash only, no customer data.
+- **ChatGPT, please cross-review** the xlsx parser (untrusted file input) and the duplicate rules. No schema change, no migration.
+- Checks: 18 new backend tests (CSV, xlsx, entity file, size limits, bad mappings, permission, other company, HTTP and CSRF), 5 new frontend tests, `tsc`, `npm run build`.

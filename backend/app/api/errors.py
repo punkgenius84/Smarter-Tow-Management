@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from app.assignments import AssignmentRejected
 from app.authz import PermissionDenied
 from app.company_profile import CompanyProfileError
+from app.data_import import DataImportError
 from app.errors import NotFound
 from app.fleet import FleetError, FleetNotFound
 from app.geocoding import GeocodingUnavailable
@@ -83,7 +84,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StatusChangeRejected, status_rejected)
     app.add_exception_handler(AssignmentRejected, assignment_rejected)
     app.add_exception_handler(InviteUnavailable, invite_unavailable)
-    for cls in (JobError, FleetError, InviteError, CompanyProfileError):
+    for cls in (JobError, FleetError, InviteError, CompanyProfileError, DataImportError):
         app.add_exception_handler(cls, invalid)
     app.add_exception_handler(RateLimited, rate_limited)
     app.add_exception_handler(RoutingUnavailable, routing_unavailable)

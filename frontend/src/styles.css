@@ -126,3 +126,4 @@
   body.printing-sheet .print-sheet { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; }
   .no-print { display: none !important; }
 }
+.customer-import{max-width:900px;margin:18px auto 0;display:grid;gap:12px}.customer-import>label,.import-mapping label{display:grid;gap:8px;color:var(--label);font-size:12px;font-weight:700}.import-mapping{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}.import-mapping select{border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text);padding:10px 12px}.import-preview{display:grid;gap:10px;font-size:13px}
