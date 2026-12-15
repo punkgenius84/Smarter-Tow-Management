@@ -25,6 +25,7 @@ function setup(overrides: Partial<FleetApi> = {}) {
     setTruckStatus: vi.fn(async (id, status) => truck(id, "D-101", { status })),
     createDriver: vi.fn(async body => driver("d2", "Sam New", { membership_id: body.membership_id })),
     setDuty: vi.fn(async (id, status) => driver(id, "Dee Driver", { duty_status: status })),
+    updateDriver: vi.fn(async (id, body) => driver(id, "Dee Driver", { license_class: body.license_class ?? null, can_operate_medium: body.can_operate_medium ?? false })),
     ...overrides
   };
   const view = render(<FleetSetup fleet={fleet} />);
@@ -125,6 +126,35 @@ describe("FleetSetup", () => {
     await settle();
     expect(fleet.setDuty).toHaveBeenCalledWith("d1", "on_duty");
     expect(view.querySelector("[role=alert]")?.textContent).toBe("This driver has an active job.");
+  });
+
+  it("edits a driver and sends only what changed, with a reason", async () => {
+    const { view, fleet } = setup();
+    await settle();
+    click(button(view, "Edit"));
+    const form = view.querySelector("form[aria-label='Edit Dee Driver']")!;
+    change(form.querySelector("select") as HTMLSelectElement, "B");
+    const medium = [...form.querySelectorAll("label.check-row")].find(row => row.textContent?.includes("medium"))!.querySelector("input")!;
+    click(medium);
+    submit(form);
+    expect(fleet.updateDriver).not.toHaveBeenCalled();
+    expect(view.querySelector("[role=alert]")?.textContent).toContain("reason");
+    change(byLabel<HTMLInputElement>(view, "Reason for the change"), "Got Class B");
+    submit(form);
+    await settle();
+    expect(fleet.updateDriver).toHaveBeenCalledWith("d1", { reason: "Got Class B", license_class: "B", can_operate_medium: true });
+    expect(view.textContent).toContain("Class B");
+    expect(view.querySelector("form[aria-label='Edit Dee Driver']")).toBeNull();
+  });
+
+  it("closes the edit form without a call when nothing changed", async () => {
+    const { view, fleet } = setup();
+    await settle();
+    click(button(view, "Edit"));
+    submit(view.querySelector("form[aria-label='Edit Dee Driver']"));
+    await settle();
+    expect(fleet.updateDriver).not.toHaveBeenCalled();
+    expect(view.querySelector("form[aria-label='Edit Dee Driver']")).toBeNull();
   });
 
   it("explains a fleet permission refusal on load", async () => {
