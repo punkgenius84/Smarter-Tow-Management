@@ -113,3 +113,21 @@ def test_patch_route(db: Session, shop, http) -> None:  # noqa: F811
     other = Shop(db, "b-towing")
     assert api.patch(f"/drivers/{other.drivers[0].id}",
                      {"license_class": "A", "reason": "x"}).status_code == 404
+
+
+def test_phone_is_normalized_on_create_and_edit(db: Session, shop, http) -> None:  # noqa: F811
+    d = shop.drivers[0]
+    update_driver_profile(db, shop.owner, driver_id=d.id, reason="New cell",
+                          changes={"phone": "(352) 555-0142"})
+    db.refresh(d)
+    assert d.phone == "+13525550142"
+    with pytest.raises(FleetError):
+        update_driver_profile(db, shop.owner, driver_id=d.id, reason="x",
+                              changes={"phone": "call me"})
+    update_driver_profile(db, shop.owner, driver_id=d.id, reason="Left company phone",
+                          changes={"phone": ""})
+    db.refresh(d)
+    assert d.phone is None
+    api = sign_in(db, shop.owner)
+    rows = api.get("/drivers").json()
+    assert all("phone" in row for row in rows)

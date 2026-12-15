@@ -146,6 +146,7 @@ class Driver(Base):
     )
     membership_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     license_class: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     license_expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     can_operate_light: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")

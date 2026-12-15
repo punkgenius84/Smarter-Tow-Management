@@ -202,6 +202,7 @@ class TruckOut(Out):
 
 class DriverIn(In):
     membership_id: UUID
+    phone: str | None = Field(default=None, max_length=40)
     license_class: str | None = None
     license_expires_on: date | None = None
     can_operate_light: bool = False
@@ -210,6 +211,7 @@ class DriverIn(In):
 
 
 class DriverUpdateIn(In):
+    phone: str | None = Field(default=None, max_length=40)
     license_class: str | None = None
     license_expires_on: date | None = None
     can_operate_light: bool | None = None
@@ -236,6 +238,7 @@ class DriverOut(Out):
     id: UUID
     membership_id: UUID
     display_name: str
+    phone: str | None = None
     license_class: str | None
     license_expires_on: date | None
     can_operate_light: bool
