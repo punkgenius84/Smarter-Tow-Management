@@ -1,6 +1,8 @@
 # Account email: password reset, PIN recovery, security notices (plan)
 
-**Status:** plan, revised with the owner's decisions and Claude's review findings (H1-H2, M1-M5, L1-L4 on PR #39). **Nothing is implemented yet.** Implementation starts only when the owner and ChatGPT agree the next task.
+**Status:** **Phase A (password reset, mail layer, outbox) implemented on branch `feat/pin-recovery-email`, awaiting ChatGPT's review.** Phase B (email verification, PIN recovery, the other notices) is next. Plan revised with the owner's decisions and Claude's review findings (H1-H2, M1-M5, L1-L4 on PR #39).
+
+**One deliberate change from §1 (for review):** a strict environment with `MAIL_PROVIDER` unset or `disabled` still starts, with email recovery simply off. Refusing to start would break the existing Azure PoC, which has no mail settings. `console` and `memory` are refused there, and `resend` must be fully configured.
 
 **Owner decisions (2026-11-30):**
 - the secret's name is **`RESEND_API_KEY`** (confirmed);

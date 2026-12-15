@@ -61,6 +61,11 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "impound.manage", C, "Take vehicles into impound, move them, place holds, record parties"
     ),
     PermissionDef("impound.release", C, "Lift holds and release impounded vehicles"),
+    # Notices and letters (Milestone 6 groundwork): records only, no wording or deadlines
+    PermissionDef("notices.view", C, "View notices and letters recorded on jobs"),
+    PermissionDef(
+        "notices.manage", C, "Record notices and letters to parties and what happened to them"
+    ),
     # Payments and receivables (Milestone 7): records only, no money movement
     PermissionDef("payments.view", C, "View payments and balances on invoices"),
     PermissionDef("payments.record", C, "Record payments received against invoices"),
@@ -103,7 +108,8 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
             "company.members.view", "jobs.view", "jobs.view_all", "jobs.create",
             "jobs.dispatch", "jobs.update_status", "jobs.edit", "customers.view",
             "customers.manage", "fleet.view", "pricing.schedule.view", "pricing.quote.create",
-            "impound.view", "impound.manage", "payments.view",
+            "impound.view", "impound.manage", "payments.view", "notices.view",
+            "notices.manage",
         }),
     ),
     RoleTemplateDef(
@@ -119,7 +125,7 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         frozenset({
             "jobs.view", "customers.view", "pricing.schedule.view", "pricing.quote.adjust",
             "pricing.invoice.issue", "pricing.invoice.credit", "audit.view", "impound.view",
-            "payments.view", "payments.record", "receivables.view",
+            "payments.view", "payments.record", "receivables.view", "notices.view",
         }),
     ),
 )
