@@ -10,8 +10,8 @@ const PRICED_SERVICES = ["tow", "jump_start", "lockout", "tire_change"];
 
 export type EditCallApi = {
   vehicle: (jobId: string) => Promise<JobVehicle | null>;
-  saveDetails: (job: Job, changes: Record<string, unknown>, reason: string | null) => Promise<Job>;
-  saveVehicle: (jobId: string, version: number, vehicle: Record<string, unknown>, reason: string | null) => Promise<void>;
+  saveDetails: (job: Job, changes: Record<string, unknown>, reason: string | null, reprice: boolean) => Promise<Job>;
+  saveVehicle: (jobId: string, version: number, vehicle: Record<string, unknown>, reason: string | null, reprice: boolean) => Promise<void>;
   reload: (jobId: string) => Promise<Job>;
 };
 
@@ -100,8 +100,12 @@ export function EditCall({ job, customers, api, onSaved, onRequoteNeeded, onClos
   onRequoteNeeded: () => void;
   onClose: () => void;
 }) {
-  const priced = isPreDispatch(job);
-  const reasonNeeded = !priced;
+  const preDispatch = isPreDispatch(job);
+  const reasonNeeded = !preDispatch;
+  // After dispatch the priced fields stay locked unless the dispatcher deliberately re-prices
+  // the call; the server enforces the same rule (reprice=true).
+  const [repricing, setRepricing] = useState(false);
+  const priced = preDispatch || repricing;
   const [original, setOriginal] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [reason, setReason] = useState("");
@@ -144,15 +148,18 @@ export function EditCall({ job, customers, api, onSaved, onRequoteNeeded, onClos
     let current = job;
     let detailsSaved = false;
     try {
-      if (Object.keys(details).length) { current = await api.saveDetails(current, details, why); detailsSaved = true; }
+      const reprice = repricing && pricedChanged;
+      if (Object.keys(details).length) { current = await api.saveDetails(current, details, why, reprice); detailsSaved = true; }
       if (vehicleChanged) {
-        await api.saveVehicle(job.id, current.version, vehicle.changes, why);
+        await api.saveVehicle(job.id, current.version, vehicle.changes, why, reprice);
         current = await api.reload(job.id);
       }
-      onSaved(current, pricedChanged && job.status === "quoted"
-        ? "Call updated. The price depends on what changed, so send the customer a new estimate before dispatch."
-        : "Call updated. The change is in the job history.");
-      if (pricedChanged && job.status === "quoted") onRequoteNeeded();
+      onSaved(current, reprice
+        ? "Call updated. The old quote no longer counts, so get the customer's OK on a new estimate. The call can't be invoiced until then."
+        : pricedChanged && job.status === "quoted"
+          ? "Call updated. The price depends on what changed, so send the customer a new estimate before dispatch."
+          : "Call updated. The change is in the job history.");
+      if (reprice || (pricedChanged && job.status === "quoted")) onRequoteNeeded();
     } catch (err) {
       const message = err instanceof ApiError || err instanceof Error ? err.message : "Couldn't save the changes.";
       if (/check digit/i.test(message)) setVinProblem(true);
@@ -173,7 +180,8 @@ export function EditCall({ job, customers, api, onSaved, onRequoteNeeded, onClos
       {priced ? <>
         <label>Service type<select value={draft.service_type} onChange={event => set({ service_type: event.target.value })}>{serviceChoices.map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
         {needsTowAuthority(draft.service_type) && <label>Who authorized this tow?<select value={draft.tow_authority} onChange={event => set({ tow_authority: event.target.value })}><option value="">Select one</option>{TOW_AUTHORITIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
-      </> : <p className="fine-print span-two">Service type, tow authority and vehicle class are what the quote was priced on, so they're locked once the call is dispatched. To change them, send the call back to the queue first, then re-quote.</p>}
+      </> : <p className="fine-print span-two">Service type, tow authority and vehicle class are what the quote was priced on, so they're locked once the call is dispatched.</p>}
+      {!preDispatch && <label className="span-two checkbox"><input type="checkbox" checked={repricing} onChange={event => { setRepricing(event.target.checked); if (!event.target.checked && original) set({ service_type: original.service_type, tow_authority: original.tow_authority, vehicle_class: original.vehicle_class }); }} />Re-price this call (change service, tow authority or vehicle class)</label>}
       <label className="span-two">Pickup address<input value={draft.pickup_address} onChange={event => set({ pickup_address: event.target.value })} required /></label>
       <label className="span-two">Pickup instructions<textarea rows={2} value={draft.pickup_notes} onChange={event => set({ pickup_notes: event.target.value })} /></label>
       <label className="span-two">Destination<input value={draft.destination_address} onChange={event => set({ destination_address: event.target.value })} /></label>
@@ -192,6 +200,7 @@ export function EditCall({ job, customers, api, onSaved, onRequoteNeeded, onClos
       <label className="span-two">{reasonNeeded ? "Reason for the correction (required)" : "Reason (optional)"}<input value={reason} onChange={event => setReason(event.target.value)} maxLength={500} /></label>
     </div>
     {pricedChanged && job.status === "quoted" && <p className="notice-box">This changes what the price is based on. After you save, the old quote no longer counts and the customer needs a new estimate before dispatch.</p>}
+    {pricedChanged && !preDispatch && <p className="notice-box">This re-prices a call that's already dispatched. After you save, the accepted quote no longer counts: send the customer a new estimate and record their OK. The call can't be invoiced until then.</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <button className="primary" disabled={busy || authorityMissing || !draft.pickup_address.trim()}>{busy ? "Saving…" : "Save changes"}</button>
   </form>;

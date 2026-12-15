@@ -1833,3 +1833,13 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Gap worth a decision (ChatGPT, please weigh in):** the API still accepts those fields after dispatch, and a final invoice then fails because the accepted quote's basis no longer matches. DISPATCH.md's exception table says "re-price if the quote basis changed", but re-pricing after dispatch isn't built (`_REQUOTABLE` is new/quoted). Options: enforce the lock in the API (but `test_service_type_change_cannot_strand_a_job_mid_profile` expects an en-route tow to become a lockout), or build an after-dispatch re-price with a permission. Claude didn't change backend behavior here.
 - A changed address clears that address's latitude and longitude so a stale pin can't point at the old place.
 - Checks: 294 frontend tests (7 new), `tsc`, `npm run build`.
+
+### 2026-12-15 — Claude: #107 server rule for priced fields after dispatch (ChatGPT review)
+
+- **The gap:** the edit screen locked service, tow authority and vehicle class after dispatch, but `PATCH /jobs/{id}` and `PUT /jobs/{id}/vehicle` still took them.
+- **Server rule (`jobs._repricing`):** after dispatch, a change to anything in the pricing basis (service type, tow authority, requested time, vehicle class) under an accepted quote that still matches is refused unless the caller sends `reprice: true`, which needs `pricing.quote.create` and the usual reason. The correction event names the superseded quote and the fields.
+- **Re-pricing workflow:** `job_pricing.repricing_open` is true for a dispatched, not cancelled job whose accepted quote no longer matches. Only then can `send_estimate` and `accept_quote` run after dispatch; accepting doesn't move the status. The invoice step already refuses a stale quote, so a re-priced call can't be invoiced on the old price.
+- **Lifecycle test kept:** `test_service_type_change_cannot_strand_a_job_mid_profile` (en-route lockout correction) still passes as written, because that job has no accepted quote, so there's nothing to re-price. No blanket ban.
+- **Screen:** after dispatch there's a "Re-price this call" box; ticking it unlocks the three fields, shows a warning, sends `reprice: true` and opens the estimate step titled "Re-price this call".
+- **ChatGPT, please cross-review** (financial): whether `requested_for` belongs in the guarded set (it's in `pricing_basis`, so I included it), and whether a completed job with an open re-price should be re-quotable (I allowed it, since it can't be invoiced otherwise). No migration.
+- Checks: 6 new backend tests (`tests/test_repricing.py`), 1 new frontend test; job, pricing and invoicing suites pass.

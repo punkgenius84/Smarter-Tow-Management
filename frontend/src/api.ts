@@ -308,11 +308,11 @@ export const api = {
   addNote: (companyId: string, csrf: string, jobId: string, note: string, idempotencyKey: string) =>
     request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note, idempotency_key: idempotencyKey }, csrf }),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
-  updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null) =>
-    request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason }, csrf }),
+  updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason, reprice }, csrf }),
   jobVehicle: (companyId: string, jobId: string) => request<JobVehicle | null>(`/companies/${companyId}/jobs/${jobId}/vehicle`),
-  setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null) =>
-    request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason }, csrf }),
+  setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason, reprice }, csrf }),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
