@@ -94,8 +94,8 @@ A replayed estimate is the one originally sent, not a re-priced one. Price previ
 
 ## 5. Not solved here (launch blockers)
 
-- Password recovery (ADR-0006 §9). Company-admin MFA is in §7. The first company and owner are created offline by `python -m app.bootstrap` (`backend/README.md`); there's still no self-service sign-up (deferred with billing).
-- Email/SMS PIN recovery and notifications: no provider has been chosen.
+- Password recovery by email is implemented (§8) but stays off until a host sets `MAIL_PROVIDER=resend` (docs/EMAIL_RECOVERY_PLAN.md §6). Company-admin MFA is in §7. The first company and owner are created offline by `python -m app.bootstrap` (`backend/README.md`); there's still no self-service sign-up (deferred with billing).
+- PIN recovery by email (Phase B of EMAIL_RECOVERY_PLAN.md) is not built yet. SMS is out of scope.
 - Network-edge limits (connection floods, unauthenticated request floods): the reverse proxy / hosting layer's job at deployment. The application limits are in §6.
 - The dispatch board UI (step 6B).
 
@@ -110,6 +110,7 @@ All limits live in PostgreSQL (`auth_rate_limits`, keys stored only as HMACs), s
 | Password re-entry (setting a PIN) | 5 failures / 15 min per user | user | Reserved before the Argon2 check; a success clears the count. Separate from login. Passwords over 1,024 bytes are refused before hashing. |
 | Company API reads | 300 / minute per user | user | Counted after the session check and **before** the company-membership check, so probing companies or job IDs isn't free. |
 | Company API writes | 120 / minute per user | user | A separate budget, so heavy board polling never blocks a status change. |
+| Password reset links (§8) | 3 / hour per email, 20 / hour per IP; completing: 10 / 15 min per IP | email, IP | Over a request budget the answer is the same 202 and nothing is sent. |
 | Two-factor codes (sign-in, setup, recovery codes, turning off) | 5 failures / 15 min per user | user | Reserved before checking. A lockout applies even to the right code. |
 
 Requests with no valid session get 401 and touch no counter. `GET /auth/csrf` has no application limit: it reads no database, so a database-backed counter would cost more than it protects, and cheap unauthenticated floods belong to the edge.
@@ -148,3 +149,12 @@ ADR-0006 §9 requires MFA for company administrators. It uses an authenticator a
 **Not covered yet:**
 - An admin who loses both their phone **and** every recovery code is reset by an operator with `python -m app.support_mfa_reset`, after verifying identity out of band (`backend/README.md`, "Support: reset a user's two-factor"). That signs them out everywhere and requires a new enrollment. A self-service or platform-admin web flow would need platform-admin accounts first.
 - There's no "remember this device": a verified session lasts as long as any session (30 min idle / 12 h maximum).
+
+## 8. Password reset by email
+
+Routes under `/api/v1/auth/password-reset`, with the same `GET /auth/csrf` + `X-Pre-Auth-CSRF` pair and trusted-Origin check as login. Design and review findings: [EMAIL_RECOVERY_PLAN.md](EMAIL_RECOVERY_PLAN.md) §2.
+
+- `POST /request` `{email}` always answers **202** `{"detail": "If that address has an account, we've sent a link to reset the password."}`, whether the account exists, is inactive, or the budget is spent. The response path only checks the origin and token and charges the budgets; looking up the account, creating the token and sending run in a background task afterwards. The link is `APP_BASE_URL/reset-password#token=…` (the token after `#`, never in a query), valid for 30 minutes, single use, and a new request cancels older links. Only the token's SHA-256 is stored.
+- `POST /complete` `{token, new_password}`: one conditional UPDATE consumes the token, so two parallel uses can't both succeed. The new password needs 12+ characters, at most 1,024 bytes, and can't be the email (`422`, and the link still works). An unknown, used, expired or cancelled link, or an inactive account, gets one `400`. On success the password is changed, **every session is signed out**, trusted devices stop working (they're bound to the password hash), the account's login throttle is cleared (the per-IP one stays), the email is marked verified, `auth.password_reset` is audited, and a "password changed" notice is queued in the outbox. Two-factor is still required at the next sign-in.
+- **Mail settings:** `MAIL_PROVIDER` = `disabled` (default), `resend`, `console` (development) or `memory` (tests). In staging and production, `console` and `memory` are refused, and `resend` needs `RESEND_API_KEY`, `RESEND_FROM_EMAIL` and an https `APP_BASE_URL` that is one of `TRUSTED_ORIGINS`. With mail off, requests still answer 202 and no link is created.
+- **Outbox:** security notices are written to `pending_notifications` in the same transaction as the change. A sender thread in the API process (started only when a real mailer is configured) delivers them with `FOR UPDATE SKIP LOCKED`, retrying after 1, 5, 15 and 60 minutes, then marks them `failed` and audits `mail.delivery_failed`. Notices older than two days are not sent.
