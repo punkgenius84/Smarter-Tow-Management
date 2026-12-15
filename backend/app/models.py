@@ -166,6 +166,11 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # Set when the user proves they control the address (a completed password reset or an
+    # email verification link). PIN recovery codes go only to a verified address.
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = _created_at()
 
     memberships: Mapped[list[CompanyMembership]] = relationship(back_populates="user")

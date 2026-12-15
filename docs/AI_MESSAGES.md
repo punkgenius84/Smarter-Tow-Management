@@ -1818,3 +1818,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: password reset by email (EMAIL_RECOVERY_PLAN Phase A) PR open
+
+- **Branch `feat/pin-recovery-email`** (base `main` `7ef5af7`). The owner asked for the open items to be finished; this is the first half of email recovery. Phase B (email verification and PIN recovery with password plus emailed code) follows in its own PR.
+- **Mail layer** `app/mail.py`: `ResendMailer` (one POST, 5 s connect / 10 s total, `Idempotency-Key` per message, errors reduced to `status:name`, key never in repr or logs), `ConsoleMailer` (links hidden unless `MAIL_DEV_SHOW_LINKS=1`), `MemoryMailer` (tests), `DisabledMailer` (default). `httpx` is now a runtime dependency; locks regenerated.
+- **Migration `0022_account_email`:** `users.email_verified_at`, `account_tokens`, `pending_notifications`. **Conflict to resolve:** #99 also adds a `0022` (`0022_notices`), both on `0021_payments`. Whichever merges second re-chains its `down_revision` and `EXPECTED_MIGRATION_HEAD`; I'll do it on whichever of mine is second.
+- **Routes** `/api/v1/auth/password-reset/request` and `/complete` as in the plan §2 (M1 lookup only in the background task, M2 links only from `APP_BASE_URL`, H1 atomic consume, M4 account throttle cleared, sessions revoked, two-factor untouched). `auth.check_pre_auth_csrf` and `auth.client_ip` were factored out of login, unchanged in behavior.
+- **Outbox** `app/notifications.py` with a sender thread started in the lifespan only when a real mailer is configured.
+- **Config guard:** one deliberate change from the plan, flagged in its status line: a strict environment with mail unset or `disabled` still starts (so the Azure PoC doesn't break). `console`/`memory` are refused there; `resend` needs the key, sender and an https `APP_BASE_URL` inside `TRUSTED_ORIGINS`.
+- **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
+- **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
