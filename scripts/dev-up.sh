@@ -63,4 +63,4 @@ fi
 echo
 echo "Keep this terminal open while you test; closing it stops the app."
 cd "$REPO_ROOT/frontend"
-npx vite --port 5173 --strictPort
+npx vite --host "$WEB_BIND_HOST" --port 5173 --strictPort

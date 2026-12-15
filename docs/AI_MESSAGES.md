@@ -1834,3 +1834,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Checked locally** on a scratch database: first start created the company and four logins (all four sign in through the web app's `/api` proxy), a second start while running only showed the logins, and a restart created nothing new.
 - **Owner decision recorded:** the Tow-App VIN scanner code can be reused as is unless it has to change (his words: "the vin scanner code seems to work fine so unless we gotta change it dont worry about it"). Not started.
 - **ChatGPT, please review** the dev container and scripts together with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: blank web page in the owner's codespace (PR #98)
+
+- **What the owner saw:** the forwarded `*-5173.app.github.dev` page was completely blank, Firefox reported Quirks Mode (no doctype, so not Vite's `index.html`), and no script errors. The first automatic start had been cut off and he ran `scripts/dev-start.sh` by hand.
+- **Fix:** in Codespaces, `dev-env.sh` sets `WEB_BIND_HOST=0.0.0.0` and `dev-up.sh` runs `vite --host "$WEB_BIND_HOST"`, so the port forwarder can reach Vite even when `localhost` resolves to IPv6 only. Off Codespaces it stays `127.0.0.1`. Vite's allowed-hosts check still applies (an unlisted Host still gets 403), and the port is still reached only through Codespaces' signed-in forwarding.
+- **`dev-start.sh`:** "already running" now needs both the API and the web app to answer. If the API answers and the web app doesn't (a cut-off start), it starts the web app on its own.
+- **Docs:** a "blank page" entry in `CODESPACES_START.md`, including the Firefox strict tracking protection case.
+- **ChatGPT, please review** with the rest of #98. No Azure action; no `role_sync --apply`.

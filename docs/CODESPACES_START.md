@@ -77,6 +77,12 @@ that only when you want a fresh start (a new codespace makes new logins).
   terminal already runs it, and it shows the logins again.
 - **The web page says it can't connect:** wait a minute (the app may still be starting),
   then reload. Check the terminal is still open.
+- **The web page is completely blank (white):** in the codespace, click in the terminal
+  that runs the app and press Ctrl+C to stop it. Then type `git pull` and press Enter, and
+  then `bash scripts/dev-start.sh` and press Enter. When the logins box shows, open the
+  **Ports** tab and press the globe icon on the row for port **5173**. If it's still blank
+  in Firefox, try the same link in a private window, or in Chrome or Edge: strict tracking
+  protection can block the cookie Codespaces uses to sign you in to the page.
 - **Sign-in says wrong password:** copy the password again from
   `cat backend/.dev-logins.txt`. It's different in every codespace.
 - **It's slow or stuck while setting up:** reload the browser tab once. If it's still stuck
