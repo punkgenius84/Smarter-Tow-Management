@@ -54,9 +54,9 @@ A call may produce one or more jobs if business rules require it. Define this ex
 | pricing_snapshots | Immutable resolved calculation inputs and results |
 | invoices | Issued billing documents |
 | invoice_lines | Itemized charges/credits |
-| payments | Payment events and processor references |
-| payment_allocations | Payment-to-invoice application |
-| refunds_credits | Reversals and account credits |
+| payments | Payment events and processor references (built as `invoice_payments`, migration 0021: staff-recorded payments, refunds and voids against one issued invoice; no processor; append-only) |
+| payment_allocations | Payment-to-invoice application (not needed yet: each recorded entry belongs to exactly one invoice) |
+| refunds_credits | Reversals and account credits (refunds and voids built in `invoice_payments`; account credits not built) |
 | tax_configurations | Jurisdiction-specific tax settings |
 | adjustments | Authorized job/invoice changes and reasons |
 

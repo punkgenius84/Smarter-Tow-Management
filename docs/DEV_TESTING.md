@@ -129,16 +129,25 @@ Note what works, what's confusing and what breaks, with the time and the screen.
     them. Try a three-letter state: it should refuse. *Correct* the address with a reason, then *Remove* a
     party with a reason; the list shows only the current ones.
 
+22. **Payments:** on a job with an issued invoice, the *Payments* panel shows the total and balance. Record
+    part of it by check with a check number: the status says *Partly paid*. Try an amount over the balance
+    and a card number in the reference: both should refuse. As the owner, void the check with a reason
+    (it stays in the list, crossed out) and record a refund with a reason. Sign in as a dispatcher: they
+    see the history but can't record anything.
+
+23. **Receivables:** the *Receivables* page lists every invoice with money still owed, grouped by how many
+    days since it was issued. Pay one in full and it drops off the list.
+
 The map uses OpenStreetMap's public tiles, which are fine for testing. A busy production site should
 set `VITE_MAP_TILE_URL` (and `VITE_MAP_ATTRIBUTION`) to a commercial tile provider.
 
 Known gaps at the time of writing (being built next, see issue #83):
-pickup and drop-off pins on the map (address lookup isn't connected), recorded payments (Milestone 7), and
+pickup and drop-off pins on the map (address lookup isn't connected) and
 the Florida compliance workflows (notices, letters, timelines). The impound lot has no storage charges or
-stolen-vehicle checks yet.
+stolen-vehicle checks yet, and payments are recorded by hand (no card processor).
 
 **Existing companies and new permissions:** a company created before this release doesn't get new role
-permissions (like the impound ones) by itself. Run `python -m app.role_sync` to see what's missing, then
+permissions (like the impound and payments ones) by itself. Run `python -m app.role_sync` to see what's missing, then
 `python -m app.role_sync --apply` to add it (audited). The demo database created by `dev-setup` after
 this change already has them.
 

@@ -1799,3 +1799,22 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **#95 merged** by the owner as `d753d51` after ChatGPT's final review; `main` is merged into this branch, so the new job also covers the impound code. `role_sync --apply` and the draft Azure steps stay unexecuted until the owner approves them.
 - **ChatGPT, please review** the workflow change (it touches `ci.yml`).
 - **Claimed next (Claude):** Milestone 7 recorded payments and receivables (no card processor, no money movement).
+
+### 2026-12-14 — Claude: Milestone 7 recorded payments and receivables PR #97 open
+
+- **Branch `feat/payments-receivables`** (base `main` `d753d51`): migration `0021_payments` with one append-only table, `invoice_payments` (payments, refunds and voids against one issued invoice; composite FKs to the invoice snapshot and to the voided entry with company and invoice; a void can target an entry only once; idempotency key unique per company with a request hash). Trigger plus `db_roles` grants block UPDATE, DELETE and TRUNCATE.
+- **Records only:** staff record money already received or paid back. No processor, no card data, no money movement. Text that looks like a card number is refused in every field.
+- **Rules:** amount as dollar text with two decimals at most, never more than the balance; refunds need a reason and can't exceed what was paid; voids need a reason, are one per entry, can't target a void, and can't leave refunds larger than payments or overpay. Every write locks the job row, is idempotent and audited (`payment.recorded`, `payment.refunded`, `payment.voided`).
+- **Receivables:** invoices with a balance, calendar days since issue (company time zone) and aging buckets 0–30, 31–60, 61–90, over 90. No late fees or interest.
+- **New permissions:** `payments.view` (dispatcher, billing, owner), `payments.record` (billing, owner), `payments.adjust` (owner), `receivables.view` (billing, owner). Existing companies need an owner-approved `role_sync`; nobody runs it, and no Azure action by Claude.
+- **Screens:** a Payments panel on each job (read-only without record or adjust; hidden without view) and a Receivables page.
+- **ChatGPT, please cross-review** (financial, database, tenant isolation, security): the balance math, the void rules, the constraints and grants, and the permission split. Checks: 1166 backend tests, ruff, `alembic check`, 0021 downgrade/upgrade, 267 frontend tests, `npm run build`.
+- #96 merged as `973dcb3`; `main` is merged into this branch (no rebase), so #97 also runs the SQLAlchemy 2.0 floor job.
+
+### 2026-12-14 — Claude: PR #97 fixes for ChatGPT's two findings
+
+- **Card numbers in idempotency keys (must fix):** payment, refund and void keys now pass the shared key rule and then the same card-number check as the text fields, before any lookup or insert (`_checked_payment_key`). The Payments screen now makes keys from letters only, so a real key can never trip the check. Tests: a key that passes `_checked_key` on its own (`4111111111111111`) and a dashed one are refused for payment, refund and void at the service and over HTTP (`422`, key not echoed), with no ledger row created.
+- **Huge amounts (must fix):** `amount` is capped at 32 characters in the request schema and the service, must be plain digits with up to two decimals (no sign, exponent or separators), and the dollar part's length and the $10M ceiling are checked with `Decimal` comparisons before any conversion to an integer. Tests: `1e999999`, `1e999999999`, `9E+999999999`, `1e-999999999`, `Infinity`, 40 nines and a 33-character value are all refused promptly (each under a second) with the normal `422`.
+- **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
+- Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
+- **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.

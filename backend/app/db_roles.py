@@ -35,7 +35,7 @@ from sqlalchemy.engine import Connection, Engine
 APPEND_ONLY_TABLES = (
     "audit_events", "job_events", "pricing_snapshots", "job_measurements", "job_attachments",
     "truck_inspections", "truck_defects", "truck_defect_resolutions", "truck_maintenance",
-    "truck_documents", "impound_records", "impound_events", "job_parties",
+    "truck_documents", "impound_records", "impound_events", "job_parties", "invoice_payments",
 )
 _IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
