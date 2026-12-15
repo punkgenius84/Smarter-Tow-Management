@@ -233,6 +233,52 @@ def test_a_phone_added_by_a_later_row_still_matches(db: Session, shop) -> None:
                      .where(ImportedCall.customer_id == robert.id)) == 3
 
 
+def test_a_phone_and_name_of_two_saved_customers_are_skipped(db: Session, shop) -> None:
+    """ChatGPT review on #113: never quietly pick one of two customers."""
+    create_customer(db, shop.disp, customer_type="individual", display_name="Ann Cole",
+                    contacts=[{"kind": "phone", "value": "352-555-0111"}])
+    create_customer(db, shop.disp, customer_type="individual", display_name="Pat Lee")
+    data = ("Call #,Date,Customer,Phone\r\n"
+            "4001,12/01/2026,Pat Lee,352-555-0111\r\n"
+            "4002,12/02/2026,Ann Cole,352-555-0111\r\n")
+    mapping = {"call_ref": 0, "call_date": 1, "customer_name": 2, "phone": 3}
+    rows = preview(db, shop.owner, mapping, data)["rows"]
+    assert rows[0]["action"] == "skip"
+    assert any("one customer and the name to another" in p for p in rows[0]["problems"])
+    assert rows[1]["action"] == "create" and rows[1]["customer_action"] == "matched"
+
+
+def test_a_phone_and_name_of_two_new_customers_in_the_file_are_skipped(
+    db: Session, shop
+) -> None:
+    data = ("Call #,Date,Customer,Phone\r\n"
+            "4101,12/01/2026,Ann Cole,352-555-0121\r\n"
+            "4102,12/02/2026,Ben Diaz,352-555-0122\r\n"
+            "4103,12/03/2026,Ann Cole,352-555-0122\r\n")
+    mapping = {"call_ref": 0, "call_date": 1, "customer_name": 2, "phone": 3}
+    shown = preview(db, shop.owner, mapping, data)
+    assert [row["action"] for row in shown["rows"]] == ["create", "create", "skip"]
+    assert shown["counts"]["new_customers"] == 2
+    done = run(db, shop.owner, mapping, data)
+    assert done["created"] == 2 and done["customers_created"] == 2
+
+
+def test_calls_without_a_number_differ_by_destination_and_service(db: Session, shop) -> None:
+    """ChatGPT review on #113: the fingerprint for a row with no call number includes the
+    destination and the service, so two real calls that differ only there stay two calls."""
+    data = ("Date,Customer,Service,Pickup,Tow To,Total\r\n"
+            "12/01/2026,Pat Lee,Tow,1 Main St,Joe's Body Shop,100\r\n"
+            "12/01/2026,Pat Lee,Tow,1 Main St,Pat's house,100\r\n"
+            "12/01/2026,Pat Lee,Winch out,1 Main St,Joe's Body Shop,100\r\n"
+            "12/01/2026,Pat Lee,Tow,1 Main St,Joe's Body Shop,100\r\n")
+    mapping = {"call_date": 0, "customer_name": 1, "service": 2, "pickup": 3,
+               "destination": 4, "total": 5}
+    shown = preview(db, shop.owner, mapping, data)
+    assert [row["action"] for row in shown["rows"]] == ["create", "create", "create", "repeat"]
+    assert run(db, shop.owner, mapping, data)["created"] == 3
+    assert run(db, shop.owner, mapping, data)["created"] == 0
+
+
 def test_the_same_call_number_from_another_system_is_a_different_call(db: Session, shop) -> None:
     """ChatGPT review on #113: call numbers are only unique within one source system."""
     assert run(db, shop.owner)["created"] == 3

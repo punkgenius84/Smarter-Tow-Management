@@ -249,13 +249,21 @@ def _plan(db: Session, actor: TenantContext, table: Table, mapping: dict[str, in
                 phone = normalize_phone(col("phone"))
             except InvalidValue as exc:
                 notes.append(f"Phone not saved: {exc}")
-        customer_id = by_value.get(phone) if phone else None
-        if customer_id is None and display:
-            customer_id = by_name.get(display.lower())
-        pending_key = None
-        if customer_id is None:
-            pending_key = (pending_phones.get(phone) if phone else None) or (
-                pending_names.get(display.lower()) if display else None)
+        # The phone and the name each point at a customer already saved or one planned
+        # earlier in this file. When they point at two different ones, the row is skipped
+        # rather than quietly given to either (ChatGPT review of #113).
+        by_phone = (("saved", by_value[phone]) if phone in by_value else
+                    ("planned", pending_phones[phone]) if phone in pending_phones else None)
+        name_key = display.lower()
+        by_display = (("saved", by_name[name_key]) if name_key in by_name else
+                      ("planned", pending_names[name_key]) if name_key in pending_names
+                      else None) if display else None
+        if by_phone and by_display and by_phone != by_display:
+            problems.append("The phone belongs to one customer and the name to another. "
+                            "Fix the name or phone in the file, then preview it again.")
+        match = by_phone or by_display
+        customer_id = match[1] if match and match[0] == "saved" else None
+        pending_key = match[1] if match and match[0] == "planned" else None
         if customer_id is not None:
             entry["customer_action"] = "matched"
         elif pending_key is not None or display:
@@ -292,7 +300,8 @@ def _plan(db: Session, actor: TenantContext, table: Table, mapping: dict[str, in
         ref = values["call_ref"].lower()
         entry["dedupe_key"] = _key("ref", source_key, ref) if ref else _key(
             "row", source_key, str(entry["call_date"]), display.lower(), values["pickup"].lower(),
-            vehicle.lower(), values["plate"], vin, str(entry["total_minor"]))
+            values["destination"].lower(), values["service"].lower(), vehicle.lower(),
+            values["plate"], vin, str(entry["total_minor"]))
         if problems:
             entry["action"] = "skip"
         elif entry["dedupe_key"] in existing_keys:
