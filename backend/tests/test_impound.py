@@ -53,10 +53,16 @@ def intake(shop: Shop, job=None, **kw):
 
 
 def actions(db, shop: Shop) -> list[str]:
-    return list(db.scalars(select(AuditEvent.action).where(
+    """The impound and party audit actions, sorted by name.
+
+    Each test runs in one transaction, so every row's ``created_at`` is the same ``now()``
+    and ordering by it was arbitrary (it failed at random in CI). Sorting checks that each
+    expected action was audited exactly as many times as expected.
+    """
+    return sorted(db.scalars(select(AuditEvent.action).where(
         AuditEvent.company_id == shop.company.id,
         AuditEvent.action.like("impound.%") | AuditEvent.action.like("job_party.%"),
-    ).order_by(AuditEvent.created_at)))
+    )))
 
 
 # ------------------------------------------------------------------ intake
@@ -153,9 +159,9 @@ def test_release_is_blocked_while_a_hold_is_active(db, shop) -> None:
     assert detail["released_at"] is not None
     assert detail["holds"][0]["active"] is False
     assert detail["holds"][0]["lift_reason"] == "Officer cleared it"
-    assert actions(db, shop) == [
+    assert actions(db, shop) == sorted([
         "impound.intake", "impound.hold_placed", "impound.hold_lifted", "impound.released"
-    ]
+    ])
     assert list_impounds(db, shop.disp) == []
     assert len(list_impounds(db, shop.disp, state="released")) == 1
 
@@ -233,8 +239,8 @@ def test_parties_record_change_and_withdraw(db, shop) -> None:
     assert [(p["name"], p["address_line1"], p["changed"]) for p in parties] == [
         ("Pat Rivera", "40 Bay St", True)
     ]
-    assert actions(db, shop) == ["job_party.recorded", "job_party.recorded",
-                                 "job_party.changed", "job_party.withdrawn"]
+    assert actions(db, shop) == sorted(["job_party.recorded", "job_party.recorded",
+                                        "job_party.changed", "job_party.withdrawn"])
 
 
 @pytest.mark.parametrize(
