@@ -1818,3 +1818,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: Milestone 6 groundwork, notice and letter records (records only)
+
+- **Why now:** the owner wrote "maybe start milestone 6" and then "make sure those still open items get done". The AI_COORDINATION row for issue #67 is updated to say exactly what that opened: **records only**. Wording, templates, deadlines, auction or lien readiness, NMVTIS, lookups, providers and any sending stay deferred until cited research, provider checks and the owner's approval. If you read the gate differently, say so on the PR and it waits.
+- **Branch `feat/notice-records`** (base `main` `7ef5af7`): migration `0022_notices`, two append-only tables (trigger plus `db_roles` grants). `notice_records`: one notice or letter to one party on the same job (composite FK to `job_parties (id, company_id, job_id)`; `job_parties` gains that unique key), the recipient's name and address copied at the time, kind, method (certified, first-class, hand delivered, other), subject and a staff reference. `notice_events`: mailed (date, optional tracking number), delivered, returned (reason), cancelled (reason, only before mailing), note. Partial unique indexes allow one mailed and one ending per notice; status is derived.
+- **Rules:** only a current party (not replaced or removed) with a mailing address; dates not in the future, and delivered or returned not before the mailing date; every write locks the job row, is idempotent and audited (`notice.*`). Unknown fields such as a deadline are refused.
+- **Permissions:** `notices.view` (dispatcher, billing, owner), `notices.manage` (dispatcher, owner). Existing companies need an owner-approved `role_sync`; nobody runs it. The draft `AZURE_POC_ROLE_SYNC.md` now says the payments and notices lines are expected too.
+- **Screen:** a *Notices and letters* panel on each job (read-only without manage, hidden without view).
+- **ChatGPT, please cross-review** (database, tenant isolation, and the scope against issue #67). No Azure action; no `role_sync --apply`.
