@@ -20,27 +20,37 @@ call can't skip it. Job-level price overrides will use the same gate when they e
 - The requester and approver can be the same person only when that person holds the
   approve permission, and they still enter their own PIN.
 
-Not built here, because the app has no email/SMS provider yet (launch work): emailed or
-texted one-time recovery codes, and notifying the account holder of PIN changes. Until
-then, a PIN is reset by setting a new one with the account password, or by an owner/admin
-revoking it.
+Email (docs/EMAIL_RECOVERY_PLAN.md §3, Phase B): when the server can send mail, setting
+or changing a PIN needs **both** the account password **and** a one-time 8-digit code
+emailed to the member's **verified** address (``request_pin_code``). The code is stored
+only as a keyed HMAC, is bound to the user and the membership, lasts 10 minutes, allows 5
+tries, and is consumed under a row lock so two parallel uses can't both succeed. Every PIN
+set, change and owner revocation queues a security notice to the holder. When mail is
+off (no provider configured) the code can't be sent, so the password alone still sets a
+PIN, as before; the audit row records which way it was set (``via``).
 """
 
 from __future__ import annotations
 
+import hmac
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app import rate_limits, reauth
+from app.account_models import AccountToken, TokenPurpose
+from app.account_tokens import code_hash, issue, new_pin_code
 from app.auth import HASH_SEMAPHORE, _rate_limit_key, password_hash
 from app.authz import PermissionDenied, effective_permissions, require_permission
 from app.jobs import JobError, _audit, _text, _uuid
+from app.mail import get_mailer
 from app.models import (
+    Company,
     CompanyMembership,
     MembershipRole,
     MembershipStatus,
@@ -48,6 +58,7 @@ from app.models import (
     User,
     role_permissions,
 )
+from app.notifications import queue_notice
 from app.pricing_models import PriceApprovalPin
 from app.tenant import TenantAccessDenied, TenantContext, load_active_membership
 
@@ -58,6 +69,13 @@ WINDOW_SECONDS = 15 * 60
 # Re-entering your account password (to set a PIN) has its own budget: see ``app.reauth``.
 PASSWORD_MAX_FAILURES = reauth.MAX_FAILURES
 _PIN = re.compile(r"^[0-9]{6}$")
+CODE_TTL = timedelta(minutes=10)
+CODE_MAX_ATTEMPTS = 5
+CODE_REQUESTS_PER_HOUR = 3
+
+
+class PinCodeRejected(PermissionDenied):
+    """The emailed code was wrong, used or expired. The try is already counted."""
 _TRIVIAL = frozenset(
     {d * 6 for d in "0123456789"}
     | {
@@ -115,17 +133,110 @@ def _membership(db: Session, actor: TenantContext) -> CompanyMembership:
 # ------------------------------------------------------------------ setting a PIN
 
 
-def set_approval_pin(db: Session, actor: TenantContext, *, pin: str, current_password: str) -> None:
-    """Set or change your own price-approval PIN (requires your account password)."""
+def pin_code_required() -> bool:
+    """Whether setting a PIN needs an emailed code: yes whenever this server can send mail."""
+    return get_mailer().enabled
+
+
+def _notice_facts(db: Session, actor: TenantContext) -> dict[str, str]:
+    now = db.scalar(select(func.now()))
+    name = db.scalar(select(Company.name).where(Company.id == actor.company_id))
+    return {"at": now.isoformat(), "company": name or "your company"}
+
+
+def request_pin_code(db: Session, actor: TenantContext) -> tuple[str, str, str]:
+    """Issue a PIN code for the actor's own membership; return ``(email, code, hash)``.
+
+    The caller commits and then sends the code (``app.pin_recovery``). An older unused
+    code for this membership stops working.
+    """
+    require_permission(db, actor, APPROVE)
+    if not pin_code_required():
+        raise JobError("Email isn't set up on this server yet, so it can't send a PIN code.")
+    user = db.get(User, actor.user_id)
+    if user is None or user.email_verified_at is None:
+        raise JobError("Verify your email address first; PIN codes only go to a verified email.")
+    try:
+        rate_limits.hit(
+            db,
+            _rate_limit_key(f"pin-code:{actor.membership_id}"),
+            limit=CODE_REQUESTS_PER_HOUR,
+            window_seconds=3600,
+            detail="Too many PIN codes asked for. Try again later.",
+        )
+    except rate_limits.RateLimited as exc:
+        raise JobError(exc.detail) from None
+    code, hashed = new_pin_code()
+    issue(
+        db,
+        user_id=actor.user_id,
+        membership_id=actor.membership_id,
+        purpose=TokenPurpose.PIN_RESET,
+        token_hash=hashed,
+        ttl=CODE_TTL,
+        max_attempts=CODE_MAX_ATTEMPTS,
+    )
+    _audit(
+        db, actor, "pricing.approval_pin_code_requested", "company_membership", actor.membership_id
+    )
+    db.flush()
+    return user.email, code, hashed
+
+
+def _consume_pin_code(db: Session, actor: TenantContext, code: object) -> bool:
+    """Count one try at the live code for this user and membership; burn it on a match.
+
+    The first UPDATE locks the row until this transaction ends, so a parallel use waits
+    and then finds the code used. A wrong code's try must still be committed by the caller
+    (the route commits on ``PinCodeRejected``).
+    """
+    row = db.execute(
+        update(AccountToken)
+        .where(
+            AccountToken.user_id == actor.user_id,
+            AccountToken.membership_id == actor.membership_id,
+            AccountToken.purpose == TokenPurpose.PIN_RESET.value,
+            AccountToken.used_at.is_(None),
+            AccountToken.expires_at > func.now(),
+            AccountToken.attempts < AccountToken.max_attempts,
+        )
+        .values(attempts=AccountToken.attempts + 1)
+        .returning(AccountToken.id, AccountToken.token_hash)
+    ).first()
+    if row is None or not isinstance(code, str) or len(code) > 20:
+        return False
+    if not hmac.compare_digest(row.token_hash, code_hash(code)):
+        return False
+    db.execute(update(AccountToken).where(AccountToken.id == row.id).values(used_at=func.now()))
+    return True
+
+
+def set_approval_pin(
+    db: Session,
+    actor: TenantContext,
+    *,
+    pin: str,
+    current_password: str,
+    email_code: str | None = None,
+) -> None:
+    """Set or change your own price-approval PIN.
+
+    Needs your account password, and also an emailed code when this server sends mail.
+    """
     require_permission(db, actor, APPROVE)
     if not isinstance(pin, str) or not _PIN.match(pin):
         raise JobError("The PIN must be exactly 6 digits.")
     if pin in _TRIVIAL:
         raise JobError("Choose a less guessable PIN (no repeated or sequential digits).")
+    need_code = pin_code_required()
+    if need_code and not email_code:
+        raise PermissionDenied("Ask for an emailed code and enter it to set a PIN.")
     # Without a budget this would be an unlimited password oracle for anyone holding a
     # session (and Argon2 work on demand); ``reauth`` reserves before hashing.
     if not reauth.password_ok(db, actor.user_id, current_password):
         raise PermissionDenied("Your account password is required to set a PIN.")
+    if need_code and not _consume_pin_code(db, actor, email_code):
+        raise PinCodeRejected("That code is wrong or has expired. Ask for a new one.")
     membership = _membership(db, actor)
     row = db.scalar(
         select(PriceApprovalPin)
@@ -139,11 +250,13 @@ def set_approval_pin(db: Session, actor: TenantContext, *, pin: str, current_pas
                 company_id=actor.company_id, membership_id=membership.id, pin_hash=hashed
             )
         )
-        action = "pricing.approval_pin_set"
+        action, kind = "pricing.approval_pin_set", "approval_pin_set"
     else:
         row.pin_hash, row.set_at = hashed, func.now()
-        action = "pricing.approval_pin_changed"
-    _audit(db, actor, action, "company_membership", membership.id)
+        action, kind = "pricing.approval_pin_changed", "approval_pin_changed"
+    via = "password_and_email_code" if need_code else "password"
+    _audit(db, actor, action, "company_membership", membership.id, via=via)
+    queue_notice(db, user_id=actor.user_id, kind=kind, payload=_notice_facts(db, actor))
     db.flush()
 
 
@@ -163,6 +276,19 @@ def revoke_approval_pin(
     if not removed:
         raise JobError("That member has no price-approval PIN in this company.")
     _audit(db, actor, "pricing.approval_pin_revoked", "company_membership", mid, reason=cleaned)
+    holder = db.scalar(
+        select(CompanyMembership.user_id).where(
+            CompanyMembership.id == mid, CompanyMembership.company_id == actor.company_id
+        )
+    )
+    by = db.scalar(select(User.email).where(User.id == actor.user_id))
+    if holder is not None:
+        queue_notice(
+            db,
+            user_id=holder,
+            kind="approval_pin_revoked",
+            payload={**_notice_facts(db, actor), "by": by or "a company owner"},
+        )
     db.flush()
 
 
