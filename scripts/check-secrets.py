@@ -3,10 +3,10 @@
 detect-secrets' own hook also fails when a known (baseline) value only moved to another
 line, which would turn every unrelated edit red. This compares by file and hashed value
 instead, so only a new value fails. Lockfiles are skipped: they hold package hashes, not
-secrets. Run from the repository root:  python scripts/check-secrets.py
+secrets. The baseline itself is skipped: it holds the hashes of known findings. Run from the repository root:  python scripts/check-secrets.py
 
 A false positive goes in the baseline with:
-  detect-secrets scan $(git ls-files | grep -v -e '\\.lock$' -e 'package-lock\\.json$') \\
+  detect-secrets scan $(git ls-files | grep -v -e '^\\.secrets\\.baseline$' -e '\\.lock$' -e 'package-lock\\.json$') \\
       > .secrets.baseline
 after a person has checked that the new finding really isn't a secret.
 """
@@ -21,7 +21,10 @@ def tracked_files() -> list[str]:
     return [
         name
         for name in out.stdout.splitlines()
-        if name and not name.endswith(".lock") and not name.endswith("package-lock.json")
+        if name
+        and name != ".secrets.baseline"
+        and not name.endswith(".lock")
+        and not name.endswith("package-lock.json")
     ]
 
 

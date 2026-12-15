@@ -82,7 +82,12 @@ jobs:
       - name: Test
         run: pytest
       - name: Backup restore drill (dump, restore into a scratch database, compare)
-        run: python -I ../scripts/restore_drill.py --admin-url postgresql://smarter_tow:ci_test_password@localhost:5432/postgres --source-db smarter_tow_test
+        # The runner's default pg_dump can be newer than the postgres:16 service; the drill
+        # picks /usr/lib/postgresql/16/bin, so install the matching client tools first.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-16
+          python -I ../scripts/restore_drill.py --admin-url postgresql://smarter_tow:ci_test_password@localhost:5432/postgres --source-db smarter_tow_test
 
   backend-sqlalchemy-floor:
     # pyproject.toml allows sqlalchemy>=2.0, but the locks pin 2.1.x. This job runs the

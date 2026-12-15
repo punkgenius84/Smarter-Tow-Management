@@ -12,11 +12,18 @@ scratch server only: in production the restore goes to a new instance (RUNBOOKS.
 Checks, each pass/fail: the restore finishes without errors, the migration head matches,
 every table's row count matches, per-company row counts match, and the append-only
 triggers came back.
+
+pg_dump and pg_restore must not be newer than the server: a newer pg_dump writes settings
+(for example transaction_timeout) that an older server refuses. The drill uses the
+server's own major version from /usr/lib/postgresql/<major>/bin when it is installed,
+or --pg-bin, and otherwise refuses with a clear message.
 """
 
 import argparse
 import os
+import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,11 +92,43 @@ def snapshot(url: str) -> dict:
         }
 
 
+def server_major(url: str) -> int:
+    with psycopg.connect(url) as conn:
+        return int(conn.execute("SHOW server_version_num").fetchone()[0]) // 10000
+
+
+def client_major(binary: str) -> int:
+    out = subprocess.run([binary, "--version"], check=True, capture_output=True, text=True)
+    match = re.search(r"(\d+)(?:\.\d+)?", out.stdout)
+    if match is None:
+        raise SystemExit(f"Can't read the version of {binary}: {out.stdout.strip()}")
+    return int(match.group(1))
+
+
+def pick_tools(pg_bin: str | None, major: int) -> tuple[str, str]:
+    """pg_dump and pg_restore whose major version is not newer than the server's."""
+    folders = [pg_bin] if pg_bin else [f"/usr/lib/postgresql/{major}/bin", None]
+    for folder in folders:
+        if folder is None:
+            dump, restore = shutil.which("pg_dump"), shutil.which("pg_restore")
+        else:
+            dump, restore = os.path.join(folder, "pg_dump"), os.path.join(folder, "pg_restore")
+            if not (os.access(dump, os.X_OK) and os.access(restore, os.X_OK)):
+                continue
+        if dump and restore and client_major(dump) <= major:
+            return dump, restore
+    raise SystemExit(
+        f"No pg_dump/pg_restore at or below PostgreSQL {major} was found. Install the "
+        f"server's client tools (for example postgresql-client-{major}) or pass --pg-bin."
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--admin-url", required=True, help="postgresql:// URL of an admin role")
     parser.add_argument("--source-db", required=True)
     parser.add_argument("--keep", action="store_true", help="keep the scratch database")
+    parser.add_argument("--pg-bin", help="folder holding pg_dump and pg_restore")
     args = parser.parse_args()
 
     run_id = datetime.now(UTC).strftime("%Y%m%d%H%M%S") + "_" + secrets.token_hex(3)
@@ -98,11 +137,12 @@ def main() -> int:
     scratch_url = with_db(args.admin_url, scratch)
     results: list[tuple[str, bool, str]] = []
 
+    pg_dump, pg_restore = pick_tools(args.pg_bin, server_major(args.admin_url))
     before = snapshot(source_url)
     with tempfile.TemporaryDirectory() as tmp:
         dump = os.path.join(tmp, "backup.dump")
         started = datetime.now(UTC)
-        subprocess.run(["pg_dump", "--format=custom", f"--file={dump}", source_url], check=True)
+        subprocess.run([pg_dump, "--format=custom", f"--file={dump}", source_url], check=True)
         with psycopg.connect(args.admin_url, autocommit=True) as admin:
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(scratch)))
             admin.execute(
@@ -112,7 +152,7 @@ def main() -> int:
             )
         try:
             restore = subprocess.run(
-                ["pg_restore", "--exit-on-error", f"--dbname={scratch_url}", dump],
+                [pg_restore, "--exit-on-error", f"--dbname={scratch_url}", dump],
                 check=False,
                 capture_output=True,
                 text=True,
