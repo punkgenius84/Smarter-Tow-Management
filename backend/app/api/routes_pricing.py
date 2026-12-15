@@ -14,6 +14,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from app import job_invoicing as inv
 from app import job_pricing as pricing
+from app import job_routes
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
     AcceptIn,
@@ -34,6 +35,9 @@ from app.api.schemas import (
     PriceIn,
     PublishIn,
     RateSheetOut,
+    RouteChoiceIn,
+    RouteOptionsOut,
+    RouteStatusOut,
     RoutingEstimateIn,
     ScheduleDraftIn,
     ScheduleFromSheetIn,
@@ -177,6 +181,24 @@ def pricing_history(job_id: UUID, actor: Reader, db: DB):
 
 
 # ------------------------------------------------------------------ measurements
+
+
+@router.get("/jobs/{job_id}/routes", response_model=RouteStatusOut)
+def route_status(job_id: UUID, actor: Reader, db: DB):
+    return job_routes.route_status(db, actor, job_id=job_id)
+
+
+@router.post("/jobs/{job_id}/routes/lookup", response_model=RouteOptionsOut)
+def route_lookup(job_id: UUID, actor: Writer, db: DB):
+    # A POST with CSRF: each lookup spends the company's routing quota.
+    return job_routes.route_options(db, actor, job_id=job_id)
+
+
+@router.post("/jobs/{job_id}/routes/choose", response_model=RouteStatusOut)
+def route_choose(job_id: UUID, body: RouteChoiceIn, actor: Writer, db: DB):
+    result = job_routes.choose_route(db, actor, job_id=job_id, token=body.token)
+    db.commit()
+    return result
 
 
 @router.get("/jobs/{job_id}/measurements", response_model=list[MeasurementOut])

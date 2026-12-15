@@ -80,3 +80,7 @@
 .customer-history { margin-top: 16px; }
 .customer-history h4 { margin: 0 0 8px; }
 .link-button { background: none; border: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+.route-picker { display: grid; gap: 8px; margin-top: 8px; }
+.route-options ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.route-options li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); }

@@ -38,6 +38,13 @@ if [[ -n "${CODESPACE_NAME:-}" && -n "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
   export TRUSTED_ORIGINS="$WEB_ORIGIN,https://localhost:5173,http://localhost:5173"
 fi
 
+# Route miles: with a free openrouteservice.org key saved as the Codespaces secret
+# ROUTING_API_KEY, real routes are used; otherwise made-up demo routes, so the screens
+# can be tried. Set ROUTING_PROVIDER yourself to override (off, ors, google, demo).
+if [[ -z "${ROUTING_PROVIDER:-}" ]]; then
+  if [[ -n "${ROUTING_API_KEY:-}" ]]; then export ROUTING_PROVIDER=ors; else export ROUTING_PROVIDER=demo; fi
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export REPO_ROOT
 if [[ -x "$REPO_ROOT/backend/.venv/bin/python" ]]; then
