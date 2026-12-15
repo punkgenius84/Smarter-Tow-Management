@@ -1,7 +1,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type ImportPreview, type ImportRead } from "./api";
-import { CustomerImport, type ImportApi } from "./CustomerImport";
+import { ApiError, type CallImportPreview, type ImportPreview, type ImportRead } from "./api";
+import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 const read: ImportRead = {
@@ -93,5 +93,65 @@ describe("CustomerImport", () => {
     await pick(view, new File([new Uint8Array(3 * 1024 * 1024 + 1)], "big.csv"));
     expect(api.read).not.toHaveBeenCalled();
     expect(view.querySelector("[role=alert]")?.textContent).toContain("over 3 MB");
+  });
+});
+
+const callRead: ImportRead = {
+  file_kind: "csv", headers: ["Call #", "Date", "Customer", "Total"], row_count: 2, sample: [],
+  suggested: { call_ref: 0, call_date: 1, customer_name: 2, total: 3 },
+  fields: [
+    { field: "call_ref", label: "Call or invoice number" }, { field: "call_date", label: "Call date" },
+    { field: "customer_name", label: "Customer name" }, { field: "total", label: "Invoice total" }
+  ]
+};
+const callPreview: CallImportPreview = {
+  file_sha256: "b".repeat(64), counts: { create: 1, exists: 0, repeat: 0, skip: 1, new_customers: 1 }, shown: 2, total: 2,
+  rows: [
+    { row: 2, call_date: "2026-12-01", call_ref: "1001", customer: "Pat Lee", customer_action: "new", phone: null, customer_type: "individual",
+      service: "Accident", pickup: null, destination: null, vehicle: "2014 Mazda 6", plate: null, vin: null, truck: null, driver: null,
+      reason: null, status: null, total_minor: 18500, paid_minor: null, action: "create", problems: [], notes: [] },
+    { row: 3, call_date: null, call_ref: "1002", customer: null, customer_action: "none", phone: null, customer_type: "individual",
+      service: null, pickup: null, destination: null, vehicle: null, plate: null, vin: null, truck: null, driver: null,
+      reason: null, status: null, total_minor: null, paid_minor: null, action: "skip", problems: ["The call date is missing."], notes: [] }
+  ]
+};
+
+describe("CallImport", () => {
+  it("previews past calls with their customers and imports them", async () => {
+    const api: CallImportApi = {
+      read: vi.fn(async () => callRead),
+      preview: vi.fn(async () => callPreview),
+      run: vi.fn(async () => ({ created: 1, customers_created: 1, counts: callPreview.counts }))
+    };
+    const onImported = vi.fn();
+    const view = render(<CallImport api={api} onImported={onImported} />);
+    const input = byLabel<HTMLInputElement>(view, "Past calls file");
+    Object.defineProperty(input, "files", { value: [new File(["x"], "calls.csv")], configurable: true });
+    act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(byLabel<HTMLSelectElement>(view, "Call date").value).toBe("1");
+    click(button(view, "Preview import"));
+    await settle();
+    const text = view.textContent!;
+    expect(text).toContain("1 new customer will be added");
+    expect(text).toContain("Pat Lee (new customer)");
+    expect(text).toContain("$185.00");
+    expect(text).toContain("Skipped: The call date is missing.");
+    click(button(view, "Import 1 new call"));
+    await settle();
+    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "b".repeat(64));
+    expect(view.textContent).toContain("Imported 1 new call. Added 1 new customer.");
+    expect(onImported).toHaveBeenCalled();
+  });
+
+  it("needs the call date column", async () => {
+    const api: CallImportApi = { read: vi.fn(async () => ({ ...callRead, suggested: { call_ref: 0 } })), preview: vi.fn(), run: vi.fn() };
+    const view = render(<CallImport api={api} />);
+    const input = byLabel<HTMLInputElement>(view, "Past calls file");
+    Object.defineProperty(input, "files", { value: [new File(["x"], "calls.csv")], configurable: true });
+    act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(button(view, "Preview import").disabled).toBe(true);
+    expect(view.textContent).toContain("Pick the column for the call date.");
   });
 });

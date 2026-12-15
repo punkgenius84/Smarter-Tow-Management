@@ -1,11 +1,15 @@
-import { useState } from "react";
-import { ApiError, type ImportField, type ImportFile, type ImportMapping, type ImportPreview, type ImportRead, type ImportResult } from "./api";
+import { useState, type ReactNode } from "react";
+import { ApiError, type CallImportPreview, type CallImportResult, type CallPlanRow, type ImportFile, type ImportMapping, type ImportPlanRow, type ImportPreview, type ImportRead, type ImportResult } from "./api";
+import { formatMoney } from "./money";
 
-export type ImportApi = {
+/** One import kind's three server steps, already bound to the active company. */
+export type ImportSteps<P, R> = {
   read: (file: ImportFile) => Promise<ImportRead>;
-  preview: (file: ImportFile, mapping: ImportMapping) => Promise<ImportPreview>;
-  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string) => Promise<ImportResult>;
+  preview: (file: ImportFile, mapping: ImportMapping) => Promise<P>;
+  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string) => Promise<R>;
 };
+export type ImportApi = ImportSteps<ImportPreview, ImportResult>;
+export type CallImportApi = ImportSteps<CallImportPreview, CallImportResult>;
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const ACTION_LABEL = { create: "New", exists: "Already here", repeat: "Repeat in file", skip: "Skipped" } as const;
@@ -19,23 +23,42 @@ function readBase64(file: Blob): Promise<string> {
   });
 }
 
-function problem(err: unknown): string {
-  if (err instanceof ApiError && err.status === 403) return "Your role can't import customers in this company.";
+function problem(err: unknown, what: string): string {
+  if (err instanceof ApiError && err.status === 403) return `Your role can't import ${what} in this company.`;
   if (err instanceof ApiError && err.status === 429) return "Too many imports this hour. Wait a while and try again.";
   return err instanceof Error ? err.message : "Something went wrong. Try again.";
 }
 
-/**
- * Bring customers over from another system's export (TowBook or any CSV or Excel sheet).
- * The person picks which column holds what, sees every row's outcome, and only then imports.
- * The server re-reads the same file on each step and refuses a file that changed after the preview.
- */
-export function CustomerImport({ api, onImported }: { api: ImportApi; onImported?: (result: ImportResult) => void }) {
+type PreviewBase<Row> = { file_sha256: string; counts: { create: number; exists: number; repeat: number; skip: number }; rows: Row[]; shown: number; total: number };
+type ResultBase = { created: number; counts: { exists: number; skip: number } };
+
+type Kind<Row, P extends PreviewBase<Row>, R extends ResultBase> = {
+  eyebrow: string;
+  title: string;
+  fileLabel: string;
+  intro: ReactNode;
+  mappingHint: string;
+  /** The field that must have a column before previewing. */
+  ready: (mapping: ImportMapping) => boolean;
+  notReady: string;
+  noun: [string, string];
+  headers: string[];
+  cells: (row: Row) => ReactNode[];
+  rowKey: (row: Row) => number;
+  summary?: (preview: P) => string;
+  done?: (result: R) => string;
+};
+
+function plural(count: number, [one, many]: [string, string]) { return `${count} ${count === 1 ? one : many}`; }
+
+function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api, kind, onImported }: {
+  api: ImportSteps<P, R>; kind: Kind<Row, P, R>; onImported?: (result: R) => void;
+}) {
   const [file, setFile] = useState<ImportFile | null>(null);
   const [info, setInfo] = useState<ImportRead | null>(null);
   const [mapping, setMapping] = useState<ImportMapping>({});
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [result, setResult] = useState<ImportResult | null>(null);
+  const [preview, setPreview] = useState<P | null>(null);
+  const [result, setResult] = useState<R | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -52,11 +75,11 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
       const next = { filename: picked.name, content_base64: await readBase64(picked) };
       const read = await api.read(next);
       setFile(next); setInfo(read); setMapping(read.suggested);
-    } catch (err) { setError(problem(err)); }
+    } catch (err) { setError(problem(err, kind.noun[1])); }
     finally { setBusy(false); }
   }
 
-  function choose(field: ImportField, value: string) {
+  function choose(field: string, value: string) {
     setPreview(null);
     setMapping(current => ({ ...current, [field]: value === "" ? null : Number(value) }));
   }
@@ -65,7 +88,7 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
     if (!file) return;
     setBusy(true); setError("");
     try { setPreview(await api.preview(file, mapping)); }
-    catch (err) { setError(problem(err)); }
+    catch (err) { setError(problem(err, kind.noun[1])); }
     finally { setBusy(false); }
   }
 
@@ -75,51 +98,95 @@ export function CustomerImport({ api, onImported }: { api: ImportApi; onImported
     try {
       const done = await api.run(file, mapping, preview.file_sha256);
       setResult(done); setPreview(null); onImported?.(done);
-    } catch (err) { setError(problem(err)); }
+    } catch (err) { setError(problem(err, kind.noun[1])); }
     finally { setBusy(false); }
   }
 
-  const ready = mapping.name != null || mapping.company != null;
+  const ready = kind.ready(mapping);
 
   return <section className="panel customer-import">
-    <div className="section-title"><div><p className="eyebrow">IMPORT</p><h2>Import customers</h2></div></div>
-    <p className="muted">Bring customers over from TowBook or another system. Export a customer list as CSV or Excel (.xlsx), then pick it here. Nothing is saved until you press Import.</p>
-    <label>Customer file<input type="file" accept=".csv,.txt,.xlsx" disabled={busy} onChange={event => { void pick(event.target.files?.[0]); event.target.value = ""; }} /></label>
+    <div className="section-title"><div><p className="eyebrow">{kind.eyebrow}</p><h2>{kind.title}</h2></div></div>
+    <p className="muted">{kind.intro}</p>
+    <label>{kind.fileLabel}<input type="file" accept=".csv,.txt,.xlsx" disabled={busy} onChange={event => { void pick(event.target.files?.[0]); event.target.value = ""; }} /></label>
     {busy && <p className="muted" role="status">Working…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {result && <p className="success-note" role="status">
-      Imported {result.created} new {result.created === 1 ? "customer" : "customers"}.
+      Imported {plural(result.created, ["new " + kind.noun[0], "new " + kind.noun[1]])}.
+      {kind.done ? kind.done(result) : ""}
       {result.counts.exists ? ` ${result.counts.exists} were already here.` : ""}
       {result.counts.skip ? ` ${result.counts.skip} rows were skipped.` : ""}
       {" "}<button type="button" className="link-button" onClick={reset}>Import another file</button>
     </p>}
     {info && !result && <>
-      <p className="muted">{file?.filename}: {info.row_count} {info.row_count === 1 ? "row" : "rows"}. Match each field to a column in your file. Texting permission is never imported; ask customers again.</p>
+      <p className="muted">{file?.filename}: {plural(info.row_count, ["row", "rows"])}. Match each field to a column in your file. {kind.mappingHint}</p>
       <div className="import-mapping">
-        {info.fields.map(({ field, label }) => <label key={field}>{label}
+        {info.fields.map(({ field, label: fieldLabel }) => <label key={field}>{fieldLabel}
           <select value={mapping[field] ?? ""} onChange={event => choose(field, event.target.value)} disabled={busy}>
             <option value="">Not in this file</option>
             {info.headers.map((header, index) => <option key={index} value={index}>{header || `Column ${index + 1}`}</option>)}
           </select>
         </label>)}
       </div>
-      {!ready && <p className="muted">Pick the column for the customer's name or company.</p>}
+      {!ready && <p className="muted">{kind.notReady}</p>}
       <button type="button" className="secondary" disabled={busy || !ready} onClick={() => void check()}>Preview import</button>
     </>}
     {preview && !result && <div className="import-preview">
-      <p role="status"><strong>{preview.counts.create} new</strong>, {preview.counts.exists} already here, {preview.counts.repeat} repeated in the file, {preview.counts.skip} skipped.</p>
+      <p role="status"><strong>{preview.counts.create} new</strong>, {preview.counts.exists} already here, {preview.counts.repeat} repeated in the file, {preview.counts.skip} skipped.{kind.summary ? ` ${kind.summary(preview)}` : ""}</p>
       {preview.shown < preview.total && <p className="muted">Showing the first {preview.shown} of {preview.total} rows.</p>}
       <div className="table-wrap"><table>
-        <thead><tr><th>Row</th><th>Customer</th><th>Type</th><th>Phone</th><th>Email</th><th>Result</th></tr></thead>
-        <tbody>{preview.rows.map(row => <tr key={row.row}>
-          <td>{row.row}</td><td>{row.name}</td><td>{row.customer_type?.replaceAll("_", " ") ?? ""}</td>
-          <td>{row.phones.join(", ")}</td><td>{row.email ?? ""}</td>
-          <td>{ACTION_LABEL[row.action]}{row.problems.length ? `: ${row.problems.join(" ")}` : ""}</td>
-        </tr>)}</tbody>
+        <thead><tr>{kind.headers.map(h => <th key={h}>{h}</th>)}</tr></thead>
+        <tbody>{preview.rows.map(row => <tr key={kind.rowKey(row)}>{kind.cells(row).map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
       </table></div>
       <button type="button" disabled={busy || !preview.counts.create} onClick={() => void importNow()}>
-        {preview.counts.create ? `Import ${preview.counts.create} new ${preview.counts.create === 1 ? "customer" : "customers"}` : "Nothing new to import"}
+        {preview.counts.create ? `Import ${plural(preview.counts.create, ["new " + kind.noun[0], "new " + kind.noun[1]])}` : "Nothing new to import"}
       </button>
     </div>}
   </section>;
+}
+
+/**
+ * Bring customers over from another system's export (TowBook or any CSV or Excel sheet).
+ * The person picks which column holds what, sees every row's outcome, and only then imports.
+ * The server re-reads the same file on each step and refuses a file that changed after the preview.
+ */
+export function CustomerImport({ api, onImported }: { api: ImportApi; onImported?: (result: ImportResult) => void }) {
+  return <DataImport<ImportPlanRow, ImportPreview, ImportResult> api={api} onImported={onImported} kind={{
+    eyebrow: "IMPORT", title: "Import customers", fileLabel: "Customer file",
+    intro: "Bring customers over from TowBook or another system. Export a customer list as CSV or Excel (.xlsx), then pick it here. Nothing is saved until you press Import.",
+    mappingHint: "Texting permission is never imported; ask customers again.",
+    ready: m => m.name != null || m.company != null,
+    notReady: "Pick the column for the customer's name or company.",
+    noun: ["customer", "customers"],
+    headers: ["Row", "Customer", "Type", "Phone", "Email", "Result"],
+    rowKey: row => row.row,
+    cells: row => [row.row, row.name, row.customer_type?.replaceAll("_", " ") ?? "", row.phones.join(", "), row.email ?? "",
+      `${ACTION_LABEL[row.action]}${row.problems.length ? `: ${row.problems.join(" ")}` : ""}`]
+  }} />;
+}
+
+const usd = (minor: number | null) => minor === null ? "" : formatMoney(minor, "USD");
+const CUSTOMER_LINK = { matched: "on file", new: "new customer", none: "no customer" } as const;
+
+/**
+ * Bring past calls over from another system's export, each tied to a customer (one on file,
+ * matched by phone or exact name, or a new one from the row). They're kept as history: they
+ * show on the customer's page and never on the dispatch board or in this company's invoices.
+ */
+export function CallImport({ api, onImported }: { api: CallImportApi; onImported?: (result: CallImportResult) => void }) {
+  return <DataImport<CallPlanRow, CallImportPreview, CallImportResult> api={api} onImported={onImported} kind={{
+    eyebrow: "IMPORT", title: "Import past calls", fileLabel: "Past calls file",
+    intro: "Bring past calls over from TowBook or another system. Export your calls or invoices as CSV or Excel (.xlsx), then pick it here. Each call is tied to a customer: one already on file, or a new one from the row. Past calls show on the customer's history and never on the dispatch board, and their amounts stay apart from your invoices here. Nothing is saved until you press Import.",
+    mappingHint: "Truck and driver are kept as written in the file.",
+    ready: m => m.call_date != null,
+    notReady: "Pick the column for the call date.",
+    noun: ["call", "calls"],
+    headers: ["Row", "Date", "Call", "Customer", "Service", "Vehicle", "Total", "Result"],
+    rowKey: row => row.row,
+    summary: preview => preview.counts.new_customers ? `${plural(preview.counts.new_customers, ["new customer", "new customers"])} will be added.` : "",
+    done: result => result.customers_created ? ` Added ${plural(result.customers_created, ["new customer", "new customers"])}.` : "",
+    cells: row => [row.row, row.call_date ? new Date(`${row.call_date}T12:00:00`).toLocaleDateString() : "", row.call_ref ?? "",
+      row.customer ? `${row.customer} (${CUSTOMER_LINK[row.customer_action]})` : CUSTOMER_LINK.none,
+      row.service ?? "", row.vehicle ?? "", usd(row.total_minor),
+      `${ACTION_LABEL[row.action]}${row.problems.length || row.notes.length ? `: ${[...row.problems, ...row.notes].join(" ")}` : ""}`]
+  }} />;
 }

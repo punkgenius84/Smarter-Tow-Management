@@ -269,17 +269,18 @@ def read_table(filename: str, content_base64: str) -> Table:
     return Table(headers, body, hashlib.sha256(data).hexdigest(), kind)
 
 
-def _words(text: str) -> str:
+def plain_words(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
-def suggest_mapping(headers: Sequence[str]) -> dict[str, int | None]:
-    normalized = [_words(h) for h in headers]
+def suggest_mapping(headers: Sequence[str], fields: Sequence[str] = FIELDS,
+                    synonyms: Mapping[str, Sequence[str]] = _SYNONYMS) -> dict[str, int | None]:
+    normalized = [plain_words(h) for h in headers]
     mapping: dict[str, int | None] = {}
     taken: set[int] = set()
-    for field in FIELDS:
+    for field in fields:
         choice = None
-        for synonym in _SYNONYMS[field]:
+        for synonym in synonyms[field]:
             for index, header in enumerate(normalized):
                 if index not in taken and header == synonym:
                     choice = index
@@ -295,30 +296,39 @@ def suggest_mapping(headers: Sequence[str]) -> dict[str, int | None]:
 # ------------------------------------------------------------------ preview and run
 
 
-def _mapping(raw: Mapping[str, Any], width: int) -> dict[str, int | None]:
-    unknown = set(raw) - set(FIELDS)
+def columns(raw: Mapping[str, Any], width: int, fields: Sequence[str],
+            labels: Mapping[str, str]) -> dict[str, int | None]:
+    """Check a field-to-column mapping from the browser against the file's width."""
+    if not isinstance(raw, Mapping):
+        raise DataImportError("The column choices are missing.")
+    unknown = set(raw) - set(fields)
     if unknown:
-        raise DataImportError(f"Unknown fields: {', '.join(sorted(unknown))}.")
+        raise DataImportError(f"Unknown fields: {', '.join(sorted(map(str, unknown)))}.")
     mapping: dict[str, int | None] = {}
     used: set[int] = set()
-    for field in FIELDS:
+    for field in fields:
         value = raw.get(field)
         if value is None:
             mapping[field] = None
             continue
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < width:
-            raise DataImportError(f"Pick a column from the file for {FIELD_LABELS[field]}.")
+            raise DataImportError(f"Pick a column from the file for {labels[field]}.")
         if value in used:
             raise DataImportError("Each column can be used for one field only.")
         used.add(value)
         mapping[field] = value
+    return mapping
+
+
+def _mapping(raw: Mapping[str, Any], width: int) -> dict[str, int | None]:
+    mapping = columns(raw, width, FIELDS, FIELD_LABELS)
     if mapping["name"] is None and mapping["company"] is None:
         raise DataImportError("Pick the column with the customer's name or company name.")
     return mapping
 
 
-def _guess_type(raw: str, has_company: bool) -> str:
-    words = _words(raw)
+def guess_type(raw: str, has_company: bool) -> str:
+    words = plain_words(raw)
     if words:
         for value, hints in _TYPE_WORDS.items():
             if words in hints or any(hint in words for hint in hints if len(hint) > 3):
@@ -360,7 +370,7 @@ def _plan(db: Session, actor: TenantContext, table: Table,
             continue
         if len(display) > 200:
             entry["problems"].append("The name is longer than 200 characters.")
-        entry["customer_type"] = _guess_type(col("customer_type"), bool(company))
+        entry["customer_type"] = guess_type(col("customer_type"), bool(company))
         for field in ("phone", "phone_2"):
             raw = col(field)
             if raw:

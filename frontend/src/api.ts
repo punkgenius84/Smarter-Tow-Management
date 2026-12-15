@@ -65,7 +65,7 @@ export type CustomerHistoryRow = {
   tow_authority: string | null; pickup_address: string; roles: string[]; invoiced_on: string | null;
   total_minor: number | null; paid_minor: number | null; balance_minor: number | null; payment_status: string | null;
 };
-export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[] };
+export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[]; imported_calls?: ImportedCall[] };
 export type RouteOption = { token: string; miles: string; minutes: number; summary: string; differs_from_quote: boolean };
 export type RouteOptions = { provider_label: string; quoted_miles: string | null; options: RouteOption[] };
 export type RouteStatus = {
@@ -74,14 +74,27 @@ export type RouteStatus = {
 };
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
-export type ImportField = "name" | "company" | "customer_type" | "phone" | "phone_2" | "email";
-export type ImportMapping = Partial<Record<ImportField, number | null>>;
+export type ImportMapping = Record<string, number | null | undefined>;
 export type ImportFile = { filename: string; content_base64: string };
-export type ImportRead = { file_kind: string; headers: string[]; row_count: number; sample: string[][]; suggested: ImportMapping; fields: { field: ImportField; label: string }[] };
+export type ImportRead = { file_kind: string; headers: string[]; row_count: number; sample: string[][]; suggested: ImportMapping; fields: { field: string; label: string }[] };
 export type ImportPlanRow = { row: number; name: string; customer_type: string | null; phones: string[]; email: string | null; action: "create" | "exists" | "repeat" | "skip"; problems: string[] };
 export type ImportCounts = { create: number; exists: number; repeat: number; skip: number };
 export type ImportPreview = { file_sha256: string; counts: ImportCounts; rows: ImportPlanRow[]; shown: number; total: number };
 export type ImportResult = { created: number; counts: ImportCounts };
+export type CallPlanRow = {
+  row: number; call_date: string | null; call_ref: string | null; customer: string | null; customer_action: "matched" | "new" | "none";
+  phone: string | null; customer_type: string; service: string | null; pickup: string | null; destination: string | null; vehicle: string | null;
+  plate: string | null; vin: string | null; truck: string | null; driver: string | null; reason: string | null; status: string | null;
+  total_minor: number | null; paid_minor: number | null; action: "create" | "exists" | "repeat" | "skip"; problems: string[]; notes: string[];
+};
+export type CallImportCounts = ImportCounts & { new_customers: number };
+export type CallImportPreview = { file_sha256: string; counts: CallImportCounts; rows: CallPlanRow[]; shown: number; total: number };
+export type CallImportResult = { created: number; customers_created: number; counts: CallImportCounts };
+export type ImportedCall = {
+  id: string; call_ref: string | null; call_date: string; service: string | null; pickup: string | null; destination: string | null;
+  vehicle: string | null; plate: string | null; truck: string | null; driver: string | null; reason: string | null; status: string | null;
+  total_minor: number | null; paid_minor: number | null;
+};
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; phone?: string | null; license_class?: string | null; license_expires_on?: string | null; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
 export type Truck = {
@@ -341,6 +354,12 @@ export const api = {
     request<ImportRead>(`/companies/${companyId}/customers/import/read`, { method: "POST", body: file, csrf }),
   importPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping) =>
     request<ImportPreview>(`/companies/${companyId}/customers/import/preview`, { method: "POST", body: { ...file, mapping }, csrf }),
+  callImportRead: (companyId: string, csrf: string, file: ImportFile) =>
+    request<ImportRead>(`/companies/${companyId}/calls/import/read`, { method: "POST", body: file, csrf }),
+  callImportPreview: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping) =>
+    request<CallImportPreview>(`/companies/${companyId}/calls/import/preview`, { method: "POST", body: { ...file, mapping }, csrf }),
+  importCalls: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
+    request<CallImportResult>(`/companies/${companyId}/calls/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
   importCustomers: (companyId: string, csrf: string, file: ImportFile, mapping: ImportMapping, fileSha256: string) =>
     request<ImportResult>(`/companies/${companyId}/customers/import`, { method: "POST", body: { ...file, mapping, file_sha256: fileSha256 }, csrf }),
   customerHistory: (companyId: string, customerId: string) => request<CustomerHistory>(`/companies/${companyId}/customers/${customerId}/history`),

@@ -26,7 +26,7 @@ import { DriverMeasurements } from "./DriverMeasurements";
 import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
-import { CustomerImport, type ImportApi } from "./CustomerImport";
+import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
 import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
@@ -252,6 +252,11 @@ export default function App() {
     read: file => api.importRead(companyId, csrf, file),
     preview: (file, mapping) => api.importPreview(companyId, csrf, file, mapping),
     run: (file, mapping, sha) => api.importCustomers(companyId, csrf, file, mapping, sha)
+  }), [companyId, csrf]);
+  const callImportApi = useMemo<CallImportApi>(() => ({
+    read: file => api.callImportRead(companyId, csrf, file),
+    preview: (file, mapping) => api.callImportPreview(companyId, csrf, file, mapping),
+    run: (file, mapping, sha) => api.importCalls(companyId, csrf, file, mapping, sha)
   }), [companyId, csrf]);
   const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
@@ -934,6 +939,7 @@ export default function App() {
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
         <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
+        <CallImport key={`${company.company_id}:call-import`} api={callImportApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">

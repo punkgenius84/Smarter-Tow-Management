@@ -112,10 +112,10 @@ export function CustomerDirectory({ search, contacts, history, openJob }: {
         <h4>Calls and invoices</h4>
         {callsFailure ? <p className="error" role="alert">{callsFailure}</p>
           : !calls ? <p className="muted" role="status">Loading past calls…</p>
-          : !calls.jobs.length ? <p className="muted">No calls for this customer yet.</p>
+          : !calls.jobs.length && !calls.imported_calls?.length ? <p className="muted">No calls for this customer yet.</p>
           : <>
             {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}</p>}
-            <div className="table-wrap"><table>
+            {calls.jobs.length > 0 && <div className="table-wrap"><table>
               <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Status</th><th>Authorized by</th>{calls.shows_money && <><th>Invoice</th><th>Paid</th><th>Owed</th></>}</tr></thead>
               <tbody>{calls.jobs.map(row => <tr key={row.job_id}>
                 <td>{new Date(row.received_at).toLocaleDateString()}</td>
@@ -129,7 +129,25 @@ export function CustomerDirectory({ search, contacts, history, openJob }: {
                   <td>{row.balance_minor ? <strong>{usd(row.balance_minor)}</strong> : row.total_minor === null ? "" : paymentLabel.paid}</td>
                 </>}
               </tr>)}</tbody>
-            </table></div>
+            </table></div>}
+            {!!calls.imported_calls?.length && <div className="imported-calls">
+              <h4>From your old system</h4>
+              <p className="muted">Imported history. Amounts are what the old system showed and aren't counted in what's owed here.</p>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Vehicle</th><th>Pickup</th><th>Truck</th><th>Driver</th><th>Status</th>{calls.shows_money && <><th>Total</th><th>Paid</th></>}</tr></thead>
+                <tbody>{calls.imported_calls.map(row => <tr key={row.id}>
+                  <td>{new Date(`${row.call_date}T12:00:00`).toLocaleDateString()}</td>
+                  <td>{row.call_ref ?? ""}</td>
+                  <td>{row.service ?? ""}</td>
+                  <td>{[row.vehicle, row.plate].filter(Boolean).join(" · ")}</td>
+                  <td>{row.pickup ?? ""}</td>
+                  <td>{row.truck ?? ""}</td>
+                  <td>{row.driver ?? ""}</td>
+                  <td>{row.status ?? ""}</td>
+                  {calls.shows_money && <><td>{usd(row.total_minor)}</td><td>{usd(row.paid_minor)}</td></>}
+                </tr>)}</tbody>
+              </table></div>
+            </div>}
           </>}
       </div>}
     </div>}
