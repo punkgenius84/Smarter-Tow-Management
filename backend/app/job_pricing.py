@@ -451,15 +451,18 @@ def _measurements_for_quote(
     return tuple(out.items())
 
 
+_NEVER_REPRICED = frozenset({JobStatus.CANCELLED.value, JobStatus.UNABLE_TO_SERVICE.value})
+
+
 def repricing_open(db: Session, job: Job) -> bool:
     """A dispatched job whose accepted quote stopped matching it, so it can be re-quoted.
 
     That happens through a deliberate re-pricing correction (``jobs._repricing``, the only
     way to change a quoted job's pricing basis after dispatch) or a company timezone change.
-    Cancelled jobs are never re-priced. A completed job can still get its new quote, because
-    it can't be invoiced without one.
+    Cancelled and unable-to-service jobs are closed and never re-priced. A completed job can
+    still get its new quote, because it can't be invoiced without one.
     """
-    if job.status in _REQUOTABLE or job.status == JobStatus.CANCELLED.value:
+    if job.status in _REQUOTABLE or job.status in _NEVER_REPRICED:
         return False
     quote = current_quote(db, job)
     return quote is not None and not basis_still_matches(db, job, quote)

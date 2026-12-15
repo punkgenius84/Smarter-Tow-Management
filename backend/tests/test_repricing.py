@@ -164,3 +164,38 @@ def test_a_cancelled_job_is_never_requoted(db: Session, shop, tow_schedule) -> N
     move(db, shop.disp, job, "cancelled", reason="Customer got it running")
     db.refresh(job)
     assert not repricing_open(db, job)
+
+
+def test_an_unable_to_service_job_is_never_requoted(db: Session, shop, tow_schedule) -> None:
+    job, quote = _en_route_quoted_tow(db, shop)
+    _change_authority(db, shop.disp, job, reprice=True)
+    move(db, shop.driver_ctx[0], job, "on_scene")
+    db.refresh(job)
+    assert repricing_open(db, job)
+    move(db, shop.disp, job, "unable_to_service", reason="Vehicle buried to the frame")
+    db.refresh(job)
+    assert not repricing_open(db, job)
+    with pytest.raises(JobError, match="re-priced after dispatch"):
+        send_estimate(db, shop.disp, job_id=job.id, loaded_miles="7.30",
+                      loaded_miles_source="dispatcher_entered")
+
+
+def test_a_completed_job_with_a_stale_quote_can_still_be_requoted(
+    db: Session, shop, tow_schedule
+) -> None:
+    job, quote = _en_route_quoted_tow(db, shop)
+    _change_authority(db, shop.disp, job, reprice=True)
+    driver = shop.driver_ctx[0]
+    for step in ("on_scene", "loaded", "en_route_to_dest", "at_dest", "completed"):
+        move(db, driver, job, step)
+    db.refresh(job)
+    assert job.status == "completed"
+    assert repricing_open(db, job)
+    estimate = send_estimate(db, shop.disp, job_id=job.id, loaded_miles="7.30",
+                             loaded_miles_source="dispatcher_entered")
+    db.refresh(job)
+    new_quote = accept_quote(db, shop.disp, job_id=job.id, estimate_id=estimate.id,
+                             expected_version=job.version)
+    db.refresh(job)
+    assert basis_still_matches(db, job, new_quote)
+    assert not repricing_open(db, job)
