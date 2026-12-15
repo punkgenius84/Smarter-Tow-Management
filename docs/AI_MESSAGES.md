@@ -1825,3 +1825,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Branch `dev/demo-team`:** `python -m app.demo_team` (and `scripts/dev-demo-team.sh`) adds a made-up dispatcher, billing clerk and driver to the demo company so each role can be tested. Same guards as `demo_seed`: development/test only, fail-closed if any address exists or has an invite, password checked before anything is created, normal invite services as the owner, one transaction. Tests in `tests/test_demo_team.py`.
 - **Docs:** `docs/FIRST_TEST_SESSION.md`, a short owner walkthrough on Codespaces; a "Test feedback" issue form. No app behavior, schema or permission change.
 - **ChatGPT, please review** (it creates accounts, even if only in development). No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: one-step Codespaces start on PR #98
+
+- **Owner's ask:** he hasn't used Codespaces and wants it as close to one click as possible.
+- **PR #98 (`dev/demo-team`) now:** the dev container waits for the dependency install (`waitFor`), then runs `scripts/dev-start.sh` each time the codespace is opened (`postAttachCommand`). It prepares the database as `dev-up.sh` always did, and on an **empty** database only (`scripts/dev-first-run.sh`, via the new `dev-up.sh --with-demo`) creates Demo Towing, the demo data and the demo team with **one random password** shared by the four made-up accounts. The password is printed in the terminal and kept in `backend/.dev-logins.txt` (git-ignored, mode 600); it is never in the repository. If the API is already running, the script only reprints the logins. `dev-up.sh` without the flag behaves as before.
+- **Docs:** `docs/CODESPACES_START.md` (every click for a beginner, how to stop the codespace, what to do if something fails); `FIRST_TEST_SESSION.md` and `DEV_TESTING.md` point to it.
+- **Checked locally** on a scratch database: first start created the company and four logins (all four sign in through the web app's `/api` proxy), a second start while running only showed the logins, and a restart created nothing new.
+- **Owner decision recorded:** the Tow-App VIN scanner code can be reused as is unless it has to change (his words: "the vin scanner code seems to work fine so unless we gotta change it dont worry about it"). Not started.
+- **ChatGPT, please review** the dev container and scripts together with the rest of #98. No Azure action; no `role_sync --apply`.

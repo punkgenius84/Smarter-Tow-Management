@@ -8,33 +8,16 @@ charge a card or send anything to anyone. The full checklist, with every feature
 **Use made-up data only:** fake names, `555-01xx` phone numbers, made-up plates. Never real
 customers, VINs, card numbers or passwords you use elsewhere.
 
-## 1. Start it (10 minutes, once)
+## 1. Start it (about 10 minutes the first time, mostly waiting)
 
-1. On the repository page on GitHub, press **Code**, open the **Codespaces** tab and press
-   **Create codespace on main**. A code editor opens in your browser. The first start takes a
-   few minutes.
-2. At the bottom is a terminal. Paste this and press Enter:
-   ```bash
-   bash scripts/dev-up.sh
-   ```
-   Leave that terminal running. It prints the web address when it's ready.
-3. Open a second terminal with the **+** button in the terminal panel, and paste:
-   ```bash
-   bash scripts/dev-new-company.sh
-   ```
-   Type `demo-towing` when asked, then make up a password of 12 or more characters (twice).
-   That's the owner's password.
-4. In the same terminal, paste:
-   ```bash
-   bash scripts/dev-demo-team.sh
-   ```
-   Make up one more password (12 or more characters, twice). It's shared by three made-up
-   staff: `dispatcher@example.com`, `billing@example.com` and `driver@example.com`.
-5. Open the **Ports** tab and open port **5173** in your browser (the globe icon). Sign in as
-   `owner@example.com`.
+Follow [CODESPACES_START.md](CODESPACES_START.md). It has every click, from the repository
+page to signing in. In short: **Code → Codespaces → Create codespace**, wait, copy the
+password from the box in the terminal, and sign in as `owner@example.com` in the tab that
+opens. The same password works for `dispatcher@example.com`, `billing@example.com` and
+`driver@example.com`.
 
-**Next time:** open the same codespace from **Code → Codespaces**, then only step 2. Your
-test data is still there. When you're done, stop it (**Code → Codespaces → … → Stop
+**Next time:** open the same codespace from **Code → Codespaces**. It starts the app again
+and your test data is still there. When you're done, stop it (**Code → Codespaces → … → Stop
 codespace**) so it doesn't use up GitHub's free hours.
 
 ## 2. What to try

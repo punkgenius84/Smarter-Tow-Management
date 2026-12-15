@@ -12,37 +12,36 @@ It changes nothing in Azure. The Azure PoC (`docs/AZURE_POC.md`) is separate.
 A codespace is a temporary Linux machine that GitHub runs for you. This repository's
 `.devcontainer/` starts the app container plus a private PostgreSQL 16 inside it.
 
-**Before you start (once):** on GitHub, open *Settings → Billing and licensing* and check
-Codespaces usage. Personal accounts get a monthly free allowance; with the default spending
-limit of **$0**, GitHub stops the codespace instead of charging when the allowance runs out.
-Stop the codespace when you're done testing (*Code → Codespaces → … → Stop*), and delete it
-when you no longer need its data.
+Beginner steps with every click: [CODESPACES_START.md](CODESPACES_START.md).
+
+**Free allowance:** GitHub Free personal accounts include 120 core hours (about 60 hours on
+the 2-core machine) and 15 GB of storage a month. Without a payment method, GitHub blocks
+further use instead of charging when that runs out. Stop the codespace when you're done
+testing (*Code → Codespaces → … → Stop codespace*), and delete it when you no longer need its
+data.
 
 1. On the repository page, choose **Code → Codespaces → Create codespace on main**. The first
-   start takes a few minutes: it installs the locked Python and npm dependencies.
-2. In the codespace's terminal, start the app:
-   ```bash
-   bash scripts/dev-up.sh
-   ```
-   It prepares the database (roles, migrations, grants), starts the API, then the web app, and
-   prints the web address. Keep this terminal open; **Ctrl+C** stops everything.
-3. **First time only**, open a second terminal (**+** in the terminal panel) and create the test
-   company:
-   ```bash
-   bash scripts/dev-new-company.sh
-   ```
-   Type `demo-towing` to confirm, then choose a throwaway password (12+ characters) twice. It
-   creates *Demo Towing* with owner `owner@example.com`, plus demo data: two trucks, a driver
-   profile for the owner (so one person can play dispatcher and driver), two sample customers
-   and a **draft** sample rate schedule. The database survives stopping the codespace; deleting
-   the codespace deletes it.
-   **Optional, for role testing:** run `bash scripts/dev-demo-team.sh` and choose one more
-   password. It adds made-up staff who share it: `dispatcher@example.com` (dispatcher),
-   `billing@example.com` (billing) and `driver@example.com` (driver, with a driver profile;
-   put them on duty under *Drivers & fleet* before assigning). It refuses if any of them
-   already exists, and like the demo seed it only runs in development or test.
-4. Open the web app from the **Ports** tab (port 5173, "Smarter Tow web app") or the address
-   `dev-up.sh` printed. Sign in as `owner@example.com`.
+   start takes a few minutes: it installs the locked Python and npm dependencies
+   (`postCreateCommand`), and the editor opens once they're in (`waitFor`).
+2. Everything else starts by itself in a terminal each time you open the codespace
+   (`postAttachCommand` runs `scripts/dev-start.sh`): it prepares the database (roles,
+   migrations, grants), and **on an empty database only** creates *Demo Towing* with owner
+   `owner@example.com`, the demo data (two trucks, a driver profile for the owner, two sample
+   customers and a **draft** sample rate schedule) and the demo team: `dispatcher@example.com`,
+   `billing@example.com` and `driver@example.com` (driver profile included; put them on duty
+   under *Drivers & fleet* before assigning). All four share one random password, printed in
+   the terminal and kept in `backend/.dev-logins.txt` (git-ignored, owner-readable only;
+   `cat backend/.dev-logins.txt` shows it again). Then it starts the API and the web app.
+   Keep that terminal open; **Ctrl+C** stops everything. If the app is already running (a
+   second window), the script only shows the logins. The database survives stopping the
+   codespace; deleting the codespace deletes it.
+3. The web app opens in a browser tab (port 5173, "Smarter Tow web app"; also in the **Ports**
+   tab). Sign in as `owner@example.com` and set up two-factor.
+
+To create the company yourself with passwords you choose instead, run `bash scripts/dev-up.sh`
+on an empty database, then `bash scripts/dev-new-company.sh` and optionally
+`bash scripts/dev-demo-team.sh` in a second terminal (both refuse to run outside development
+or test).
 
 ### Why this is safe to test login security with
 
