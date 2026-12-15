@@ -292,6 +292,8 @@ export const api = {
   },
   me: () => request<User>("/auth/me"),
   companies: () => request<Company[]>("/auth/companies"),
+  renameCompany: (companyId: string, csrf: string, name: string) =>
+    request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
   verifyMfa: (csrf: string, body: { code?: string; recovery_code?: string }) =>
     request<{ csrf_token: string; user_id: string; email: string }>("/auth/mfa/verify", { method: "POST", body, csrf }),
@@ -322,7 +324,7 @@ export const api = {
   createJob: (companyId: string, csrf: string, body: {
     source: string; service_type: string; pickup_address: string;
     destination_address?: string; pickup_notes?: string; vehicle?: Record<string, unknown>; customer_id?: string;
-    received_at?: string; paper_ref?: string;
+    received_at?: string; paper_ref?: string; tow_authority?: string;
   }, idempotencyKey: string) => request<Job>(`/companies/${companyId}/jobs`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
   estimate: (companyId: string, csrf: string, jobId: string, body: {
     loaded_miles?: string;

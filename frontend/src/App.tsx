@@ -1,3 +1,6 @@
+import { CALL_TABS, type CallTab, inCallTab } from "./callTabs";
+import { brandParts } from "./brand";
+import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuthority";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
@@ -22,16 +25,18 @@ import { DriverMeasurements } from "./DriverMeasurements";
 import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
+import { CompanyProfile } from "./CompanyProfile";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "security" | "driver";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
 
-function Brand() {
-  return <a className="brand" href="/" aria-label="Smarter Tow Management home"><span className="brand-mark">ST</span><span>SMARTER <strong>TOW MANAGEMENT</strong></span></a>;
+function Brand({ name }: { name?: string | null }) {
+  const brand = brandParts(name);
+  return <a className="brand" href="/" aria-label={`${brand.label} home`}><span className="brand-mark">{brand.mark}</span><span className="brand-name"><strong>{brand.lead}</strong>{brand.rest ? ` ${brand.rest}` : ""}</span></a>;
 }
 
 /** Evidence loaders for one job, stable across renders so the panel doesn't reload. */
@@ -83,7 +88,9 @@ export default function App() {
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
   const [newCallOpen, setNewCallOpen] = useState(false);
+  const [callTab, setCallTab] = useState<CallTab>("active");
   const [serviceType, setServiceType] = useState("");
+  const [towAuthority, setTowAuthority] = useState("");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
@@ -111,6 +118,9 @@ export default function App() {
   // Driver mode is forced when the user can't see the company's job list (a driver-only
   // account); otherwise it's the optional "My driver jobs" page for users with a profile.
   const forcedDriverMode = driverMode && page !== "driver";
+  const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
+  useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
@@ -487,10 +497,11 @@ export default function App() {
         ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
+        ...towAuthorityField(serviceType, towAuthority),
         ...(Object.keys(vehicle).length ? { vehicle } : {}),
         ...paper.fields
       }, idempotencyKey);
-      setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      setNewCallOpen(false); setServiceType(""); setTowAuthority(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
       setPaperCall(emptyPaperCall);
       clearActionKey(`create-job:${companyId}`);
@@ -635,6 +646,12 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  const renameCompany = useCallback(async (name: string) => {
+    const updated = await api.renameCompany(companyId, csrf, name);
+    setCompanies(current => current.map(item => item.company_id === updated.company_id ? { ...item, name: updated.name } : item));
+    return updated.name;
+  }, [companyId, csrf]);
+
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
     if (!next || !companyId || retryAfter > 0) return;
@@ -648,7 +665,7 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">ST</span><p>Checking your secure session…</p></main>;
+  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">{brandParts(null).mark}</span><p>Checking your secure session…</p></main>;
 
   if (screen === "invite" && inviteToken) return <main className="auth-screen"><section className="auth-card">
     <Brand />
@@ -712,27 +729,40 @@ export default function App() {
     <button className="primary full" disabled={!recoverySaved} onClick={() => { setRecoveryCodes([]); setRecoverySaved(false); setEnrollment(null); setScreen("workspace"); }}>Continue to workspace</button>
   </section></main>;
 
+  const settingsPages: Page[] = ["rates", "fleet", "team", "company", "security"];
+  const inSettings = settingsPages.includes(page);
+  const go = (next: Page) => { setPage(next); setError(""); };
+  const navLink = (target: Page, label: string, className: string, active = page === target) =>
+    <button type="button" className={active ? `${className} active` : className} aria-current={active ? "page" : undefined} onClick={() => go(target)}>{label}</button>;
+  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
+
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
-    <aside className="sidebar"><Brand /><div className="nav-label">WORKSPACE</div>
-      <button className={page === "dispatch" ? "nav-link active" : "nav-link"} onClick={() => { setPage("dispatch"); setError(""); }}>{forcedDriverMode ? "My jobs" : "Dispatch"}</button>
-      {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && <button className={page === "driver" ? "nav-link active" : "nav-link"} onClick={() => { setPage("driver"); setError(""); }}>My driver jobs</button>}
-      {!forcedDriverMode && <button className={page === "customers" ? "nav-link active" : "nav-link"} onClick={() => { setPage("customers"); setError(""); }}>Customers</button>}
-      {!forcedDriverMode && <button className={page === "rates" ? "nav-link active" : "nav-link"} onClick={() => { setPage("rates"); setError(""); }}>Rate schedules</button>}
-      {!forcedDriverMode && <button className={page === "fleet" ? "nav-link active" : "nav-link"} onClick={() => { setPage("fleet"); setError(""); }}>Drivers & fleet</button>}
-      {!forcedDriverMode && <button className={page === "impound" ? "nav-link active" : "nav-link"} onClick={() => { setPage("impound"); setError(""); }}>Impound lot</button>}
-      {!forcedDriverMode && <button className={page === "receivables" ? "nav-link active" : "nav-link"} onClick={() => { setPage("receivables"); setError(""); }}>Receivables</button>}
-      {!forcedDriverMode && <button className={page === "team" ? "nav-link active" : "nav-link"} onClick={() => { setPage("team"); setError(""); }}>Team</button>}
-      {!forcedDriverMode && <a className="nav-link" href="#settings">Company operations</a>}
-      <button className={page === "security" ? "nav-link active" : "nav-link"} onClick={() => { setPage("security"); setError(""); }}>Security & 2FA</button>
-      <div className="sidebar-bottom"><span className="online-dot" /> Secure session active</div>
-    </aside>
-    <main className="workspace">
-      <header className="workspace-topbar"><div><span className="eyebrow">OPERATIONS</span><h1>{page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : driverMode ? "My jobs" : "Dispatch board"}</h1></div>
-        <div className="topbar-actions">
-          {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
-          <span className="user-pill">{user?.email}</span><button className="quiet-button" onClick={signOut} disabled={busy}>Sign out</button>
-        </div>
-      </header>
+    <header className="app-topbar">
+      <Brand name={company?.name} />
+      <nav className="top-nav" aria-label="Main">
+        {navLink("dispatch", forcedDriverMode ? "My jobs" : "Dispatching", "top-link")}
+        {!forcedDriverMode && (hasOwnDriverProfile || page === "driver") && navLink("driver", "My driver jobs", "top-link")}
+        {!forcedDriverMode && navLink("customers", "Customers", "top-link")}
+        {!forcedDriverMode && navLink("impound", "Impounds", "top-link")}
+        {!forcedDriverMode && navLink("receivables", "Accounts", "top-link")}
+        {navLink(forcedDriverMode ? "security" : "rates", "Settings", "top-link", inSettings)}
+      </nav>
+      <div className="topbar-actions">
+        {companies.length > 1 && <select aria-label="Company" value={companyId} onChange={event => chooseCompany(event.target.value)}>{companies.map(item => <option key={item.company_id} value={item.company_id}>{item.name}</option>)}</select>}
+        <span className="user-pill">{company && companies.length <= 1 && <strong>{company.name}</strong>}{user?.email}</span>
+        <button type="button" className="topbar-button" onClick={signOut} disabled={busy}>Sign out</button>
+      </div>
+    </header>
+    <div className={inSettings ? "workspace with-side-menu" : "workspace"}>
+      {inSettings && <nav className="side-menu" aria-label="Settings">
+        {!forcedDriverMode && navLink("rates", "Pricing", "side-link")}
+        {!forcedDriverMode && navLink("fleet", "Drivers & trucks", "side-link")}
+        {!forcedDriverMode && navLink("team", "Users", "side-link")}
+        {!forcedDriverMode && navLink("company", "Company", "side-link")}
+        {navLink("security", "Security & 2FA", "side-link")}
+      </nav>}
+      <main className="workspace-main">
+      <div className="page-heading"><h1>{pageTitle}</h1></div>
       {page === "security" ? <div className="content-area">
         <section className="panel security-panel">
           <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
@@ -781,13 +811,16 @@ export default function App() {
         <ImpoundLot key={company.company_id} api={impoundApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
         <ReceivablesPage key={company.company_id} api={paymentsApi} />
+      </div> : page === "company" && company && !driverMode ? <div className="content-area">
+        <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
-        <div className="page-toolbar"><div><p className="muted">{company.name} · {company.timezone}</p><p className="fine-print">Records are loaded from your authorized company workspace.</p></div>
-          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(value => !value)}>+ New tow call</button>}
+        <div className="page-toolbar">
+          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
+          <p className="fine-print">{company.name} · times in {company.timezone}</p>
         </div>
         {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
@@ -806,13 +839,14 @@ export default function App() {
             </article>;
           })}
         </section> : <>
-          {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
-            <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
+          {newCallOpen && <div className="modal-backdrop"><div id="new-call-dialog" tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby="new-call-title" onKeyDown={event => { if (event.key === "Escape") setNewCallOpen(false); }}><form className="new-call-form" onSubmit={createCall}>
+            <div className="section-title"><h2 id="new-call-title">New call</h2><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
               <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
               <PaperCallFields draft={paperCall} onChange={patch => setPaperCall(current => ({ ...current, ...patch }))} />
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
+              {needsTowAuthority(serviceType) && <label className="span-two">Who authorized this tow?<select value={towAuthority} onChange={event => setTowAuthority(event.target.value)} required><option value="">Select one</option>{TOW_AUTHORITIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
               {serviceType === "tow" && <>
                 <label>Vehicle class<select value={vehicleClass} onChange={event => setVehicleClass(event.target.value)}><option value="">Unknown</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
                 <label>Approximate vehicle weight (lbs)<input type="number" min="1" step="1" value={vehicleWeight} onChange={event => setVehicleWeight(event.target.value)} placeholder="If known" /></label>
@@ -822,8 +856,9 @@ export default function App() {
               <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
             </div>
             <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
-            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
-          </form>}
+            {error && <p className="error" role="alert">{error}</p>}
+            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
+          </form></div></div>}
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
@@ -877,11 +912,25 @@ export default function App() {
             <div className="kpi panel"><span>Trucks in service</span><strong>{trucks.filter(truck => truck.status === "in_service").length}</strong></div>
           </div>
           <div className="dispatch-grid">
-            <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
-              {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
-                <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
-                <div className="job-times"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString()}</time>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</div>
-              </article>)}</div>}
+            <section className="panel jobs-panel">
+              <div className="section-title"><h2>Calls</h2>
+                <div className="tab-row" role="tablist" aria-label="Which calls">
+                  {(["active", "completed", "all"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={callTab === tab} className={callTab === tab ? "tab active" : "tab"} onClick={() => setCallTab(tab)}>{CALL_TABS[tab]} <span className="tab-count">{jobs.filter(job => inCallTab(job, tab)).length}</span></button>)}
+                </div>
+              </div>
+              {!jobs.length ? <div className="empty-state"><p>No calls yet. Press New call to take the first one.</p></div>
+                : !visibleJobs.length ? <div className="empty-state"><p>No {CALL_TABS[callTab].toLowerCase()} calls.</p></div>
+                : <table className="data-table call-table">
+                  <thead><tr><th scope="col">Call</th><th scope="col">Status</th><th scope="col">Service</th><th scope="col">Pickup</th><th scope="col">Destination</th><th scope="col">Received</th></tr></thead>
+                  <tbody>{visibleJobs.map(job => <tr key={job.id} className={job.id === selectedJob?.id ? "selected" : undefined}>
+                    <td><button type="button" className="call-open" aria-label={`Open call ${job.number}`} onClick={() => openCall(job.id)}>#{job.number}</button>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</td>
+                    <td><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span></td>
+                    <td>{job.service_type.replaceAll("_", " ")}</td>
+                    <td className="no-caps">{job.pickup_address}</td>
+                    <td className="no-caps">{job.destination_address ?? <span className="muted">None</span>}</td>
+                    <td className="no-caps"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></td>
+                  </tr>)}</tbody>
+                </table>}
             </section>
             <LiveMap key={`${companyId}:map`} load={loadLiveLocations} />
           </div>
@@ -894,6 +943,7 @@ export default function App() {
       </div>}
       </>}
       <footer className="workspace-footer">Smarter Tow Management <span>Server-authorized · Tenant-scoped · Audit-aware</span></footer>
-    </main>
+      </main>
+    </div>
   </div>;
 }

@@ -2,6 +2,11 @@ import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, type LiveLocation } from "./api";
 
+/** A color from theme.css, so map pins follow the color scheme. */
+function themeColor(name: string, fallback: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
 // OpenStreetMap's public tiles: fine for light, attributed use. A busy production site should
 // set VITE_MAP_TILE_URL to a commercial tile provider (see docs/DEV_TESTING.md).
 const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
@@ -53,7 +58,7 @@ export function LiveMap({ load }: { load: () => Promise<LiveLocation[]> }) {
       const bounds: [number, number][] = [];
       for (const row of rows) {
         bounds.push([row.latitude, row.longitude]);
-        L.circleMarker([row.latitude, row.longitude], { radius: 9, color: "#42c4b5", fillOpacity: 0.85 })
+        L.circleMarker([row.latitude, row.longitude], { radius: 9, color: themeColor("--accent", "#42c4b5"), fillOpacity: 0.85 })
           .bindTooltip(`${row.display_name} · job #${row.job_number} (${row.job_status.replaceAll("_", " ")}) · ${ageLabel(row.received_at)}`)
           .addTo(layer.current!);
       }

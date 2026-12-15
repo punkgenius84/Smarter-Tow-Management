@@ -1,0 +1,30 @@
+/*
+ * The one place colors live. Every screen reads these names, so a new color scheme
+ * is a change to this file only. Names say what a color is for, not what it looks like:
+ *
+ *   surfaces   --bg (page), --topbar (main menu bar) with --on-topbar text, --chrome (side menu), --panel (cards), --raised, --field (inputs)
+ *   text       --text, --text-strong, --label (form labels), --muted, --quiet, --link
+ *   lines      --line, --line-strong, --focus, --focus-ring
+ *   actions    --primary (the one main action on a screen), --danger-fill (destructive only)
+ *   status     success / warning / danger, each with -text, -line, -bg (and -fill)
+ *
+ * Status must never be shown by color alone (docs/GUI_DESIGN.md): every status color
+ * sits next to a word.
+ */
+:root{
+  /* The owner's scheme (2026-12-15, from his shop photos): black base, safety-yellow accent
+   * and main action, brushed-silver secondary, charcoal surfaces, white text, and a yellow
+   * stripe under the black menu bar. Every text pair below meets WCAG AA (checked: body
+   * text 14.9:1, quiet text 5.1:1, black on yellow 11.6:1). */
+  --bg:#0e0e0f;--chrome:#17181a;--topbar:#0a0a0a;--panel:#1f2023;--raised:#2a2b2f;--field:#141517;--paper:#ffffff;
+  --text:#f5f5f4;--text-strong:#ffffff;--label:#e2e2e0;--muted:#b8bcc2;--quiet:#8c9096;--link:#f5c518;
+  --line:#3a3b40;--line-strong:#55575e;--focus:#f5c518;--focus-ring:#f5c51840;--shadow:#0008;
+  --nav-active:#2a2b2f;
+  --on-topbar:#ffffff;--topbar-muted:#c3c6cb;--topbar-active:#1f2023;--stripe:#f5c518;
+  --accent:#f5c518;--on-accent:#111111;--silver:#c3c6cb;
+  --primary:#f5c518;--primary-hover:#ffd43b;--on-primary:#111111;
+  --success:#22c55e;--success-text:#86efac;--success-line:#2f6b45;--success-bg:#12261a;--success-fill:#1f6f43;
+  /* Warnings are orange, not yellow, so they never look like the brand's main action color. */
+  --warning:#f97316;--warning-text:#fdba74;--warning-line:#9a5a1f;--warning-bg:#33200f;
+  --danger:#ef4444;--danger-text:#fca5a5;--danger-line:#7f3442;--danger-bg:#431d27;--danger-fill:#b3261e;--danger-fill-hover:#c9302a;
+}

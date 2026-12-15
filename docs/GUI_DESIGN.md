@@ -1,7 +1,8 @@
 # GUI Design Blueprint
 
 **Status:** Proposed product/UI direction; documentation only  
-**Owner direction:** Dark-first theme, intuitive workflows, ChatGPT to lead the initial GUI blueprint  
+**Owner direction:** Dark-first theme, intuitive workflows, ChatGPT to lead the initial GUI blueprint    
+**Owner update (2026-12-15):** follow Towbook's *organization* (main menu across the top, a side menu inside Settings, a plain page title with one clear main button), in our own words and look. Colors are the owner's scheme from his shop: black base, safety-yellow accent and main action, brushed-silver secondary, charcoal surfaces, white text, a yellow stripe under the menu bar. All colors live in `frontend/src/theme.css`; a test keeps them out of every other stylesheet. Warnings use orange so they never look like the yellow main action, and red stays for destructive actions only.
 **Implementation timing:** Design now; implement dispatch UI in Dispatch Milestone 2, step 6, after the API and core workflows are ready  
 **Related:** [Project context](PROJECT_CONTEXT.md), [Dispatch workflow](DISPATCH.md), [Architecture](ARCHITECTURE.md)
 
