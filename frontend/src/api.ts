@@ -205,6 +205,20 @@ export function inviteTokenFromHash(hash: string): string | null {
   return match ? match[1] : null;
 }
 
+export type NoticeEvent = {
+  id: string; kind: "mailed" | "delivered" | "returned" | "cancelled" | "note"; happened_on: string | null;
+  tracking_number: string | null; note: string | null; recorded_by: string; recorded_at: string;
+};
+export type NoticeRow = {
+  id: string; kind: "notice" | "letter"; method: string; subject: string; reference: string | null;
+  status: "prepared" | "mailed" | "delivered" | "returned" | "cancelled";
+  recipient: { party_id: string; role: string; name: string; address_line1: string; address_line2: string | null; city: string; state: string; postal_code: string };
+  mailed_on: string | null; tracking_number: string | null; prepared_by: string; prepared_at: string; events: NoticeEvent[];
+};
+export type JobNotices = { job_id: string; notices: NoticeRow[]; can_manage: boolean };
+export type NoticeInput = { party_id: string; kind: string; method: string; subject: string; reference: string | null; idempotency_key: string };
+export type NoticeEventInput = { kind: string; happened_on: string | null; tracking_number: string | null; note: string | null; idempotency_key: string };
+
 export type PaymentEntry = {
   id: string;
   kind: "payment" | "refund" | "void";
@@ -411,6 +425,11 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
   receivables: (companyId: string, asOf?: string) =>
     request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
+  jobNotices: (companyId: string, jobId: string) => request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`),
+  prepareNotice: (companyId: string, csrf: string, jobId: string, body: NoticeInput) =>
+    request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`, { method: "POST", body, csrf }),
+  recordNoticeEvent: (companyId: string, csrf: string, noticeId: string, body: NoticeEventInput) =>
+    request<JobNotices>(`/companies/${companyId}/notices/${noticeId}/events`, { method: "POST", body, csrf }),
   jobParties: (companyId: string, jobId: string) => request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`),
   addParty: (companyId: string, csrf: string, jobId: string, body: PartyInput) =>
     request<JobParty[]>(`/companies/${companyId}/jobs/${jobId}/parties`, { method: "POST", body, csrf }),

@@ -97,6 +97,8 @@ Explain location collection to drivers and request permissions appropriately. Co
 
 ## 10. Release gates
 
+Status of each gate, with evidence: [SECURITY_REVIEW_2026-12.md](SECURITY_REVIEW_2026-12.md).
+
 Before production:
 - Threat model reviewed.
 - Tenant-isolation test suite passes.

@@ -459,3 +459,28 @@ def test_unexpected_error_during_verify_releases_reservation(db: Session, monkey
     ).all()
     assert all(p == 0 for p in leftover)
     app.dependency_overrides.clear()
+
+
+def test_failed_login_leaves_an_alertable_access_line_without_the_email(db: Session) -> None:
+    """Alert rules key on stm.access lines (docs/SECURITY_REVIEW_2026-12.md §6): a failed
+    sign-in shows as status 401 on the login path and never carries the address typed."""
+    import io
+    import json
+
+    from app.observability import configure_logging
+
+    stream = io.StringIO()
+    configure_logging("INFO", stream=stream)
+    try:
+        response = login(client_for(db), "nobody.here@example.com", "wrong password entirely")
+    finally:
+        configure_logging()
+    assert response.status_code == 401
+    lines = [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+    access = [
+        line
+        for line in lines
+        if line["logger"] == "stm.access" and line["path"] == "/api/v1/auth/login"
+    ]
+    assert access and access[-1]["status"] == 401 and access[-1]["method"] == "POST"
+    assert "nobody.here" not in stream.getvalue()

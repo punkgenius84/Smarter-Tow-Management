@@ -9,6 +9,7 @@ from app.api.routes_fleet import router as fleet_router
 from app.api.routes_fleet_upkeep import router as fleet_upkeep_router
 from app.api.routes_impound import router as impound_router
 from app.api.routes_jobs import router as jobs_router
+from app.api.routes_notices import router as notices_router
 from app.api.routes_payments import router as payments_router
 from app.api.routes_pricing import router as pricing_router
 from app.api.routes_team import public_router as invites_router
@@ -24,6 +25,7 @@ from app.notifications import NoticeSender
 from app.observability import configure_logging, install_request_context
 from app.password_reset import router as password_reset_router
 from app.readiness import router as operations_router
+from app.security_headers import install_security_headers
 
 configure_logging()
 
@@ -66,9 +68,13 @@ app.include_router(fleet_router)
 app.include_router(fleet_upkeep_router)
 app.include_router(impound_router)
 app.include_router(payments_router)
+app.include_router(notices_router)
 app.include_router(attachments_router)
 app.include_router(pricing_router)
 app.include_router(team_router)
 app.include_router(invites_router)
 install_error_handlers(app)
 install_request_context(app)
+# Installed last, so it is the outermost layer and also covers the 500 and 503 bodies that
+# the request-context middleware writes.
+install_security_headers(app)
