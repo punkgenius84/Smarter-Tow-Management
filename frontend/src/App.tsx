@@ -225,6 +225,7 @@ export default function App() {
   const loadApprovers = useCallback(() => api.approvers(companyId), [companyId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
   const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
+  const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
 
   function actionKey(action: string): string {
@@ -257,6 +258,16 @@ export default function App() {
       }
     }
   }, []);
+  const openFromHistory = useCallback(async (jobId: string) => {
+    if (!jobs.some(row => row.id === jobId)) {
+      try {
+        const found = await api.job(companyId, jobId);
+        setJobs(current => [found, ...current.filter(row => row.id !== jobId)]);
+      } catch (err) { reportError(err); return; }
+    }
+    setPage("dispatch");
+    openCall(jobId);
+  }, [jobs, companyId, reportError]);
   const editCallApi: EditCallApi = useMemo(() => ({
     vehicle: jobId => api.jobVehicle(companyId, jobId),
     saveDetails: (job, changes, reason) => api.updateJob(companyId, csrf, job.id, job.version, changes, reason),
@@ -868,7 +879,7 @@ export default function App() {
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
-        <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} />
+        <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">

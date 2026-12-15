@@ -58,6 +58,30 @@ class CustomerOut(Out):
     created_at: datetime
 
 
+class CustomerHistoryRow(Out):
+    job_id: UUID
+    job_number: int
+    received_at: datetime
+    service_type: str
+    status: str
+    tow_authority: str | None
+    pickup_address: str
+    roles: list[str]
+    invoiced_on: date | None
+    total_minor: int | None
+    paid_minor: int | None
+    balance_minor: int | None
+    payment_status: str | None
+
+
+class CustomerHistoryOut(Out):
+    customer_id: UUID
+    display_name: str
+    shows_money: bool
+    owed_minor: int | None
+    jobs: list[CustomerHistoryRow]
+
+
 # ------------------------------------------------------------------ jobs
 
 

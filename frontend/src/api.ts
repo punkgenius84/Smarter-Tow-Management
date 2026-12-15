@@ -56,6 +56,12 @@ export type JobVehicle = {
   color: string | null; plate: string | null; plate_state: string | null; drivable: boolean | null; keys_present: boolean | null;
   condition_notes: string | null; vehicle_class: string | null; weight_lbs: number | null; low_clearance: boolean | null;
 };
+export type CustomerHistoryRow = {
+  job_id: string; job_number: number; received_at: string; service_type: string; status: string;
+  tow_authority: string | null; pickup_address: string; roles: string[]; invoiced_on: string | null;
+  total_minor: number | null; paid_minor: number | null; balance_minor: number | null; payment_status: string | null;
+};
+export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[] };
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
@@ -303,6 +309,7 @@ export const api = {
     customer_type: string; display_name: string;
     contacts: { kind: "phone" | "email"; value: string; label?: string; sms_consent?: boolean }[];
   }, idempotencyKey: string) => request<Customer>(`/companies/${companyId}/customers`, { method: "POST", body: { ...body, idempotency_key: idempotencyKey }, csrf }),
+  customerHistory: (companyId: string, customerId: string) => request<CustomerHistory>(`/companies/${companyId}/customers/${customerId}/history`),
   contacts: (companyId: string, customerId: string) => request<Contact[]>(`/companies/${companyId}/customers/${customerId}/contacts`),
   history: (companyId: string, jobId: string) => request<JobEvent[]>(`/companies/${companyId}/jobs/${jobId}/history`),
   addNote: (companyId: string, csrf: string, jobId: string, note: string, idempotencyKey: string) =>
