@@ -226,6 +226,98 @@ def create_driver_profile(
     return driver
 
 
+_DRIVER_EDITABLE = (
+    "license_class",
+    "license_expires_on",
+    "can_operate_light",
+    "can_operate_medium",
+    "can_operate_heavy",
+)
+
+
+def update_driver_profile(
+    db: Session,
+    actor: TenantContext,
+    *,
+    driver_id: UUID,
+    changes: dict[str, object],
+    reason: str,
+) -> Driver:
+    """Correct a driver profile's license and truck-class qualifications.
+
+    Only the fields in ``_DRIVER_EDITABLE``. A reason is required and the old and new
+    values go in the audit trail. A driver on an active job keeps the qualification for
+    that job's truck: remove it only after the job ends or the truck is changed. The
+    driver's name comes from their account and active/inactive from their company
+    membership (Team page), so neither is edited here.
+    """
+    require_permission(db, actor, FLEET_MANAGE)
+    cleaned = (reason or "").strip()
+    if not cleaned:
+        raise FleetError("A reason is required to change a driver profile.")
+    if len(cleaned) > 500:
+        raise FleetError("The reason can be at most 500 characters.")
+    unknown = sorted(set(changes) - set(_DRIVER_EDITABLE))
+    if unknown:
+        raise FleetError(f"These driver fields can't be edited here: {', '.join(unknown)}.")
+    driver = db.scalar(
+        scope_to_company(
+            select(Driver).where(Driver.id == driver_id).with_for_update(), Driver, actor
+        )
+    )
+    if driver is None:
+        raise FleetNotFound("Driver not found in this company.")
+    wanted: dict[str, object] = {}
+    for field, value in changes.items():
+        if field == "license_class":
+            value = _enum(value, LicenseClass, "license class") if value else None
+        elif field == "license_expires_on":
+            if value is not None and not isinstance(value, date):
+                raise FleetError("license_expires_on must be a date.")
+        elif not isinstance(value, bool):
+            raise FleetError(f"{field} must be true or false.")
+        wanted[field] = value
+    if not any(
+        wanted.get(f"can_operate_{c}", getattr(driver, f"can_operate_{c}"))
+        for c in ("light", "medium", "heavy")
+    ):
+        raise FleetError("A driver must be able to operate at least one truck class.")
+    active = db.scalar(
+        select(JobAssignment).where(
+            JobAssignment.company_id == actor.company_id,
+            JobAssignment.driver_id == driver.id,
+            JobAssignment.state == AssignmentState.ACTIVE.value,
+        )
+    )
+    if active is not None and active.truck_id is not None:
+        truck = db.scalar(
+            select(Truck).where(
+                Truck.company_id == actor.company_id, Truck.id == active.truck_id
+            )
+        )
+        if truck is not None and wanted.get(f"can_operate_{truck.truck_class}") is False:
+            raise FleetError(
+                f"This driver is on an active job with {truck.truck_class}-duty truck "
+                f"{truck.unit_number}. Change the truck or finish the job first."
+            )
+    diff = {
+        field: {"old": _plain(getattr(driver, field)), "new": _plain(value)}
+        for field, value in wanted.items()
+        if getattr(driver, field) != value
+    }
+    if not diff:
+        return driver
+    for field, value in wanted.items():
+        setattr(driver, field, value)
+    _audit(db, actor, "fleet.driver_updated", "driver", driver.id, changes=diff, reason=cleaned)
+    db.flush()
+    return driver
+
+
+def _plain(value: object) -> object:
+    return value.isoformat() if isinstance(value, date) else value
+
+
 def _company_driver(db: Session, actor: TenantContext, driver_id: UUID) -> Driver:
     driver = db.scalar(
         scope_to_company(select(Driver).where(Driver.id == driver_id), Driver, actor)

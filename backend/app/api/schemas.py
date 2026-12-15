@@ -209,6 +209,15 @@ class DriverIn(In):
     can_operate_heavy: bool = False
 
 
+class DriverUpdateIn(In):
+    license_class: str | None = None
+    license_expires_on: date | None = None
+    can_operate_light: bool | None = None
+    can_operate_medium: bool | None = None
+    can_operate_heavy: bool | None = None
+    reason: str = Field(max_length=500)
+
+
 class MemberOut(Out):
     membership_id: UUID
     user_id: UUID

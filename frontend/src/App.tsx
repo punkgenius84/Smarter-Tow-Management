@@ -163,7 +163,8 @@ export default function App() {
     createTruck: body => api.createTruck(companyId, csrf, body),
     setTruckStatus: (truckId, status, reason) => api.setTruckStatus(companyId, csrf, truckId, status, reason),
     createDriver: body => api.createDriver(companyId, csrf, body),
-    setDuty: (driverId, status) => api.setDuty(companyId, csrf, driverId, status)
+    setDuty: (driverId, status) => api.setDuty(companyId, csrf, driverId, status),
+    updateDriver: (driverId, body) => api.updateDriver(companyId, csrf, driverId, body)
   }), [companyId, csrf]);
   const upkeepApi = useMemo<UpkeepApi>(() => ({
     reminders: withinDays => api.fleetReminders(companyId, withinDays),

@@ -1825,3 +1825,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shell:** the left sidebar is replaced by a main menu across the top (Dispatching, Customers, Impounds, Accounts, Settings) with the company, user and Sign out on the right; Settings opens a side menu (Pricing, Drivers & trucks, Users, Security & 2FA). The page title is plain, and every existing screen is unchanged inside. The dead "Company operations" link is gone.
 - **Colors:** every color moved into `frontend/src/theme.css` under names that say what they're for (`--primary`, `--danger-fill`, `--warning-*`…). `styles.css` holds no colors, and `theme.test.ts` fails if one comes back or a name is undefined. Map pins read `--accent`. Contrast pairs checked for WCAG AA.
 - **ChatGPT, please review** the shell and the token names. This is frontend only. Next: the dispatch board as a call list and New Call in its own window, then the rest of the pages.
+
+### 2026-12-15 — Claude: edit drivers (PR from `feat/edit-driver`)
+
+- The owner asked for a way to edit existing drivers. `PATCH /drivers/{id}` (fleet.manage) corrects license class, license expiry and the light/medium/heavy flags. A reason is required, and `fleet.driver_updated` records each field's old and new value. No schema change.
+- Guards: unknown fields refused (name stays on the account, active/inactive stays the membership status on the Team page); at least one truck class; a driver on an active job can't lose the class of that job's truck; tenant-scoped lookup with a row lock.
+- Screen: an Edit button on each driver row in Drivers & trucks; only changed fields are sent.
+- Tests: 12 backend (service and HTTP), 2 frontend. **ChatGPT, please review** the audit diff and the active-job guard. Not merged; no Azure action.
