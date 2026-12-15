@@ -1,3 +1,4 @@
+import { CALL_TABS, type CallTab, inCallTab } from "./callTabs";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
@@ -82,6 +83,7 @@ export default function App() {
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
   const [newCallOpen, setNewCallOpen] = useState(false);
+  const [callTab, setCallTab] = useState<CallTab>("active");
   const [serviceType, setServiceType] = useState("");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
@@ -110,6 +112,9 @@ export default function App() {
   // Driver mode is forced when the user can't see the company's job list (a driver-only
   // account); otherwise it's the optional "My driver jobs" page for users with a profile.
   const forcedDriverMode = driverMode && page !== "driver";
+  const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
+  useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
@@ -787,8 +792,9 @@ export default function App() {
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
-        <div className="page-toolbar"><div><p className="muted">{company.name} · {company.timezone}</p><p className="fine-print">Records are loaded from your authorized company workspace.</p></div>
-          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(value => !value)}>+ New tow call</button>}
+        <div className="page-toolbar">
+          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
+          <p className="fine-print">{company.name} · times in {company.timezone}</p>
         </div>
         {error && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
         {driverMode ? <section className="driver-jobs">
@@ -807,8 +813,8 @@ export default function App() {
             </article>;
           })}
         </section> : <>
-          {newCallOpen && <form className="panel new-call-form" onSubmit={createCall}>
-            <div className="section-title"><div><p className="eyebrow">CALL INTAKE</p><h2>New tow call</h2></div><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
+          {newCallOpen && <div className="modal-backdrop"><div id="new-call-dialog" tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby="new-call-title" onKeyDown={event => { if (event.key === "Escape") setNewCallOpen(false); }}><form className="new-call-form" onSubmit={createCall}>
+            <div className="section-title"><h2 id="new-call-title">New call</h2><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
             <div className="form-grid">
               <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
               <PaperCallFields draft={paperCall} onChange={patch => setPaperCall(current => ({ ...current, ...patch }))} />
@@ -823,8 +829,9 @@ export default function App() {
               <label className="span-two">Pickup instructions<textarea value={pickupNotes} onChange={event => setPickupNotes(event.target.value)} rows={2} /></label>
             </div>
             <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
+            {error && <p className="error" role="alert">{error}</p>}
             <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
-          </form>}
+          </form></div></div>}
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
@@ -877,11 +884,25 @@ export default function App() {
             <div className="kpi panel"><span>Trucks in service</span><strong>{trucks.filter(truck => truck.status === "in_service").length}</strong></div>
           </div>
           <div className="dispatch-grid">
-            <section className="panel jobs-panel"><div className="section-title"><div><p className="eyebrow">WORK QUEUE</p><h2>Jobs</h2></div><span className="count-pill">{jobs.length} records</span></div>
-              {!jobs.length ? <div className="empty-state"><p>No jobs yet. Create the first tow call to begin.</p></div> : <div className="job-list">{jobs.map(job => <article className="job-row" key={job.id}>
-                <div><span className="job-number">#{job.number}</span><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span><h3>{job.service_type.replaceAll("_", " ")}</h3><p>{job.pickup_address}</p>{job.destination_address && <small>To: {job.destination_address}</small>}<button className="text-button" onClick={() => { setSelectedJobId(job.id); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); }}>Open job actions</button></div>
-                <div className="job-times"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString()}</time>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</div>
-              </article>)}</div>}
+            <section className="panel jobs-panel">
+              <div className="section-title"><h2>Calls</h2>
+                <div className="tab-row" role="tablist" aria-label="Which calls">
+                  {(["active", "completed", "all"] as const).map(tab => <button key={tab} type="button" role="tab" aria-selected={callTab === tab} className={callTab === tab ? "tab active" : "tab"} onClick={() => setCallTab(tab)}>{CALL_TABS[tab]} <span className="tab-count">{jobs.filter(job => inCallTab(job, tab)).length}</span></button>)}
+                </div>
+              </div>
+              {!jobs.length ? <div className="empty-state"><p>No calls yet. Press New call to take the first one.</p></div>
+                : !visibleJobs.length ? <div className="empty-state"><p>No {CALL_TABS[callTab].toLowerCase()} calls.</p></div>
+                : <table className="data-table call-table">
+                  <thead><tr><th scope="col">Call</th><th scope="col">Status</th><th scope="col">Service</th><th scope="col">Pickup</th><th scope="col">Destination</th><th scope="col">Received</th></tr></thead>
+                  <tbody>{visibleJobs.map(job => <tr key={job.id} className={job.id === selectedJob?.id ? "selected" : undefined}>
+                    <td><button type="button" className="call-open" aria-label={`Open call ${job.number}`} onClick={() => openCall(job.id)}>#{job.number}</button>{paperBadge(job) && <span className="paper-badge" title={`Entered from the paper run sheet at ${new Date(job.created_at).toLocaleString()}`}>{paperBadge(job)}</span>}</td>
+                    <td><span className={`status-chip status-${job.status}`}>{job.status.replaceAll("_", " ")}</span></td>
+                    <td>{job.service_type.replaceAll("_", " ")}</td>
+                    <td className="no-caps">{job.pickup_address}</td>
+                    <td className="no-caps">{job.destination_address ?? <span className="muted">None</span>}</td>
+                    <td className="no-caps"><time dateTime={job.received_at ?? job.created_at} title="When the call was received">{new Date(job.received_at ?? job.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></td>
+                  </tr>)}</tbody>
+                </table>}
             </section>
             <LiveMap key={`${companyId}:map`} load={loadLiveLocations} />
           </div>

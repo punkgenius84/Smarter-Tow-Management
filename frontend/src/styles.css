@@ -59,3 +59,15 @@
 .workspace-footer{margin-top:auto}
 @media(max-width:900px){.workspace.with-side-menu{display:block}.side-menu{flex-direction:row;overflow-x:auto;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line)}.side-link{white-space:nowrap}.side-link.active{box-shadow:inset 0 -3px 0 var(--primary)}}
 @media(max-width:720px){.app-topbar{flex-wrap:wrap;gap:8px 12px;padding:8px 12px}.top-nav{order:3;flex-basis:100%}.topbar-actions{margin-left:auto}.page-heading{padding:16px 14px 0}.page-heading h1{font-size:20px}.app-topbar .user-pill{display:none}}
+
+/* Dispatching: call list with tabs, New call in its own window. */
+.page-toolbar{justify-content:flex-start}.page-toolbar .fine-print{margin:0 0 0 auto}
+.tab-row{display:flex;gap:4px;flex-wrap:wrap}.tab{border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);padding:7px 12px;font-size:13px;font-weight:650}
+.tab.active{background:var(--raised);color:var(--text-strong);border-color:var(--accent)}.tab-count{display:inline-block;min-width:20px;margin-left:4px;padding:1px 6px;border-radius:999px;background:var(--field);color:var(--muted);font-size:11px}
+.call-table tbody tr:hover{background:var(--raised)}.call-table tbody tr.selected{background:var(--nav-active);box-shadow:inset 3px 0 0 var(--accent)}
+.call-open{border:0;background:transparent;color:var(--link);font-weight:800;font-size:14px;padding:4px 0;margin-right:8px}.call-open:hover{text-decoration:underline}
+.call-open:focus-visible,.tab:focus-visible,.modal:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.modal-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:start center;padding:48px 16px;overflow-y:auto;background:var(--shadow)}
+.modal{width:min(100%,820px);padding:22px 24px;border:1px solid var(--line);border-top:3px solid var(--stripe);border-radius:12px;background:var(--panel);box-shadow:0 24px 80px var(--shadow)}
+.modal .new-call-form{margin:0}.modal h2{margin:0;font-size:20px}
+@media(max-width:720px){.modal-backdrop{padding:0}.modal{min-height:100vh;border-radius:0}.call-table th:nth-child(5),.call-table td:nth-child(5){display:none}}
