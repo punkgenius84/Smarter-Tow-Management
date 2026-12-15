@@ -90,3 +90,40 @@
 .legend-driver { background: var(--accent); }
 .legend-pickup { background: var(--warning); }
 .legend-destination { background: var(--silver); }
+
+/* Printed documents (issue #69): dark ink on paper, letter size, nothing told by color alone. */
+.print-backdrop { position: fixed; inset: 0; z-index: 60; overflow: auto; background: var(--bg); padding: 20px; }
+.print-toolbar { display: flex; gap: 10px; justify-content: center; margin-bottom: 16px; }
+.print-sheet { max-width: 8.5in; margin: 0 auto; padding: 0.6in; background: var(--print-paper); color: var(--print-ink); font-size: 12pt; line-height: 1.45; }
+.print-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; padding-bottom: 12px; margin-bottom: 18px; border-bottom: 2px solid var(--print-ink); }
+.print-identity { display: flex; gap: 14px; align-items: flex-start; }
+.print-logo { max-height: 72px; max-width: 2.4in; object-fit: contain; }
+.print-company { margin: 0; font-size: 18pt; font-weight: 800; }
+.print-address, .print-contact { margin: 2px 0 0; font-size: 10pt; }
+.print-title { margin: 0; font-size: 20pt; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+.print-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; margin: 0 0 18px; }
+.print-facts div { break-inside: avoid; }
+.print-facts dt { font-size: 9pt; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.print-facts dd { margin: 0; text-transform: none; }
+.print-lines { width: 100%; border-collapse: collapse; }
+.print-lines th, .print-lines td { padding: 6px 4px; border-bottom: 1px solid var(--print-ink); text-align: left; text-transform: capitalize; }
+.print-lines td:last-child, .print-lines th:last-child { text-align: right; }
+.print-lines tfoot th, .print-lines tfoot td { border-top: 2px solid var(--print-ink); border-bottom: 0; font-size: 13pt; }
+.print-lines tr { break-inside: avoid; }
+.print-note { margin-top: 16px; font-size: 10pt; }
+.branding-settings { margin-top: 16px; }
+.logo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.logo-preview { max-height: 64px; max-width: 240px; object-fit: contain; background: var(--print-paper); padding: 6px; border-radius: 8px; }
+.file-button { position: relative; overflow: hidden; display: inline-block; }
+.file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.branding-preview { margin-top: 14px; padding: 14px; border-radius: 9px; background: var(--print-paper); color: var(--print-ink); }
+.branding-preview .fine-print { color: var(--print-ink); margin: 0 0 8px; }
+
+@page { size: letter; margin: 0.5in; }
+@media print {
+  body.printing-sheet * { visibility: hidden; }
+  body.printing-sheet .print-sheet, body.printing-sheet .print-sheet * { visibility: visible; }
+  body.printing-sheet .print-backdrop { position: absolute; inset: 0; padding: 0; background: none; overflow: visible; }
+  body.printing-sheet .print-sheet { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; }
+  .no-print { display: none !important; }
+}

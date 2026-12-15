@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, isTowingService, type Approver, type InvoiceRequest, type Job, type PricingDocument } from "./api";
+import { ApiError, isTowingService, type Approver, type Branding, type InvoiceRequest, type Job, type PricingDocument } from "./api";
+import { PrintSheet } from "./PrintDocument";
 import { formatMoney } from "./money";
 
 const DOCUMENT_LABELS: Record<string, string> = {
@@ -56,14 +57,45 @@ function issueMessage(err: unknown, discounted: boolean): { text: string; stale:
  * the active company and job; the caller remounts this with `key={job.id}`. Rendering the button
  * says nothing about permission: the server decides, and a 403 is shown as such.
  */
-export function InvoicePanel({ job, load, issue, onJobStale, loadApprovers }: {
+/** One estimate, quote or invoice laid out for paper: the company's header, the job, the lines and the total. */
+export function PrintedPricingDocument({ doc, job, branding, customerName, onClose }: {
+  doc: PricingDocument; job: Job; branding: Branding; customerName?: string | null; onClose: () => void;
+}) {
+  const title = documentLabel(doc.document_type);
+  const adjustments = doc.payload?.totals?.adjustments_minor;
+  return <PrintSheet branding={branding} title={title} onClose={onClose}>
+    <dl className="print-facts">
+      <div><dt>{title} date</dt><dd>{new Date(doc.created_at).toLocaleDateString()}</dd></div>
+      <div><dt>Job</dt><dd>#{job.number}</dd></div>
+      {customerName && <div><dt>Customer</dt><dd>{customerName}</dd></div>}
+      <div><dt>Service</dt><dd>{job.service_type.replaceAll("_", " ")}</dd></div>
+      <div><dt>Pickup</dt><dd>{job.pickup_address}</dd></div>
+      {job.destination_address && <div><dt>Destination</dt><dd>{job.destination_address}</dd></div>}
+    </dl>
+    <table className="print-lines">
+      <thead><tr><th scope="col">Item</th><th scope="col">Amount</th></tr></thead>
+      <tbody>
+        {(doc.payload?.lines ?? []).map((line, index) => <tr key={`${line.code}-${index}`}><td>{line.code.replaceAll("_", " ")}</td><td>{formatMoney(line.amount_minor, doc.currency)}</td></tr>)}
+        {typeof adjustments === "number" && adjustments !== 0 && <tr><td>Adjustments</td><td>{formatMoney(adjustments, doc.currency)}</td></tr>}
+      </tbody>
+      <tfoot><tr><th scope="row">Total</th><td><strong>{formatMoney(doc.total_minor, doc.currency)}</strong></td></tr></tfoot>
+    </table>
+    {doc.document_type === "estimate_sent" && <p className="print-note">This is an estimate. The final bill is based on the work done.</p>}
+  </PrintSheet>;
+}
+
+export function InvoicePanel({ job, load, issue, onJobStale, loadApprovers, branding = null, customerName = null }: {
   job: Job;
   load: () => Promise<PricingDocument[]>;
   issue: (body: InvoiceRequest) => Promise<PricingDocument>;
   onJobStale: () => Promise<void> | void;
   /** Managers and owners who can approve a discount. Without it, no discount is offered. */
   loadApprovers?: () => Promise<Approver[]>;
+  /** The company's document branding; without it, no Print button is offered. */
+  branding?: Branding | null;
+  customerName?: string | null;
 }) {
+  const [printing, setPrinting] = useState<PricingDocument | null>(null);
   const [documents, setDocuments] = useState<PricingDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailure, setLoadFailure] = useState("");
@@ -161,6 +193,7 @@ export function InvoicePanel({ job, load, issue, onJobStale, loadApprovers }: {
 
   return <div className="workflow-step invoice-panel">
     <h3>Pricing & invoice</h3>
+    {printing && branding && <PrintedPricingDocument doc={printing} job={job} branding={branding} customerName={customerName} onClose={() => setPrinting(null)} />}
     {loading ? <p className="muted" role="status">Loading pricing history…</p>
       : loadFailure ? <div><p className="error" role="alert">{loadFailure}</p><button type="button" className="secondary" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
       : !documents.length ? <p className="muted">No estimates, quotes or invoices for this job yet.</p>
@@ -175,6 +208,7 @@ export function InvoicePanel({ job, load, issue, onJobStale, loadApprovers }: {
             {(doc.payload?.lines ?? []).map((line, index) => <li key={`${line.code}-${index}`}><span>{line.code.replaceAll("_", " ")}</span><span>{formatMoney(line.amount_minor, doc.currency)}</span></li>)}
             {typeof doc.payload?.totals?.adjustments_minor === "number" && doc.payload.totals.adjustments_minor !== 0 && <li><span>Adjustments</span><span>{formatMoney(doc.payload.totals.adjustments_minor, doc.currency)}</span></li>}
             {!doc.payload?.lines?.length && <li className="muted">No line detail in this record.</li>}
+            {branding && <li><button type="button" className="secondary" onClick={() => setPrinting(doc)}>Print {documentLabel(doc.document_type).toLowerCase()}</button></li>}
           </ul>}
         </li>)}
       </ol>}

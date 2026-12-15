@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
-import { ApiError, type Company } from "./api";
+import { ApiError, logoUrl, type Branding, type Company } from "./api";
 import { brandParts } from "./brand";
+import { displayPhone, DocumentHeader } from "./PrintDocument";
 
 /** The company's name, shown in the top left of every screen. Owners can change it. */
 export function CompanyProfile({ company, rename }: { company: Company; rename: (name: string) => Promise<string> }) {
@@ -34,5 +35,88 @@ export function CompanyProfile({ company, rename }: { company: Company; rename: 
       {notice && <p className="success-note span-two" role="status">{notice}</p>}
       <button className="primary" disabled={busy || name.trim() === company.name}>{busy ? "Saving…" : "Save name"}</button>
     </form>
+  </section>;
+}
+
+export type BrandingApi = {
+  update: (changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) => Promise<Branding>;
+  setLogo: (contentType: string, dataBase64: string) => Promise<Branding>;
+  removeLogo: () => Promise<Branding>;
+};
+
+const LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+
+function readBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+    reader.onerror = () => reject(new Error("The file couldn't be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+const failure = (err: unknown, what: string) =>
+  err instanceof ApiError && err.status === 403 ? `Only the owner can change the ${what}.` : err instanceof Error ? err.message : `The ${what} couldn't be saved.`;
+
+/** What prints at the top of the company's estimates, quotes and invoices (issue #69). */
+export function BrandingSettings({ branding, api, onChange }: { branding: Branding; api: BrandingApi; onChange: (next: Branding) => void }) {
+  const [draft, setDraft] = useState({ phone: displayPhone(branding.phone), email: branding.email ?? "", address: branding.address ?? "", website: branding.website ?? "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const original = { phone: displayPhone(branding.phone), email: branding.email ?? "", address: branding.address ?? "", website: branding.website ?? "" };
+  const changed = (Object.keys(draft) as (keyof typeof draft)[]).filter(field => draft[field].trim() !== original[field].trim());
+  const logo = logoUrl(branding);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!changed.length) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const next = await api.update(Object.fromEntries(changed.map(field => [field, draft[field].trim() || null])));
+      onChange(next);
+      setDraft({ phone: displayPhone(next.phone), email: next.email ?? "", address: next.address ?? "", website: next.website ?? "" });
+      setNotice("Saved. New estimates, quotes and invoices print with these details.");
+    } catch (err) { setError(failure(err, "printed details")); }
+    finally { setBusy(false); }
+  }
+
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setError(""); setNotice("");
+    if (!LOGO_TYPES.has(file.type)) { setError("Pick a PNG, JPEG or WebP image."); return; }
+    if (file.size > LOGO_MAX_BYTES) { setError("The logo must be at most 2 MB."); return; }
+    setBusy(true);
+    try { onChange(await api.setLogo(file.type, await readBase64(file))); setNotice("Logo saved."); }
+    catch (err) { setError(failure(err, "logo")); }
+    finally { setBusy(false); }
+  }
+
+  async function remove() {
+    setBusy(true); setError(""); setNotice("");
+    try { onChange(await api.removeLogo()); setNotice("Logo removed. Documents print the company name instead."); }
+    catch (err) { setError(failure(err, "logo")); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel branding-settings">
+    <div className="section-title"><div><p className="eyebrow">COMPANY</p><h2>Printed documents</h2>
+      <p className="muted">These print at the top of your estimates, quotes and invoices. Leave a line empty to leave it off.</p></div></div>
+    <div className="logo-row">
+      {logo ? <img className="logo-preview" src={logo} alt="Current logo" /> : <p className="muted">No logo yet, so documents show the company name.</p>}
+      <label className="secondary file-button">{logo ? "Replace logo" : "Upload logo"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }} /></label>
+      {logo && <button type="button" className="quiet-button" disabled={busy} onClick={remove}>Remove logo</button>}
+    </div>
+    <form className="form-grid" onSubmit={save} aria-label="Printed documents">
+      <label>Phone<input value={draft.phone} maxLength={40} onChange={event => setDraft({ ...draft, phone: event.target.value })} placeholder="(352) 555-0142" /></label>
+      <label>Email<input type="email" value={draft.email} maxLength={254} onChange={event => setDraft({ ...draft, email: event.target.value })} /></label>
+      <label className="span-two">Address<textarea rows={2} value={draft.address} maxLength={300} onChange={event => setDraft({ ...draft, address: event.target.value })} /></label>
+      <label className="span-two">Website<input value={draft.website} maxLength={200} onChange={event => setDraft({ ...draft, website: event.target.value })} placeholder="example.com" /></label>
+      {error && <p className="error span-two" role="alert">{error}</p>}
+      {notice && <p className="success-note span-two" role="status">{notice}</p>}
+      <button className="primary" disabled={busy || !changed.length}>{busy ? "Saving…" : "Save printed details"}</button>
+    </form>
+    <div className="branding-preview"><p className="fine-print">Preview</p><DocumentHeader branding={branding} title="Invoice" /></div>
   </section>;
 }

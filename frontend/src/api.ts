@@ -54,6 +54,7 @@ export type Job = {
   received_at?: string; paper_ref?: string | null;
 };
 export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
+export type Branding = { company_id: string; name: string; phone: string | null; email: string | null; address: string | null; website: string | null; logo_sha256: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
   color: string | null; plate: string | null; plate_state: string | null; drivable: boolean | null; keys_present: boolean | null;
@@ -316,6 +317,12 @@ export const api = {
   },
   me: () => request<User>("/auth/me"),
   companies: () => request<Company[]>("/auth/companies"),
+  branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
+  updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
+    request<Branding>(`/companies/${companyId}/branding`, { method: "PATCH", body: { changes }, csrf }),
+  setLogo: (companyId: string, csrf: string, contentType: string, dataBase64: string) =>
+    request<Branding>(`/companies/${companyId}/branding/logo`, { method: "PUT", body: { content_type: contentType, data_base64: dataBase64 }, csrf }),
+  removeLogo: (companyId: string, csrf: string) => request<Branding>(`/companies/${companyId}/branding/logo`, { method: "DELETE", csrf }),
   renameCompany: (companyId: string, csrf: string, name: string) =>
     request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
@@ -532,3 +539,7 @@ export function nextDriverStatus(job: Job): string | null {
   if (job.status === "at_dest") return "completed";
   return null;
 }
+
+/** The company's logo image; the hash in the URL makes a new logo a new URL. */
+export const logoUrl = (branding: Pick<Branding, "company_id" | "logo_sha256">): string | null =>
+  branding.logo_sha256 ? `/api/v1/companies/${branding.company_id}/branding/logo?v=${branding.logo_sha256}` : null;

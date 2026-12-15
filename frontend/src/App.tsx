@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -27,7 +27,7 @@ import { DriverMeasurements } from "./DriverMeasurements";
 import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
-import { CompanyProfile } from "./CompanyProfile";
+import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
@@ -108,6 +108,7 @@ export default function App() {
   const [selectedJobId, setSelectedJobId] = useState("");
   const [loadedMiles, setLoadedMiles] = useState("");
   const [loadedMilesRoute, setLoadedMilesRoute] = useState("");
+  const [branding, setBranding] = useState<Branding | null>(null);
   const [deadheadMiles, setDeadheadMiles] = useState("");
   const [serviceDistanceMiles, setServiceDistanceMiles] = useState("");
   const [winchFeet, setWinchFeet] = useState("");
@@ -164,6 +165,14 @@ export default function App() {
     required: () => api.pinRequirements(companyId).then(result => result.email_code_required),
     send: () => api.sendPinCode(companyId, csrf).then(result => result.detail)
   }), [companyId, csrf]);
+  useEffect(() => {
+    // Each company's own branding; cleared first so another company's never shows.
+    setBranding(null);
+    if (!companyId) return;
+    let live = true;
+    api.branding(companyId).then(result => { if (live && result.company_id === companyId) setBranding(result); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [companyId]);
   const loadLiveLocations = useCallback(() => api.liveLocations(companyId), [companyId]);
   const reportLocation = useCallback((body: LocationReport) => api.reportLocation(companyId, csrf, body), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
@@ -744,8 +753,14 @@ export default function App() {
   const renameCompany = useCallback(async (name: string) => {
     const updated = await api.renameCompany(companyId, csrf, name);
     setCompanies(current => current.map(item => item.company_id === updated.company_id ? { ...item, name: updated.name } : item));
+    setBranding(current => current && current.company_id === updated.company_id ? { ...current, name: updated.name } : current);
     return updated.name;
   }, [companyId, csrf]);
+  const brandingApi = useMemo<BrandingApi>(() => ({
+    update: changes => api.updateBranding(companyId, csrf, changes),
+    setLogo: (contentType, data) => api.setLogo(companyId, csrf, contentType, data),
+    removeLogo: () => api.removeLogo(companyId, csrf)
+  }), [companyId, csrf]);
 
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
@@ -922,6 +937,7 @@ export default function App() {
         <ReceivablesPage key={company.company_id} api={paymentsApi} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
+        {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
       </div> : <>
@@ -1020,7 +1036,7 @@ export default function App() {
             <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
             <JobNoticesPanel key={`${companyId}:${selectedJob.id}:notices`} job={selectedJob} api={noticesApi} />
-            <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} />
+            <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} branding={branding && branding.company_id === companyId ? branding : null} customerName={selectedJobCustomer?.display_name ?? null} />
             <JobPaymentsPanel key={`${companyId}:${selectedJob.id}:${selectedJob.version}:payments`} job={selectedJob} api={paymentsApi} />
             <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
             <div className="workflow-step">

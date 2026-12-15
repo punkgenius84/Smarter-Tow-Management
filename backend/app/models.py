@@ -135,6 +135,14 @@ role_template_permissions = Table(
 
 class Company(Base):
     __tablename__ = "companies"
+    __table_args__ = (
+        CheckConstraint(
+            "logo_png IS NULL OR octet_length(logo_png) <= 524288", name="ck_companies_logo_size"
+        ),
+        CheckConstraint(
+            "(logo_png IS NULL) = (logo_sha256 IS NULL)", name="ck_companies_logo_pair"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     name: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -148,6 +156,13 @@ class Company(Base):
         Boolean, nullable=False, server_default=text("true")
     )
     created_at: Mapped[datetime] = _created_at()
+    # Printed-document branding (issue #69): the company's own contact lines and logo.
+    brand_phone: Mapped[str | None] = mapped_column(String(20))
+    brand_email: Mapped[str | None] = mapped_column(String(254))
+    brand_address: Mapped[str | None] = mapped_column(String(300))
+    brand_website: Mapped[str | None] = mapped_column(String(200))
+    logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    logo_sha256: Mapped[str | None] = mapped_column(String(64))
 
     memberships: Mapped[list[CompanyMembership]] = relationship(back_populates="company")
     roles: Mapped[list[Role]] = relationship(back_populates="company")

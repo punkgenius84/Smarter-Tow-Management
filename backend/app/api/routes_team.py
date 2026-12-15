@@ -13,11 +13,12 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 
 from app import auth, company_profile, invites, members
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import In, MemberOut, Out
+from app.errors import NotFound
 from app.rate_limits import hit, limit_key
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["company: team"])
@@ -83,6 +84,25 @@ class CompanyProfileOut(Out):
     company_id: UUID
     name: str
     timezone: str
+
+
+class BrandingIn(In):
+    changes: dict[str, str | None]
+
+
+class LogoIn(In):
+    content_type: str
+    data_base64: str
+
+
+class BrandingOut(Out):
+    company_id: UUID
+    name: str
+    phone: str | None
+    email: str | None
+    address: str | None
+    website: str | None
+    logo_sha256: str | None
 
 
 class MemberStatusIn(In):
@@ -195,6 +215,57 @@ def accept_invite(
     )
     db.commit()
     return {"email": accepted.email, "company_id": str(accepted.company_id)}
+
+
+@router.get("/branding", response_model=BrandingOut)
+def get_branding(actor: Reader, db: DB):
+    """The company's own name, contact lines and logo version, for printed documents."""
+    return company_profile.get_branding(db, actor)
+
+
+@router.patch("/branding", response_model=BrandingOut)
+def update_branding(body: BrandingIn, actor: Writer, db: DB):
+    company = company_profile.update_branding(db, actor, changes=body.changes)
+    out = company_profile.branding(company)
+    db.commit()
+    return out
+
+
+@router.put("/branding/logo", response_model=BrandingOut)
+def set_logo(body: LogoIn, actor: Writer, db: DB):
+    company = company_profile.set_logo(
+        db, actor, data_base64=body.data_base64, content_type=body.content_type
+    )
+    out = company_profile.branding(company)
+    db.commit()
+    return out
+
+
+@router.delete("/branding/logo", response_model=BrandingOut)
+def remove_logo(actor: Writer, db: DB):
+    company = company_profile.remove_logo(db, actor)
+    out = company_profile.branding(company)
+    db.commit()
+    return out
+
+
+@router.get("/branding/logo")
+def logo(actor: Reader, db: DB):
+    data = company_profile.logo_bytes(db, actor)
+    if data is None:
+        raise NotFound("No logo has been uploaded.")
+    return Response(
+        content=data,
+        media_type="image/png",  # always re-encoded as PNG by the service
+        headers={
+            # The URL carries the logo's hash, so a new logo is a new URL; private because
+            # it's behind the company's sign-in.
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
 
 
 @router.patch("/profile", response_model=CompanyProfileOut)
