@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, type CallImportPreview, type CallImportResult, type CallPlanRow, type ImportFile, type ImportMapping, type ImportPlanRow, type ImportPreview, type ImportRead, type ImportResult } from "./api";
 import { formatMoney } from "./money";
 
@@ -9,7 +9,12 @@ export type ImportSteps<P, R> = {
   run: (file: ImportFile, mapping: ImportMapping, fileSha256: string) => Promise<R>;
 };
 export type ImportApi = ImportSteps<ImportPreview, ImportResult>;
-export type CallImportApi = ImportSteps<CallImportPreview, CallImportResult>;
+/** Past calls also name the system the file came from, so call numbers from two systems never collide. */
+export type CallImportApi = {
+  read: (file: ImportFile) => Promise<ImportRead>;
+  preview: (file: ImportFile, mapping: ImportMapping, source: string) => Promise<CallImportPreview>;
+  run: (file: ImportFile, mapping: ImportMapping, fileSha256: string, source: string) => Promise<CallImportResult>;
+};
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const ACTION_LABEL = { create: "New", exists: "Already here", repeat: "Repeat in file", skip: "Skipped" } as const;
@@ -51,8 +56,10 @@ type Kind<Row, P extends PreviewBase<Row>, R extends ResultBase> = {
 
 function plural(count: number, [one, many]: [string, string]) { return `${count} ${count === 1 ? one : many}`; }
 
-function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api, kind, onImported }: {
+function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api, kind, onImported, options, optionsKey = "" }: {
   api: ImportSteps<P, R>; kind: Kind<Row, P, R>; onImported?: (result: R) => void;
+  /** Extra choices shown with the column mapping. A change to optionsKey drops the preview. */
+  options?: ReactNode; optionsKey?: string;
 }) {
   const [file, setFile] = useState<ImportFile | null>(null);
   const [info, setInfo] = useState<ImportRead | null>(null);
@@ -61,6 +68,8 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
   const [result, setResult] = useState<R | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => { setPreview(null); }, [optionsKey]);
 
   function reset() {
     setFile(null); setInfo(null); setMapping({}); setPreview(null); setResult(null); setError("");
@@ -127,6 +136,7 @@ function DataImport<Row, P extends PreviewBase<Row>, R extends ResultBase>({ api
           </select>
         </label>)}
       </div>
+      {options}
       {!ready && <p className="muted">{kind.notReady}</p>}
       <button type="button" className="secondary" disabled={busy || !ready} onClick={() => void check()}>Preview import</button>
     </>}
@@ -173,12 +183,22 @@ const CUSTOMER_LINK = { matched: "on file", new: "new customer", none: "no custo
  * show on the customer's page and never on the dispatch board or in this company's invoices.
  */
 export function CallImport({ api, onImported }: { api: CallImportApi; onImported?: (result: CallImportResult) => void }) {
-  return <DataImport<CallPlanRow, CallImportPreview, CallImportResult> api={api} onImported={onImported} kind={{
+  const [source, setSource] = useState("TowBook");
+  const system = source.trim();
+  const steps = useMemo<ImportSteps<CallImportPreview, CallImportResult>>(() => ({
+    read: api.read,
+    preview: (file, mapping) => api.preview(file, mapping, system),
+    run: (file, mapping, sha) => api.run(file, mapping, sha, system)
+  }), [api, system]);
+  const options = <label>Which system is this file from?
+    <input value={source} maxLength={40} onChange={event => setSource(event.target.value)} />
+  </label>;
+  return <DataImport<CallPlanRow, CallImportPreview, CallImportResult> api={steps} onImported={onImported} options={options} optionsKey={system} kind={{
     eyebrow: "IMPORT", title: "Import past calls", fileLabel: "Past calls file",
-    intro: "Bring past calls over from TowBook or another system. Export your calls or invoices as CSV or Excel (.xlsx), then pick it here. Each call is tied to a customer: one already on file, or a new one from the row. Past calls show on the customer's history and never on the dispatch board, and their amounts stay apart from your invoices here. Nothing is saved until you press Import.",
+    intro: "Bring past calls over from TowBook or another system. Call numbers are matched within the system you name, so two systems can both have a call 1001. Export your calls or invoices as CSV or Excel (.xlsx), then pick it here. Each call is tied to a customer: one already on file, or a new one from the row. Past calls show on the customer's history and never on the dispatch board, and their amounts stay apart from your invoices here. Nothing is saved until you press Import.",
     mappingHint: "Truck and driver are kept as written in the file.",
-    ready: m => m.call_date != null,
-    notReady: "Pick the column for the call date.",
+    ready: m => m.call_date != null && system !== "",
+    notReady: system ? "Pick the column for the call date." : "Name the system this file came from, like TowBook.",
     noun: ["call", "calls"],
     headers: ["Row", "Date", "Call", "Customer", "Service", "Vehicle", "Total", "Result"],
     rowKey: row => row.row,

@@ -255,8 +255,8 @@ export default function App() {
   }), [companyId, csrf]);
   const callImportApi = useMemo<CallImportApi>(() => ({
     read: file => api.callImportRead(companyId, csrf, file),
-    preview: (file, mapping) => api.callImportPreview(companyId, csrf, file, mapping),
-    run: (file, mapping, sha) => api.importCalls(companyId, csrf, file, mapping, sha)
+    preview: (file, mapping, source) => api.callImportPreview(companyId, csrf, file, mapping, source),
+    run: (file, mapping, sha, source) => api.importCalls(companyId, csrf, file, mapping, sha, source)
   }), [companyId, csrf]);
   const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);

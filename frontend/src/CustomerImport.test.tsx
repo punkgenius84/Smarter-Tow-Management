@@ -130,6 +130,7 @@ describe("CallImport", () => {
     act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
     for (let i = 0; i < 5; i++) await settle();
     expect(byLabel<HTMLSelectElement>(view, "Call date").value).toBe("1");
+    expect(byLabel<HTMLInputElement>(view, "Which system is this file from?").value).toBe("TowBook");
     click(button(view, "Preview import"));
     await settle();
     const text = view.textContent!;
@@ -137,9 +138,10 @@ describe("CallImport", () => {
     expect(text).toContain("Pat Lee (new customer)");
     expect(text).toContain("$185.00");
     expect(text).toContain("Skipped: The call date is missing.");
+    expect(api.preview).toHaveBeenCalledWith(expect.anything(), expect.anything(), "TowBook");
     click(button(view, "Import 1 new call"));
     await settle();
-    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "b".repeat(64));
+    expect(api.run).toHaveBeenCalledWith(expect.anything(), expect.anything(), "b".repeat(64), "TowBook");
     expect(view.textContent).toContain("Imported 1 new call. Added 1 new customer.");
     expect(onImported).toHaveBeenCalled();
   });
@@ -153,5 +155,27 @@ describe("CallImport", () => {
     for (let i = 0; i < 5; i++) await settle();
     expect(button(view, "Preview import").disabled).toBe(true);
     expect(view.textContent).toContain("Pick the column for the call date.");
+  });
+
+  it("needs the source system and drops the preview when it changes", async () => {
+    const api: CallImportApi = { read: vi.fn(async () => callRead), preview: vi.fn(async () => callPreview), run: vi.fn() };
+    const view = render(<CallImport api={api} />);
+    const input = byLabel<HTMLInputElement>(view, "Past calls file");
+    Object.defineProperty(input, "files", { value: [new File(["x"], "calls.csv")], configurable: true });
+    act(() => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    for (let i = 0; i < 5; i++) await settle();
+    click(button(view, "Preview import"));
+    await settle();
+    expect(view.textContent).toContain("Pat Lee (new customer)");
+    change(byLabel<HTMLInputElement>(view, "Which system is this file from?"), "  Beacon ");
+    await settle();
+    expect(view.textContent).not.toContain("Pat Lee (new customer)");
+    click(button(view, "Preview import"));
+    await settle();
+    expect(api.preview).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "Beacon");
+    change(byLabel<HTMLInputElement>(view, "Which system is this file from?"), "   ");
+    await settle();
+    expect(button(view, "Preview import").disabled).toBe(true);
+    expect(view.textContent).toContain("Name the system this file came from");
   });
 });

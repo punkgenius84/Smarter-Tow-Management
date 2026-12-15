@@ -52,6 +52,14 @@ class ImportRunIn(ImportPreviewIn):
     file_sha256: str = Field(min_length=64, max_length=64)
 
 
+class CallImportPreviewIn(ImportPreviewIn):
+    source: str = Field(max_length=100)
+
+
+class CallImportRunIn(CallImportPreviewIn):
+    file_sha256: str = Field(min_length=64, max_length=64)
+
+
 @router.post("/customers/import/read")
 def import_read(body: ImportFileIn, actor: Writer, db: DB):
     """The file's columns and first rows, with a suggested mapping. Saves nothing."""
@@ -89,19 +97,20 @@ def calls_import_read(body: ImportFileIn, actor: Writer, db: DB):
 
 
 @router.post("/calls/import/preview")
-def calls_import_preview(body: ImportPreviewIn, actor: Writer, db: DB):
+def calls_import_preview(body: CallImportPreviewIn, actor: Writer, db: DB):
     """What each past call would become. Saves nothing."""
     result = call_import.preview_import(db, actor, filename=body.filename,
-                                        content_base64=body.content_base64, mapping=body.mapping)
+                                        content_base64=body.content_base64, mapping=body.mapping,
+                                        source=body.source)
     db.commit()  # the rate-limit count only
     return result
 
 
 @router.post("/calls/import")
-def calls_import_run(body: ImportRunIn, actor: Writer, db: DB):
+def calls_import_run(body: CallImportRunIn, actor: Writer, db: DB):
     result = call_import.run_import(db, actor, filename=body.filename,
                                     content_base64=body.content_base64, mapping=body.mapping,
-                                    expected_sha256=body.file_sha256)
+                                    source=body.source, expected_sha256=body.file_sha256)
     db.commit()
     return result
 

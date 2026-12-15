@@ -126,7 +126,7 @@ describe("CustomerDirectory", () => {
 
   it("shows calls imported from the old system apart from this company's calls", async () => {
     const history = vi.fn().mockResolvedValue({ customer_id: "a", display_name: "Jane Doe", shows_money: true, owed_minor: 0, jobs: [], imported_calls: [
-      { id: "i1", call_ref: "1001", call_date: "2026-11-02", service: "Accident", pickup: "1 Main St", destination: null, vehicle: "2014 Mazda 6", plate: "ABC123", truck: "T1", driver: "Dee", reason: null, status: "Completed", total_minor: 18500, paid_minor: 18500 }
+      { id: "i1", source_system: "TowBook", call_ref: "1001", call_date: "2026-11-02", service: "Accident", pickup: "1 Main St", destination: null, vehicle: "2014 Mazda 6", plate: "ABC123", truck: "T1", driver: "Dee", reason: null, status: "Completed", total_minor: 18500, paid_minor: 18500 }
     ] });
     const view = render(<CustomerDirectory search={vi.fn().mockResolvedValue([customer("a", "Jane Doe")])} contacts={vi.fn().mockResolvedValue([])} history={history} />);
     await settle();
@@ -134,7 +134,7 @@ describe("CustomerDirectory", () => {
     await settle();
     const text = view.querySelector(".imported-calls")!.textContent!;
     expect(text).toContain("From your old system");
-    expect(text).toContain("1001");
+    expect(text).toContain("TowBook 1001");
     expect(text).toContain("2014 Mazda 6 · ABC123");
     expect(text).toContain("$185.00");
     expect(view.querySelector(".customer-history")!.textContent).not.toContain("No calls for this customer yet");

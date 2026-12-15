@@ -104,6 +104,7 @@ class CustomerHistoryRow(Out):
 
 class ImportedCallRow(Out):
     id: UUID
+    source_system: str
     call_ref: str | None
     call_date: date
     service: str | None

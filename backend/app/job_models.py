@@ -563,7 +563,8 @@ class ImportedCall(Base):
     History only: it never enters the dispatch board, the job state machine or the invoice
     and payment ledger. Truck, driver and vehicle stay as the old system wrote them, and the
     money columns are what the old system said, shown apart from this company's own invoices.
-    ``dedupe_key`` makes importing the same call twice a no-op.
+    ``dedupe_key`` (from the source system plus the call number, or plus the row's details)
+    makes importing the same call twice a no-op without colliding across systems.
     """
 
     __tablename__ = "imported_calls"
@@ -576,6 +577,7 @@ class ImportedCall(Base):
         ),
         UniqueConstraint("company_id", "dedupe_key", name="uq_imported_call_dedupe"),
         CheckConstraint("dedupe_key ~ '^[0-9a-f]{64}$'", name="ck_imported_call_dedupe_key"),
+        CheckConstraint("btrim(source_system) <> ''", name="ck_imported_call_source"),
         CheckConstraint("file_sha256 ~ '^[0-9a-f]{64}$'", name="ck_imported_call_file_sha"),
         CheckConstraint(
             f"total_minor IS NULL OR total_minor BETWEEN 0 AND {MAX_IMPORTED_MINOR}",
@@ -591,6 +593,8 @@ class ImportedCall(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     company_id: Mapped[uuid.UUID] = _company_id()
     customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # The system the file came from, as the importer named it (part of the dedupe key).
+    source_system: Mapped[str] = mapped_column(String(40), nullable=False)
     call_ref: Mapped[str | None] = mapped_column(String(60))
     call_date: Mapped[date] = mapped_column(Date, nullable=False)
     service: Mapped[str | None] = mapped_column(String(80))

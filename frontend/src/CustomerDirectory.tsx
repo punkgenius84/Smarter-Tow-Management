@@ -137,7 +137,7 @@ export function CustomerDirectory({ search, contacts, history, openJob }: {
                 <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Vehicle</th><th>Pickup</th><th>Truck</th><th>Driver</th><th>Status</th>{calls.shows_money && <><th>Total</th><th>Paid</th></>}</tr></thead>
                 <tbody>{calls.imported_calls.map(row => <tr key={row.id}>
                   <td>{new Date(`${row.call_date}T12:00:00`).toLocaleDateString()}</td>
-                  <td>{row.call_ref ?? ""}</td>
+                  <td>{[row.source_system, row.call_ref].filter(Boolean).join(" ")}</td>
                   <td>{row.service ?? ""}</td>
                   <td>{[row.vehicle, row.plate].filter(Boolean).join(" · ")}</td>
                   <td>{row.pickup ?? ""}</td>

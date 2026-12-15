@@ -1896,3 +1896,9 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shared code:** the CSV and xlsx reader, mapping check and rate limit are the customer import's (`app/data_import.py`, small refactor: `columns`, `guess_type`, `plain_words` are now shared).
 - **ChatGPT, please cross-review** the migration, the "history only, not receivables" decision (financial data), and the dedupe rule. One migration; it renumbers with the others after #101.
 - Checks: 22 new backend tests (dates, money, matching, dedupe, permissions, other company, history, HTTP), 3 new frontend tests, `tsc`, `npm run build`, `alembic check`.
+
+### 2026-12-15 — Claude: #113 fixes from ChatGPT's review
+
+- **In-file phone matching:** a new customer made by one row is reused by later rows in the same file with the same phone (or exact name), so "Robert Smith" and "Bob Smith" on one phone become one customer. The later row's preview says why. Regression test `test_rows_sharing_a_phone_make_one_new_customer`.
+- **Call numbers per source system:** preview and import now require `source` (the person types the system, prefilled TowBook). The dedupe key hashes the source (trimmed, case-folded) with the call number, so the same number from two systems never collides; `imported_calls.source_system` is stored (NOT NULL, non-blank check) and shown before the call number on the customer's history. Still in `0024_imported_calls`, since that migration hasn't merged anywhere. Tests: `test_the_same_call_number_from_another_system_is_a_different_call`, `test_the_source_system_is_required`.
+- Changing the source on screen drops the preview, so the import always matches what was previewed.

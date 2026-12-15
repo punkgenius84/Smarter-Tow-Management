@@ -12,8 +12,11 @@ system wrote them. The total and paid amounts are what the old system said; they
 the customer's history beside this company's own invoices and are never added to its
 receivables. Mapping a money column needs ``payments.record``.
 
-A call number makes a call unique within the company; without one, the date, customer,
-pickup, vehicle and total do. Importing the same file twice adds nothing.
+Every import names the system the file came from (TowBook, say). A call number is unique
+per company and source system, so two systems that both used call 1001 don't collide;
+without a number, the source, date, customer, pickup, vehicle, plate, VIN and total are.
+Rows in one file that share a phone go to one customer. Importing the same file twice adds
+nothing.
 """
 
 from __future__ import annotations
@@ -116,6 +119,7 @@ _DATE_FORMATS = ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%m-%d-%y", "%Y
                  "%b %d %Y", "%B %d %Y", "%d %b %Y")
 _EARLIEST = date(1980, 1, 1)
 _EXCEL_EPOCH = date(1899, 12, 30)
+MAX_SOURCE = 40
 _MONEY = re.compile(r"^\d+(\.\d{1,2})?$")
 _VIN = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 
@@ -159,6 +163,16 @@ def parse_money(raw: str) -> int | None:
     return minor
 
 
+def _source(raw: Any) -> str:
+    """The name of the system the file came from, as typed (TowBook, Beacon, a spreadsheet)."""
+    text = " ".join(str(raw or "").split())
+    if not text:
+        raise DataImportError("Say which system this file came from, like TowBook.")
+    if len(text) > MAX_SOURCE:
+        raise DataImportError(f"The system name must be at most {MAX_SOURCE} characters.")
+    return text
+
+
 def _mapping(db: Session, actor: TenantContext, raw: Mapping[str, Any],
              width: int) -> dict[str, int | None]:
     mapping = columns(raw, width, FIELDS, FIELD_LABELS)
@@ -195,14 +209,19 @@ def _key(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-def _plan(db: Session, actor: TenantContext, table: Table,
-          mapping: dict[str, int | None]) -> list[dict[str, Any]]:
+def _plan(db: Session, actor: TenantContext, table: Table, mapping: dict[str, int | None],
+          source: str) -> list[dict[str, Any]]:
     today = company_today(db, actor.company_id)
     by_name, by_value = _customers(db, actor)
     existing_keys = set(db.scalars(
         scope_to_company(select(ImportedCall.dedupe_key), ImportedCall, actor)))
     seen_keys: set[str] = set()
-    pending: set[str] = set()  # customers this file will create, by lowercased name
+    # Customers this file will create: by lowercased name and by phone, each pointing at the
+    # key of the row that introduces that customer, so later rows with the same name or the
+    # same phone go to the same new customer.
+    pending_names: dict[str, str] = {}
+    pending_phones: dict[str, str] = {}
+    source_key = source.lower()
     plan: list[dict[str, Any]] = []
     for number, row in enumerate(table.rows, start=2):  # row 1 is the header line
         def col(field: str, row: list[str] = row) -> str:
@@ -233,15 +252,19 @@ def _plan(db: Session, actor: TenantContext, table: Table,
         customer_id = by_value.get(phone) if phone else None
         if customer_id is None and display:
             customer_id = by_name.get(display.lower())
+        pending_key = None
+        if customer_id is None:
+            pending_key = (pending_phones.get(phone) if phone else None) or (
+                pending_names.get(display.lower()) if display else None)
         if customer_id is not None:
             entry["customer_action"] = "matched"
-        elif display:
+        elif pending_key is not None or display:
             entry["customer_action"] = "new"
         else:
             entry["customer_action"] = "none"
             notes.append("No customer in this row, so it won't show on a customer's history.")
         entry.update(customer=display or None, customer_id=customer_id, phone=phone,
-                     customer_type=guess_type("", bool(company)))
+                     customer_type=guess_type("", bool(company)), pending_key=pending_key)
 
         vehicle = " ".join(part for part in (col("year"), col("make"), col("model"),
                                              col("color")) if part)
@@ -267,8 +290,8 @@ def _plan(db: Session, actor: TenantContext, table: Table,
                 problems.append(f"{FIELD_LABELS[field]}: {exc}")
 
         ref = values["call_ref"].lower()
-        entry["dedupe_key"] = _key("ref", ref) if ref else _key(
-            "row", str(entry["call_date"]), display.lower(), values["pickup"].lower(),
+        entry["dedupe_key"] = _key("ref", source_key, ref) if ref else _key(
+            "row", source_key, str(entry["call_date"]), display.lower(), values["pickup"].lower(),
             vehicle.lower(), values["plate"], vin, str(entry["total_minor"]))
         if problems:
             entry["action"] = "skip"
@@ -280,9 +303,18 @@ def _plan(db: Session, actor: TenantContext, table: Table,
             entry["action"] = "create"
             seen_keys.add(entry["dedupe_key"])
             if entry["customer_action"] == "new":
-                if display.lower() in pending:
+                if entry["pending_key"] is not None:
                     entry["customer_action"] = "new_in_file"
-                pending.add(display.lower())
+                    if pending_phones.get(phone or "") == entry["pending_key"] and (
+                        display.lower() != entry["pending_key"]
+                    ):
+                        notes.append("Same phone as an earlier row, so it goes with that "
+                                     "new customer.")
+                else:
+                    entry["pending_key"] = display.lower()
+                    pending_names[display.lower()] = entry["pending_key"]
+                    if phone:
+                        pending_phones[phone] = entry["pending_key"]
         plan.append(entry)
     return plan
 
@@ -297,7 +329,8 @@ def _summary(plan: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _public(entry: dict[str, Any]) -> dict[str, Any]:
-    shown = {k: v for k, v in entry.items() if k not in ("dedupe_key", "customer_id")}
+    shown = {k: v for k, v in entry.items()
+             if k not in ("dedupe_key", "customer_id", "pending_key")}
     shown["call_date"] = entry["call_date"].isoformat() if entry["call_date"] else None
     if shown["customer_action"] == "new_in_file":
         shown["customer_action"] = "new"
@@ -326,33 +359,37 @@ def read_file(db: Session, actor: TenantContext, *, filename: str,
 
 
 def preview_import(db: Session, actor: TenantContext, *, filename: str, content_base64: str,
-                   mapping: Mapping[str, Any]) -> dict[str, Any]:
+                   mapping: Mapping[str, Any], source: Any) -> dict[str, Any]:
     _check(db, actor)
     hit(db, limit_key("import", actor.user_id), limit=READS_PER_HOUR, window_seconds=3600,
         detail="Too many imports this hour. Try again later.")
     table = read_table(filename, content_base64)
-    plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)))
+    plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)),
+                 _source(source))
     return {"file_sha256": table.sha256, "counts": _summary(plan),
             "rows": [_public(e) for e in plan[:PREVIEW_ROWS]],
             "shown": min(len(plan), PREVIEW_ROWS), "total": len(plan)}
 
 
 def run_import(db: Session, actor: TenantContext, *, filename: str, content_base64: str,
-               mapping: Mapping[str, Any], expected_sha256: str) -> dict[str, Any]:
+               mapping: Mapping[str, Any], source: Any,
+               expected_sha256: str) -> dict[str, Any]:
     """Save the calls the preview showed as new, creating their new customers."""
     _check(db, actor)
+    source_name = _source(source)
     table = read_table(filename, content_base64)
     if table.sha256 != expected_sha256:
         raise DataImportError("This isn't the file you previewed. Preview it again first.")
-    plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)))
+    plan = _plan(db, actor, table, _mapping(db, actor, mapping, len(table.headers)),
+                 source_name)
     created_customers: dict[str, Any] = {}
     created = 0
     for entry in plan:
         if entry["action"] != "create":
             continue
         customer_id = entry["customer_id"]
-        if customer_id is None and entry["customer"]:
-            name = entry["customer"].lower()
+        if customer_id is None and entry["pending_key"] is not None:
+            name = entry["pending_key"]
             if name not in created_customers:
                 contacts = ([{"kind": ContactKind.PHONE.value, "value": entry["phone"],
                               "sms_consent": False}] if entry["phone"] else [])
@@ -361,7 +398,8 @@ def run_import(db: Session, actor: TenantContext, *, filename: str, content_base
                     display_name=entry["customer"], contacts=contacts).id
             customer_id = created_customers[name]
         db.add(ImportedCall(
-            company_id=actor.company_id, customer_id=customer_id, call_ref=entry["call_ref"],
+            company_id=actor.company_id, customer_id=customer_id, source_system=source_name,
+            call_ref=entry["call_ref"],
             call_date=entry["call_date"], service=entry["service"], pickup=entry["pickup"],
             destination=entry["destination"], vehicle=entry["vehicle"], plate=entry["plate"],
             vin=entry["vin"], truck=entry["truck"], driver=entry["driver"],
@@ -391,7 +429,8 @@ def customer_calls(db: Session, actor: TenantContext, customer_id: Any, *, show_
     )
     out = []
     for call in rows:
-        item = {"id": call.id, "call_ref": call.call_ref, "call_date": call.call_date,
+        item = {"id": call.id, "source_system": call.source_system, "call_ref": call.call_ref,
+                "call_date": call.call_date,
                 "service": call.service, "pickup": call.pickup,
                 "destination": call.destination, "vehicle": call.vehicle, "plate": call.plate,
                 "truck": call.truck, "driver": call.driver, "reason": call.reason,
