@@ -25,7 +25,7 @@ function setup(overrides: Partial<FleetApi> = {}) {
     setTruckStatus: vi.fn(async (id, status) => truck(id, "D-101", { status })),
     createDriver: vi.fn(async body => driver("d2", "Sam New", { membership_id: body.membership_id })),
     setDuty: vi.fn(async (id, status) => driver(id, "Dee Driver", { duty_status: status })),
-    updateDriver: vi.fn(async (id, body) => driver(id, "Dee Driver", { license_class: body.license_class ?? null, can_operate_medium: body.can_operate_medium ?? false })),
+    updateDriver: vi.fn(async (id, body) => driver(id, "Dee Driver", { phone: body.phone ?? null, license_class: body.license_class ?? null, can_operate_medium: body.can_operate_medium ?? false })),
     ...overrides
   };
   const view = render(<FleetSetup fleet={fleet} />);
@@ -145,6 +145,18 @@ describe("FleetSetup", () => {
     expect(fleet.updateDriver).toHaveBeenCalledWith("d1", { reason: "Got Class B", license_class: "B", can_operate_medium: true });
     expect(view.textContent).toContain("Class B");
     expect(view.querySelector("form[aria-label='Edit Dee Driver']")).toBeNull();
+  });
+
+  it("edits a driver's phone", async () => {
+    const { view, fleet } = setup();
+    await settle();
+    click(button(view, "Edit"));
+    change(byLabel<HTMLInputElement>(view, "Phone"), " (352) 555-0142 ");
+    change(byLabel<HTMLInputElement>(view, "Reason for the change"), "New cell");
+    submit(view.querySelector("form[aria-label='Edit Dee Driver']"));
+    await settle();
+    expect(fleet.updateDriver).toHaveBeenCalledWith("d1", { reason: "New cell", phone: "(352) 555-0142" });
+    expect(view.querySelector("a[href^='tel:']")?.textContent).toBe("(352) 555-0142");
   });
 
   it("closes the edit form without a call when nothing changed", async () => {

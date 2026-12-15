@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.authz import require_permission
-from app.dispatch_validation import InvalidValue, normalize_vin, vin_check_digit_ok
+from app.dispatch_validation import InvalidValue, normalize_phone, normalize_vin, vin_check_digit_ok
 from app.errors import NotFound
 from app.fleet_models import (
     Driver,
@@ -187,8 +187,10 @@ def create_driver_profile(
     can_operate_light: bool = True,
     can_operate_medium: bool = False,
     can_operate_heavy: bool = False,
+    phone: str | None = None,
 ) -> Driver:
     require_permission(db, actor, FLEET_MANAGE)
+    phone = _driver_phone(phone)
     # Lock the membership so a concurrent suspension can't commit between this check
     # and the insert (the database trigger enforces the same rule as a backstop).
     membership = db.scalar(
@@ -214,6 +216,7 @@ def create_driver_profile(
         can_operate_light=can_operate_light,
         can_operate_medium=can_operate_medium,
         can_operate_heavy=can_operate_heavy,
+        phone=phone,
     )
     try:
         with db.begin_nested():
@@ -226,7 +229,19 @@ def create_driver_profile(
     return driver
 
 
+def _driver_phone(raw: object) -> str | None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    if not isinstance(raw, str):
+        raise FleetError("phone must be text.")
+    try:
+        return normalize_phone(raw)
+    except InvalidValue as exc:
+        raise FleetError(str(exc)) from exc
+
+
 _DRIVER_EDITABLE = (
+    "phone",
     "license_class",
     "license_expires_on",
     "can_operate_light",
@@ -243,7 +258,7 @@ def update_driver_profile(
     changes: dict[str, object],
     reason: str,
 ) -> Driver:
-    """Correct a driver profile's license and truck-class qualifications.
+    """Correct a driver profile's phone, license and truck-class qualifications.
 
     Only the fields in ``_DRIVER_EDITABLE``. A reason is required and the old and new
     values go in the audit trail. A driver on an active job keeps the qualification for
@@ -269,7 +284,9 @@ def update_driver_profile(
         raise FleetNotFound("Driver not found in this company.")
     wanted: dict[str, object] = {}
     for field, value in changes.items():
-        if field == "license_class":
+        if field == "phone":
+            value = _driver_phone(value)
+        elif field == "license_class":
             value = _enum(value, LicenseClass, "license class") if value else None
         elif field == "license_expires_on":
             if value is not None and not isinstance(value, date):
@@ -408,6 +425,7 @@ def driver_response_rows(
             "id": driver.id,
             "membership_id": driver.membership_id,
             "display_name": names[driver.membership_id],
+            "phone": driver.phone,
             "license_class": driver.license_class,
             "license_expires_on": driver.license_expires_on,
             "can_operate_light": driver.can_operate_light,
