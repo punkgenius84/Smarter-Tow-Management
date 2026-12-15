@@ -16,7 +16,12 @@
   },
   "otherPortsAttributes": { "onAutoForward": "ignore" },
   "postCreateCommand": "bash scripts/dev-setup.sh",
+  // Open the editor only once the dependencies are installed, then start everything
+  // (database prep, demo company and logins on the first start, API, web app) in a
+  // terminal each time the codespace is opened.
+  "waitFor": "postCreateCommand",
+  "postAttachCommand": "bash scripts/dev-start.sh",
   "customizations": {
-    "codespaces": { "openFiles": ["docs/DEV_TESTING.md"] }
+    "codespaces": { "openFiles": ["docs/CODESPACES_START.md"] }
   }
 }

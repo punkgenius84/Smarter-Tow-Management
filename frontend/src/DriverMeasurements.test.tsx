@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { api, ApiError, type Job, type Measurement } from "./api";
 import { decimalError, DriverMeasurements } from "./DriverMeasurements";
 import { byLabel, change, click, render, settle } from "./testDom";
+type Props = Parameters<typeof DriverMeasurements>[0];
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,8 +19,8 @@ const row = (id: string, kind: string, value: string, extra: Partial<Measurement
 
 function setup(overrides: Partial<Job> = {}, rows: Measurement[] = [], handlers: Partial<{
   load: (jobId: string) => Promise<Measurement[]>;
-  recordOdometer: ReturnType<typeof vi.fn>;
-  recordReport: ReturnType<typeof vi.fn>;
+  recordOdometer: Mock<Props["recordOdometer"]>;
+  recordReport: Mock<Props["recordReport"]>;
 }> = {}) {
   const load = vi.fn(handlers.load ?? (async () => rows));
   const recordOdometer = handlers.recordOdometer ?? vi.fn(async (_: string, body: { stage: string; reading: string }) => row("new", `odometer_${body.stage}`, body.reading));

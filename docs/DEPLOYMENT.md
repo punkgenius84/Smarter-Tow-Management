@@ -31,7 +31,7 @@
 
 ### Frontend
 
-`npm ci && npm run build` produces static files in `frontend/dist/`. The app calls the API at the **same origin** (`/api/v1/...`) and relies on same-site session cookies, so the front door must serve the static files and route `/api/*` to the API on one hostname. A separate API domain would need CORS and cookie changes; don't do that without a design change.
+`npm ci && npm run build` produces static files in `frontend/dist/`. The front door that serves them sets the page headers the API can't: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, a `Content-Security-Policy` of `default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` (loosen only for a reviewed integration such as map tiles), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The API sets its own (`app/security_headers.py`). The app calls the API at the **same origin** (`/api/v1/...`) and relies on same-site session cookies, so the front door must serve the static files and route `/api/*` to the API on one hostname. A separate API domain would need CORS and cookie changes; don't do that without a design change.
 
 ## 3. Release contract
 
@@ -62,6 +62,9 @@ Rollback is redeploying the previous image tag and config (RUNBOOKS §7.4). Neve
 | `STM_DB_ADMIN_URL`, `STM_MIGRATOR_PASSWORD`, `STM_APP_PASSWORD` | `db_roles bootstrap` only | never given to the web process |
 | `STM_MIGRATOR_ROLE`, `STM_APP_ROLE` | `db_roles`, preflight | defaults `stm_migrator`, `stm_app`; must differ |
 | `TRUSTED_ORIGINS` | web (CSRF origin check) | required; `https://` only; bare origins; no wildcards |
+| `MAIL_PROVIDER` | web (password and PIN recovery email) | `disabled` (default) or `resend`; `console`/`memory` refused |
+| `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | web, when `MAIL_PROVIDER=resend` | secret key from the host's secret store; sender on the verified domain |
+| `APP_BASE_URL` | web, when `MAIL_PROVIDER=resend` | the web app's `https://` origin; must be one of `TRUSTED_ORIGINS` |
 | `COOKIE_SECURE` | web | must be `true` |
 | `AUTH_RATE_LIMIT_KEY`, `AUTH_CSRF_KEY`, `AUTH_MFA_KEY` | web | required; ≥32 characters; all three different. Rotating `AUTH_MFA_KEY` needs a re-encryption plan first (it encrypts stored TOTP secrets). |
 | `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` | web | 5–240 minutes; 1–24 hours |
