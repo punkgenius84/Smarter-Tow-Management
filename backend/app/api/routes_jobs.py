@@ -12,6 +12,7 @@ from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
     ContactIn,
     ContactOut,
+    CustomerHistoryOut,
     CustomerIn,
     CustomerOut,
     EventOut,
@@ -23,6 +24,7 @@ from app.api.schemas import (
     VehicleIn,
     VehicleOut,
 )
+from app.customer_history import customer_history
 
 router = APIRouter(prefix="/api/v1/companies/{company_id}", tags=["dispatch: jobs"])
 CREATED = status.HTTP_201_CREATED
@@ -50,6 +52,13 @@ def create_customer(body: CustomerIn, actor: Writer, db: DB):
     )
     db.commit()
     return customer
+
+
+@router.get("/customers/{customer_id}/history", response_model=CustomerHistoryOut)
+def get_customer_history(
+    customer_id: UUID, actor: Reader, db: DB, limit: Annotated[int, Query(ge=1, le=200)] = 100
+):
+    return customer_history(db, actor, customer_id=customer_id, limit=limit)
 
 
 @router.get("/customers/{customer_id}/contacts", response_model=list[ContactOut])

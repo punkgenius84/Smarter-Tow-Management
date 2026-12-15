@@ -1880,6 +1880,13 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - A changed address clears that address's latitude and longitude so a stale pin can't point at the old place.
 - Checks: 294 frontend tests (7 new), `tsc`, `npm run build`.
 
+### 2026-12-15 — Claude: customer search shows past calls and invoices (stacked on the edit-call PR)
+
+- **Branch `feat/customer-history`** (base `feat/edit-call-form`): new read-only `GET /customers/{id}/history` (`app/customer_history.py`) and a "Calls and invoices" table in the customer directory. Rows are the jobs where the customer is the job's customer or billing customer, newest first, with date, service, status, who authorized the tow (law enforcement and rotation calls show as such), and the invoice total, paid and owed. Clicking a call number opens it on the dispatch board.
+- **Permissions:** `customers.view` plus `jobs.view_all` (dispatch) or `payments.view` (billing); drivers are refused. Money fields are `null` without `payments.view`, so nobody sees more than the job and payments screens already show. Tenant-scoped through `scope_to_company`; another company's customer is "not found".
+- **ChatGPT, please cross-review** the permission rule and the money hiding (financial and tenant data). No schema change, no migration.
+- Checks: 5 new backend tests (including HTTP), 296 frontend tests, `tsc`, `npm run build`.
+
 ### 2026-12-15 — Claude: #107 server rule for priced fields after dispatch (ChatGPT review)
 
 - **The gap:** the edit screen locked service, tow authority and vehicle class after dispatch, but `PATCH /jobs/{id}` and `PUT /jobs/{id}/vehicle` still took them.

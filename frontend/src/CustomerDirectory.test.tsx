@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type Contact, type Customer } from "./api";
+import { ApiError, type Contact, type Customer, type CustomerHistory } from "./api";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { byLabel, change, click, render, settle } from "./testDom";
 
@@ -82,5 +82,45 @@ describe("CustomerDirectory", () => {
     click(view.querySelector(".customer-row")!);
     await settle();
     expect(view.querySelector(".customer-detail [role=alert]")?.textContent).toBe("Your role can't view contacts in this company.");
+  });
+
+  it("lists a customer's calls and invoices and opens a call", async () => {
+    const calls: CustomerHistory = {
+      customer_id: "a", display_name: "Jane Doe", shows_money: true, owed_minor: 4110,
+      jobs: [
+        { job_id: "j2", job_number: 42, received_at: "2026-12-14T15:00:00Z", service_type: "lockout", status: "new", tow_authority: null, pickup_address: "1 Main St", roles: ["customer"], invoiced_on: null, total_minor: null, paid_minor: null, balance_minor: null, payment_status: "not_invoiced" },
+        { job_id: "j1", job_number: 40, received_at: "2026-12-01T15:00:00Z", service_type: "tow", status: "completed", tow_authority: "law_enforcement", pickup_address: "I-75", roles: ["billing"], invoiced_on: "2026-12-01", total_minor: 14110, paid_minor: 10000, balance_minor: 4110, payment_status: "partial" }
+      ]
+    };
+    const history = vi.fn().mockResolvedValue(calls);
+    const openJob = vi.fn();
+    const view = render(<CustomerDirectory search={vi.fn().mockResolvedValue([customer("a", "Jane Doe")])} contacts={vi.fn().mockResolvedValue([])} history={history} openJob={openJob} />);
+    await settle();
+    click(view.querySelector(".customer-row")!);
+    await settle();
+    expect(history).toHaveBeenCalledWith("a");
+    const text = view.querySelector(".customer-history")!.textContent!;
+    expect(text).toContain("Owes $41.10 in total.");
+    expect(text).toContain("Law enforcement");
+    expect(text).toContain("(billed)");
+    expect(text).toContain("$141.10");
+    expect(text).toContain("Not invoiced");
+    const rows = [...view.querySelectorAll(".customer-history tbody tr")].map(row => row.querySelector("button")!.textContent);
+    expect(rows).toEqual(["#42", "#40"]);
+    click(view.querySelectorAll(".customer-history tbody button")[1]);
+    expect(openJob).toHaveBeenCalledWith("j1");
+  });
+
+  it("hides money columns when the role can't see payments", async () => {
+    const history = vi.fn().mockResolvedValue({ customer_id: "a", display_name: "Jane Doe", shows_money: false, owed_minor: null, jobs: [
+      { job_id: "j1", job_number: 40, received_at: "2026-12-01T15:00:00Z", service_type: "tow", status: "completed", tow_authority: "consent", pickup_address: "I-75", roles: ["customer"], invoiced_on: null, total_minor: null, paid_minor: null, balance_minor: null, payment_status: null }
+    ] });
+    const view = render(<CustomerDirectory search={vi.fn().mockResolvedValue([customer("a", "Jane Doe")])} contacts={vi.fn().mockResolvedValue([])} history={history} />);
+    await settle();
+    click(view.querySelector(".customer-row")!);
+    await settle();
+    const headers = [...view.querySelectorAll(".customer-history th")].map(item => item.textContent);
+    expect(headers).toEqual(["Date", "Call", "Service", "Status", "Authorized by"]);
+    expect(view.querySelector(".customer-history")!.textContent).not.toContain("Owes");
   });
 });
