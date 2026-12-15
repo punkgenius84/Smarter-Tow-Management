@@ -9,16 +9,20 @@ from app.api.routes_fleet import router as fleet_router
 from app.api.routes_fleet_upkeep import router as fleet_upkeep_router
 from app.api.routes_impound import router as impound_router
 from app.api.routes_jobs import router as jobs_router
+from app.api.routes_notices import router as notices_router
 from app.api.routes_payments import router as payments_router
 from app.api.routes_pricing import router as pricing_router
 from app.api.routes_team import public_router as invites_router
 from app.api.routes_team import router as team_router
 from app.auth import router as auth_router
 from app.config_check import is_strict, require_valid
-from app.db import engine
+from app.db import SessionLocal, engine
 from app.db_roles import assert_safe_runtime_role
+from app.mail import get_mailer
 from app.mfa_routes import router as mfa_router
+from app.notifications import NoticeSender
 from app.observability import configure_logging, install_request_context
+from app.password_reset import router as password_reset_router
 from app.readiness import router as operations_router
 
 configure_logging()
@@ -32,7 +36,17 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if is_strict():
         require_valid(purpose="web")
         assert_safe_runtime_role(engine)
-    yield
+    # The outbox sender runs only when a real mailer is configured, so tests and
+    # deployments without mail start no thread.
+    mailer = get_mailer()
+    sender = NoticeSender(SessionLocal, mailer) if mailer.enabled else None
+    if sender:
+        sender.start()
+    try:
+        yield
+    finally:
+        if sender:
+            sender.stop()
 
 
 app = FastAPI(
@@ -45,11 +59,13 @@ app = FastAPI(
 app.include_router(operations_router)
 app.include_router(auth_router)
 app.include_router(mfa_router)
+app.include_router(password_reset_router)
 app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(fleet_upkeep_router)
 app.include_router(impound_router)
 app.include_router(payments_router)
+app.include_router(notices_router)
 app.include_router(attachments_router)
 app.include_router(pricing_router)
 app.include_router(team_router)
