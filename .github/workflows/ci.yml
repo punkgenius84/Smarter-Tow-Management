@@ -81,6 +81,8 @@ jobs:
         run: python -m app.db_roles check
       - name: Test
         run: pytest
+      - name: Backup restore drill (dump, restore into a scratch database, compare)
+        run: python -I ../scripts/restore_drill.py --admin-url postgresql://smarter_tow:ci_test_password@localhost:5432/postgres --source-db smarter_tow_test
 
   backend-sqlalchemy-floor:
     # pyproject.toml allows sqlalchemy>=2.0, but the locks pin 2.1.x. This job runs the
@@ -159,6 +161,32 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  dependency-scan:
+    name: Dependency and secret scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      # Scanners run from their own pinned install, never from the app's environment.
+      - name: Install scanners
+        run: python -m pip install "pip-audit==2.10.1" "detect-secrets==1.5.0"
+      - name: Python dependencies (known vulnerabilities)
+        run: |
+          pip-audit --strict --no-deps --disable-pip -r backend/requirements.lock
+          pip-audit --strict --no-deps --disable-pip -r backend/requirements-dev.lock
+      - name: Frontend dependencies (known vulnerabilities)
+        working-directory: frontend
+        run: npm audit --audit-level=low
+      - name: Secrets in the working tree
+        run: python -I scripts/check-secrets.py
 
   container:
     name: Container release rehearsal

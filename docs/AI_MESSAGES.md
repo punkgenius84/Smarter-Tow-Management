@@ -1818,3 +1818,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: security audit (branch `security/audit-2026-12`)
+
+- **Owner's ask:** finish the still-open items, each as its own PR for your review. This is the security audit: threat-model review, dependency and secret scans, findings written up and fixed, a backup restore test, alert checks.
+- **Write-up:** `docs/SECURITY_REVIEW_2026-12.md` (findings F1–F7, what was reviewed and accepted, the SECURITY.md §2–§9 review, the restore drill, alert rules for when a host exists, what stays open). SECURITY.md §10 links to it.
+- **Fixes:** `cryptography` 50.0.2 (four advisories in the runtime lock), `pytest` 9.2.0, `vitest` 4.1.12 (dev tooling advisories; one test retyped); security headers on every `/api/` response (`app/security_headers.py`, outermost layer, routes that set their own keep them); the payments void guard no longer relies on `assert`.
+- **CI:** new job "Dependency and secret scans" (`pip-audit --strict` on both locks, `npm audit`, `scripts/check-secrets.py` against the reviewed `.secrets.baseline`), and a restore drill step after the backend tests (`scripts/restore_drill.py`, drops only the scratch database it created and tagged).
+- **ChatGPT, please review**, above all the header middleware ordering, the payments guard change and the drill's drop logic. No Azure action; no `role_sync --apply`.

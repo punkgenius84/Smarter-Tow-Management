@@ -31,7 +31,7 @@
 
 ### Frontend
 
-`npm ci && npm run build` produces static files in `frontend/dist/`. The app calls the API at the **same origin** (`/api/v1/...`) and relies on same-site session cookies, so the front door must serve the static files and route `/api/*` to the API on one hostname. A separate API domain would need CORS and cookie changes; don't do that without a design change.
+`npm ci && npm run build` produces static files in `frontend/dist/`. The front door that serves them sets the page headers the API can't: `Strict-Transport-Security: max-age=31536000; includeSubDomains`, a `Content-Security-Policy` of `default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` (loosen only for a reviewed integration such as map tiles), `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. The API sets its own (`app/security_headers.py`). The app calls the API at the **same origin** (`/api/v1/...`) and relies on same-site session cookies, so the front door must serve the static files and route `/api/*` to the API on one hostname. A separate API domain would need CORS and cookie changes; don't do that without a design change.
 
 ## 3. Release contract
 
