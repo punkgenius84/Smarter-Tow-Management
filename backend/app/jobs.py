@@ -92,6 +92,11 @@ JOB_DETAIL_FIELDS = (
     "destination_notes",
     "requested_for",
 )
+# Job and vehicle fields that an accepted quote was priced on (job_pricing.pricing_basis).
+PRICING_BASIS_FIELDS = frozenset(
+    {"service_type", "tow_authority", "requested_for", "vehicle_class"}
+)
+QUOTE_CREATE = "pricing.quote.create"
 VEHICLE_FIELDS = (
     "vehicle_class",
     "weight_lbs",
@@ -947,6 +952,39 @@ def _bump(job: Job) -> None:
     job.updated_at = func.now()
 
 
+def _repricing(
+    db: Session, actor: TenantContext, job: Job, changed: Iterable[str], reprice: bool
+) -> dict[str, Any] | None:
+    """Server rule for price-affecting corrections after dispatch (ChatGPT review on #107).
+
+    Before dispatch a change just makes the old quote stale, and the job can't be dispatched
+    until it's re-quoted. After dispatch, a change to what a still-valid accepted quote was
+    priced on is refused unless the caller deliberately re-prices (``reprice=True``, which
+    also needs ``pricing.quote.create``). The correction event then names the quote it
+    replaces; that quote stops counting, and the job can be re-quoted while it's still open
+    (``job_pricing.repricing_open``) and can't be invoiced until it is. A job with no
+    accepted quote (or one that already doesn't match) has nothing to re-price, so service
+    corrections on it work as before.
+    """
+    touched = sorted(PRICING_BASIS_FIELDS.intersection(changed))
+    if job.status in _PRE_DISPATCH or not touched:
+        return None
+    from app.job_pricing import basis_still_matches, current_quote
+
+    quote = current_quote(db, job)
+    if quote is None or not basis_still_matches(db, job, quote):
+        return None
+    if not reprice:
+        raise JobError(
+            "This changes what the accepted quote was priced on ("
+            + ", ".join(f.replace("_", " ") for f in touched)
+            + "). To change it after dispatch, confirm re-pricing: the accepted quote stops "
+            "counting and the call needs a new accepted quote before it can be invoiced."
+        )
+    require_permission(db, actor, QUOTE_CREATE)
+    return {"superseded_quote_id": quote.id, "fields": touched}
+
+
 def update_job_details(
     db: Session,
     actor: TenantContext,
@@ -955,8 +993,13 @@ def update_job_details(
     expected_version: int,
     changes: Mapping[str, Any],
     reason: str | None = None,
+    reprice: bool = False,
 ) -> Job:
-    """Correct job details. Records old/new values; bumps ``version``; no-op writes nothing."""
+    """Correct job details. Records old/new values; bumps ``version``; no-op writes nothing.
+
+    After dispatch, changes to what an accepted quote was priced on need ``reprice=True``
+    (see ``_repricing``).
+    """
     require_permission(db, actor, JOBS_EDIT)
     new_values = _job_values(changes)
     job, cleaned_reason = _editable_job(db, actor, job_id, expected_version, reason)
@@ -973,16 +1016,14 @@ def update_job_details(
                 "cancel it and create a new job instead."
             )
     _validate_customers(db, actor, {f: new_values[f] for f in diff if f in new_values})
+    repricing = _repricing(db, actor, job, diff, reprice)
     for field in diff:
         setattr(job, field, new_values[field])
     _bump(job)
-    _event(
-        db,
-        actor,
-        job,
-        JobEventType.DETAILS_CORRECTED,
-        {"changes": diff, "reason": cleaned_reason},
-    )
+    payload: dict[str, Any] = {"changes": diff, "reason": cleaned_reason}
+    if repricing:
+        payload["repricing"] = repricing
+    _event(db, actor, job, JobEventType.DETAILS_CORRECTED, payload)
     db.flush()
     db.refresh(job)
     return job
@@ -996,8 +1037,12 @@ def set_job_vehicle(
     expected_version: int,
     vehicle: Mapping[str, Any],
     reason: str | None = None,
+    reprice: bool = False,
 ) -> JobVehicle:
-    """Add the job's vehicle, or correct it (old/new values recorded)."""
+    """Add the job's vehicle, or correct it (old/new values recorded).
+
+    After dispatch, a vehicle class change under an accepted quote needs ``reprice=True``.
+    """
     require_permission(db, actor, JOBS_EDIT)
     new_values = _vehicle_values(vehicle)
     job, cleaned_reason = _editable_job(db, actor, job_id, expected_version, reason)
@@ -1007,31 +1052,28 @@ def set_job_vehicle(
         ).with_for_update()
     )
     if existing is None:
+        added = [field for field, value in new_values.items() if value is not None]
+        repricing = _repricing(db, actor, job, added, reprice)
         record = JobVehicle(company_id=actor.company_id, job_id=job.id, **new_values)
         db.add(record)
         _bump(job)
-        _event(
-            db,
-            actor,
-            job,
-            JobEventType.VEHICLE_ADDED,
-            {"vehicle": new_values, "reason": cleaned_reason},
-        )
+        payload: dict[str, Any] = {"vehicle": new_values, "reason": cleaned_reason}
+        if repricing:
+            payload["repricing"] = repricing
+        _event(db, actor, job, JobEventType.VEHICLE_ADDED, payload)
         db.flush()
         return record
     diff = _diff(_vehicle_snapshot(existing), new_values)
     if not diff:
         return existing
+    repricing = _repricing(db, actor, job, diff, reprice)
     for field in diff:
         setattr(existing, field, new_values[field])
     _bump(job)
-    _event(
-        db,
-        actor,
-        job,
-        JobEventType.VEHICLE_CORRECTED,
-        {"changes": diff, "reason": cleaned_reason},
-    )
+    payload = {"changes": diff, "reason": cleaned_reason}
+    if repricing:
+        payload["repricing"] = repricing
+    _event(db, actor, job, JobEventType.VEHICLE_CORRECTED, payload)
     db.flush()
     return existing
 
