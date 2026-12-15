@@ -578,7 +578,7 @@ def login(
 def me(
     auth: Annotated[AuthenticatedSession, Depends(get_authenticated_session)],
     db: Annotated[Session, Depends(get_db)],
-) -> dict[str, str]:
+) -> dict[str, str | bool]:
     # Refresh the stored CSRF verifier from the current key. This makes key rotation
     # independent of session validity while invalidating previously cached CSRF tokens.
     csrf_token = _csrf_token_for_session(auth.session.id)
@@ -589,6 +589,7 @@ def me(
     return {
         "user_id": str(auth.user.id),
         "email": auth.user.email,
+        "email_verified": auth.user.email_verified_at is not None,
         "csrf_token": csrf_token,
     }
 

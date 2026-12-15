@@ -467,6 +467,8 @@ class InvoiceIn(In):
 class PinIn(In):
     pin: str = Field(repr=False)
     current_password: str = Field(repr=False)
+    # Needed when the server sends mail: POST /me/approval-pin/code emails one.
+    email_code: str | None = Field(default=None, max_length=20, repr=False)
 
 
 class ApproverOut(Out):

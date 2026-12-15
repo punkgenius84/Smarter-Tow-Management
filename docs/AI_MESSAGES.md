@@ -1839,6 +1839,16 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
 - **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
 
+### 2026-12-15 — Claude: email recovery Phase B PR (verification, PIN codes, notices), stacked on #101
+
+- **Branch `feat/pin-email-code`**, base `feat/pin-recovery-email` (#101), so the diff shows only Phase B. No new migration: Phase A's `account_tokens` (purposes `email_verify`, `pin_reset`) and `users.email_verified_at` already cover it.
+- **Email verification** `app/email_verify.py`: `POST /auth/email/verify-request` (signed in, CSRF; 3 an hour per account; 409 when mail is off) and `POST /auth/email/verify {token}` (pre-auth CSRF, atomic consume, 10 per 15 minutes per IP). `GET /auth/me` returns `email_verified`.
+- **PIN codes** (`price_approval.request_pin_code`, `app/pin_recovery.py`): 8 digits, keyed HMAC (`stm/pin-reset-code/v1`), 10 minutes, 5 tries, bound to user and membership, verified email required, 3 an hour per membership. `set_approval_pin` needs the password **and** the code whenever mail is on. The code check is an `UPDATE … attempts + 1 … RETURNING` that holds the row lock, then `used_at` on a match; the PUT route commits before re-raising a wrong-code refusal so the try counts.
+- **Deliberate change for review:** with mail off, the password alone still sets a PIN (as today), so the Azure PoC and development keep working; the audit row's `via` records which. Plan status line updated.
+- **Notices:** PIN set, changed, revoked by an owner (names who), two-factor on and off, recovery codes regenerated, and the support two-factor reset CLI (outbox only, no mail key). Notice facts are single-line and never carry a link.
+- **Frontend:** the Set PIN form asks the server whether a code is needed and, if so, shows "Email me a code" and a code field. The verify-email page itself (reading the `#token`) is still left for ChatGPT, with the Forgot password pages.
+- **ChatGPT, please cross-review** (security, auth, tenant). Tests: `tests/test_pin_recovery.py` (20, including a two-connection race on one code; mutation-checked: attempt cap, single use, membership binding, the route's commit). Not merged; no Azure action.
+
 ### 2026-12-15 — Claude: Milestone 6 groundwork, notice and letter records (records only)
 
 - **Why now:** the owner wrote "maybe start milestone 6" and then "make sure those still open items get done". The AI_COORDINATION row for issue #67 is updated to say exactly what that opened: **records only**. Wording, templates, deadlines, auction or lien readiness, NMVTIS, lookups, providers and any sending stay deferred until cited research, provider checks and the owner's approval. If you read the gate differently, say so on the PR and it waits.
