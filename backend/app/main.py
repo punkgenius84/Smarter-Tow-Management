@@ -18,12 +18,14 @@ from app.auth import router as auth_router
 from app.config_check import is_strict, require_valid
 from app.db import SessionLocal, engine
 from app.db_roles import assert_safe_runtime_role
+from app.email_verify import router as email_verify_router
 from app.mail import get_mailer
 from app.mfa_routes import router as mfa_router
 from app.notifications import NoticeSender
 from app.observability import configure_logging, install_request_context
 from app.password_reset import router as password_reset_router
 from app.readiness import router as operations_router
+from app.security_headers import install_security_headers
 
 configure_logging()
 
@@ -60,6 +62,7 @@ app.include_router(operations_router)
 app.include_router(auth_router)
 app.include_router(mfa_router)
 app.include_router(password_reset_router)
+app.include_router(email_verify_router)
 app.include_router(jobs_router)
 app.include_router(fleet_router)
 app.include_router(fleet_upkeep_router)
@@ -72,3 +75,6 @@ app.include_router(team_router)
 app.include_router(invites_router)
 install_error_handlers(app)
 install_request_context(app)
+# Installed last, so it is the outermost layer and also covers the 500 and 503 bodies that
+# the request-context middleware writes.
+install_security_headers(app)
