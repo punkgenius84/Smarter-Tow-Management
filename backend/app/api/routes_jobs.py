@@ -6,7 +6,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
+from pydantic import Field
 
+from app import data_import
 from app import jobs as svc
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import (
@@ -16,6 +18,7 @@ from app.api.schemas import (
     CustomerIn,
     CustomerOut,
     EventOut,
+    In,
     JobDetailsIn,
     JobIn,
     JobOut,
@@ -34,6 +37,48 @@ CREATED = status.HTTP_201_CREATED
 
 
 # ------------------------------------------------------------------ customers
+
+
+class ImportFileIn(In):
+    filename: str = Field(max_length=200)
+    content_base64: str = Field(max_length=4_300_000)
+
+
+class ImportPreviewIn(ImportFileIn):
+    mapping: dict[str, int | None]
+
+
+class ImportRunIn(ImportPreviewIn):
+    file_sha256: str = Field(min_length=64, max_length=64)
+    plan_sha256: str = Field(min_length=64, max_length=64)
+
+
+@router.post("/customers/import/read")
+def import_read(body: ImportFileIn, actor: Writer, db: DB):
+    """The file's columns and first rows, with a suggested mapping. Saves nothing."""
+    result = data_import.read_file(db, actor, filename=body.filename,
+                                   content_base64=body.content_base64)
+    db.commit()  # the rate-limit count only
+    return result
+
+
+@router.post("/customers/import/preview")
+def import_preview(body: ImportPreviewIn, actor: Writer, db: DB):
+    """What each row would become. Saves nothing."""
+    result = data_import.preview_import(db, actor, filename=body.filename,
+                                        content_base64=body.content_base64, mapping=body.mapping)
+    db.commit()  # the rate-limit count only
+    return result
+
+
+@router.post("/customers/import")
+def import_run(body: ImportRunIn, actor: Writer, db: DB):
+    result = data_import.run_import(db, actor, filename=body.filename,
+                                    content_base64=body.content_base64, mapping=body.mapping,
+                                    expected_sha256=body.file_sha256,
+                                    expected_plan_sha256=body.plan_sha256)
+    db.commit()
+    return result
 
 
 @router.get("/customers", response_model=list[CustomerOut])

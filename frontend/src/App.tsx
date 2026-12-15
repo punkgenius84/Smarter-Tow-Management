@@ -27,6 +27,7 @@ import { DriverMeasurements } from "./DriverMeasurements";
 import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMeasurements";
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
+import { CustomerImport, type ImportApi } from "./CustomerImport";
 import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
@@ -258,6 +259,12 @@ export default function App() {
   const loadApprovers = useCallback(() => api.approvers(companyId), [companyId]);
   const searchCustomers = useCallback((query: string) => api.customers(companyId, query || undefined), [companyId]);
   const loadCustomerContacts = useCallback((customerId: string) => api.contacts(companyId, customerId), [companyId]);
+  const importApi = useMemo<ImportApi>(() => ({
+    read: file => api.importRead(companyId, csrf, file),
+    preview: (file, mapping) => api.importPreview(companyId, csrf, file, mapping),
+    run: (file, mapping, sha, plan) => api.importCustomers(companyId, csrf, file, mapping, sha, plan)
+  }), [companyId, csrf]);
+  const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
 
@@ -939,7 +946,8 @@ export default function App() {
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
-        <CustomerDirectory key={company.company_id} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
+        <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
+        <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
       </div> : <>
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
