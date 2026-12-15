@@ -190,6 +190,8 @@ Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jo
 
 Before implementation: verify each provider's capabilities, current product names, API or portal availability, pricing, contracts and legal permissions; review current Florida law and procedure; and test deadline rules (weekends, holidays, exceptions, boundaries). Provider adapters stay modular so other states and providers can be added. Only synthetic data in development and tests. No contracts, paid lookups or paid mailings without the owner's explicit approval. These provider integrations also follow Milestone 8's rules.
 
+**State (2026-12-15, groundwork PR):** started on the owner's 2026-12-15 message ("maybe start milestone 6", then "make sure those still open items get done"), limited to records: a notice or letter to a current call party with a mailing address (address copied at the time), and what happened to it (mailed with tracking, delivered, returned with a reason, cancelled, notes). Permissions `notices.view` (dispatcher, billing, owner) and `notices.manage` (dispatcher, owner); existing companies need an owner-approved `role_sync`. **Not built, and not started:** letter wording or templates, any deadline or timeline, auction or lien readiness, NMVTIS, owner/lienholder lookups, mailing providers or any sending. Those still wait for cited research and the provider checks above.
+
 **Exit criteria:** Workflows have been checked against current authoritative requirements and reviewed by qualified Florida counsel or a towing compliance specialist. Software configuration alone does not establish legal compliance.
 
 ## Milestone 7 — Billing and financial operations

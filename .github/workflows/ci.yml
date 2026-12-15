@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every pull request, including ones stacked on another feature branch, so each PR's exact
+  # head is checked before it merges (ChatGPT review, 2026-12-15).
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read

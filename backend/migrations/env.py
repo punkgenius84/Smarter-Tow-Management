@@ -11,6 +11,7 @@ from app import (
     impound_models,  # noqa: F401
     job_models,  # noqa: F401
     models,  # noqa: F401
+    notice_models,  # noqa: F401
     payment_models,  # noqa: F401
     pricing_models,  # noqa: F401
 )
