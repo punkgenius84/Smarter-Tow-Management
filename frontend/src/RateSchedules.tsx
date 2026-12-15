@@ -93,14 +93,16 @@ function failure(err: unknown, action: string): { text: string; reload: boolean 
  * draft with the signed-in approver's PIN. All loaders are bound to the active company by the
  * caller, which remounts this with `key={companyId}`; the server decides every permission.
  */
-export function RateSchedules({ list, revise, publish, setPin, approverLabel, sheets, draftFromSheet }: {
+export function RateSchedules({ list, revise, publish, setPin, pinCode, approverLabel, sheets, draftFromSheet }: {
   list: () => Promise<RateSchedule[]>;
   /** Neutral starting points offered when the company has no schedule yet (optional). */
   sheets?: () => Promise<RateSheet[]>;
   draftFromSheet?: (name: string, effectiveFrom: string) => Promise<RateSchedule>;
   revise: (body: ScheduleRevision) => Promise<RateSchedule>;
   publish: (versionId: string, pin: string) => Promise<RateSchedule>;
-  setPin: (pin: string, currentPassword: string) => Promise<void>;
+  setPin: (pin: string, currentPassword: string, emailCode?: string) => Promise<void>;
+  /** When the server sends mail, a PIN also needs a code emailed to the approver (optional). */
+  pinCode?: { required: () => Promise<boolean>; send: () => Promise<string> };
   approverLabel: string;
 }) {
   const [rows, setRows] = useState<RateSchedule[]>([]);
@@ -124,6 +126,8 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel, sh
   const [newPin, setNewPin] = useState("");
   const [repeatPin, setRepeatPin] = useState("");
   const [password, setPassword] = useState("");
+  const [codeNeeded, setCodeNeeded] = useState(false);
+  const [emailCode, setEmailCode] = useState("");
   // first schedule from a starting sheet
   const [starters, setStarters] = useState<RateSheet[] | null>(null);
 
@@ -242,21 +246,36 @@ export function RateSchedules({ list, revise, publish, setPin, approverLabel, sh
     if (!/^\d{6}$/.test(newPin)) { setActionError("Your approval PIN must be exactly 6 digits."); return; }
     if (newPin !== repeatPin) { setActionError("The two PINs don't match."); return; }
     if (!password) { setActionError("Enter your account password to set a PIN."); return; }
-    const [pin, pass] = [newPin, password];
+    if (codeNeeded && !/^\d{8}$/.test(emailCode.replace(/\s/g, ""))) { setActionError("Enter the 8-digit code from your email."); return; }
+    const [pin, pass, code] = [newPin, password, codeNeeded ? emailCode.replace(/\s/g, "") : undefined];
     void run("save your approval PIN", async () => {
-      await setPin(pin, pass);
+      await (code ? setPin(pin, pass, code) : setPin(pin, pass));
       setPinOpen(false);
       setNotice("Your approval PIN is saved.");
-    }).finally(() => { setNewPin(""); setRepeatPin(""); setPassword(""); });
+    }).finally(() => { setNewPin(""); setRepeatPin(""); setPassword(""); setEmailCode(""); });
+  }
+
+  function openPinForm() {
+    setPinOpen(open => !open); setActionError("");
+    if (pinCode) pinCode.required().then(setCodeNeeded).catch(() => setCodeNeeded(false));
+  }
+
+  function sendCode() {
+    if (!pinCode) return;
+    void run("email you a PIN code", async () => { setNotice(await pinCode.send()); });
   }
 
   return <section className="panel rate-schedules">
     <div className="section-title"><div><p className="eyebrow">PRICING</p><h2>Rate schedules</h2><p className="muted">Published versions never change. A price change is drafted as a new version and takes effect, from its effective date, only after it is published with approval. The latest published version is not in use until its effective date.</p></div>
-      <button type="button" className="secondary" onClick={() => { setPinOpen(open => !open); setActionError(""); }}>{pinOpen ? "Close" : "Set my approval PIN"}</button></div>
+      <button type="button" className="secondary" onClick={openPinForm}>{pinOpen ? "Close" : "Set my approval PIN"}</button></div>
     {pinOpen && <form className="pin-form" onSubmit={submitPin} aria-label="Set approval PIN">
       <label>New 6-digit PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={newPin} onChange={event => setNewPin(event.target.value)} /></label>
       <label>Repeat PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={repeatPin} onChange={event => setRepeatPin(event.target.value)} /></label>
       <label>Account password<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      {codeNeeded && <>
+        <button type="button" className="secondary" disabled={busy} onClick={sendCode}>Email me a code</button>
+        <label>Code from your email<input inputMode="numeric" autoComplete="one-time-code" maxLength={9} value={emailCode} onChange={event => setEmailCode(event.target.value)} /></label>
+      </>}
       <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save PIN"}</button>
     </form>}
     {notice && <p className="success-note" role="status">{notice}</p>}

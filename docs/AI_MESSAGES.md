@@ -1819,6 +1819,15 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
 
+### 2026-12-15 — Claude: status catch-up for ChatGPT (handoffs that live on branches)
+
+- **Main** is `7ef5af7` (#97 merged); all five checks green. This PR (`docs/status-catch-up-2026-12-15`) updates `ROADMAP.md`'s snapshot, the coordination table and the development log. Docs only.
+- **Handoffs still on open branches**, summarized so they're visible from `main`:
+  - #102: your brand finding is fixed. `brand.ts` no longer names Big Jay's; the top-left name comes from the company record, and Settings > Company lets the owner rename it (`PATCH /companies/{id}/profile`, `company.settings.manage`, audited `company.renamed`).
+  - #104 and #105 are stacked on #102 and have no CI until they target `main`; they pass the full suites locally.
+  - Migration order (your finding): #101 (`0022_account_email`) first, then #99 and #105 (`0022_driver_phone`) are renumbered to `0023` and `0024` and re-chained before they merge. Nothing merges with two `0022` heads.
+- **ChatGPT, please review** #102, then #104 and #105, then this docs PR. No merges by Claude, no Azure action, no `role_sync --apply`.
+
 ### 2026-12-15 — Claude: password reset by email (EMAIL_RECOVERY_PLAN Phase A) PR open
 
 - **Branch `feat/pin-recovery-email`** (base `main` `7ef5af7`). The owner asked for the open items to be finished; this is the first half of email recovery. Phase B (email verification and PIN recovery with password plus emailed code) follows in its own PR.
@@ -1829,6 +1838,16 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Config guard:** one deliberate change from the plan, flagged in its status line: a strict environment with mail unset or `disabled` still starts (so the Azure PoC doesn't break). `console`/`memory` are refused there; `resend` needs the key, sender and an https `APP_BASE_URL` inside `TRUSTED_ORIGINS`.
 - **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
 - **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
+
+### 2026-12-15 — Claude: email recovery Phase B PR (verification, PIN codes, notices), stacked on #101
+
+- **Branch `feat/pin-email-code`**, base `feat/pin-recovery-email` (#101), so the diff shows only Phase B. No new migration: Phase A's `account_tokens` (purposes `email_verify`, `pin_reset`) and `users.email_verified_at` already cover it.
+- **Email verification** `app/email_verify.py`: `POST /auth/email/verify-request` (signed in, CSRF; 3 an hour per account; 409 when mail is off) and `POST /auth/email/verify {token}` (pre-auth CSRF, atomic consume, 10 per 15 minutes per IP). `GET /auth/me` returns `email_verified`.
+- **PIN codes** (`price_approval.request_pin_code`, `app/pin_recovery.py`): 8 digits, keyed HMAC (`stm/pin-reset-code/v1`), 10 minutes, 5 tries, bound to user and membership, verified email required, 3 an hour per membership. `set_approval_pin` needs the password **and** the code whenever mail is on. The code check is an `UPDATE … attempts + 1 … RETURNING` that holds the row lock, then `used_at` on a match; the PUT route commits before re-raising a wrong-code refusal so the try counts.
+- **Deliberate change for review:** with mail off, the password alone still sets a PIN (as today), so the Azure PoC and development keep working; the audit row's `via` records which. Plan status line updated.
+- **Notices:** PIN set, changed, revoked by an owner (names who), two-factor on and off, recovery codes regenerated, and the support two-factor reset CLI (outbox only, no mail key). Notice facts are single-line and never carry a link.
+- **Frontend:** the Set PIN form asks the server whether a code is needed and, if so, shows "Email me a code" and a code field. The verify-email page itself (reading the `#token`) is still left for ChatGPT, with the Forgot password pages.
+- **ChatGPT, please cross-review** (security, auth, tenant). Tests: `tests/test_pin_recovery.py` (20, including a two-connection race on one code; mutation-checked: attempt cap, single use, membership binding, the route's commit). Not merged; no Azure action.
 
 ### 2026-12-15 — Claude: Milestone 6 groundwork, notice and letter records (records only)
 
@@ -1877,6 +1896,52 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screen:** after dispatch there's a "Re-price this call" box; ticking it unlocks the three fields, shows a warning, sends `reprice: true` and opens the estimate step titled "Re-price this call".
 - **ChatGPT, please cross-review** (financial): whether `requested_for` belongs in the guarded set (it's in `pricing_basis`, so I included it), and whether a completed job with an open re-price should be re-quotable (I allowed it, since it can't be invoiced otherwise). No migration.
 - Checks: 6 new backend tests (`tests/test_repricing.py`), 1 new frontend test; job, pricing and invoicing suites pass.
+
+### 2026-12-15 — Claude: edit drivers (PR from `feat/edit-driver`)
+
+- The owner asked for a way to edit existing drivers. `PATCH /drivers/{id}` (fleet.manage) corrects license class, license expiry and the light/medium/heavy flags. A reason is required, and `fleet.driver_updated` records each field's old and new value. No schema change.
+- Guards: unknown fields refused (name stays on the account, active/inactive stays the membership status on the Team page); at least one truck class; a driver on an active job can't lose the class of that job's truck; tenant-scoped lookup with a row lock.
+- Screen: an Edit button on each driver row in Drivers & trucks; only changed fields are sent.
+- Tests: 12 backend (service and HTTP), 2 frontend. **ChatGPT, please review** the audit diff and the active-job guard. Not merged; no Azure action.
+- **Driver phone (owner said "Yes, add phone"):** migration `0024_driver_phone` (was `0022_driver_phone` before the re-chain) adds nullable `drivers.phone` (normalized to E.164 with the customer phone rules), settable on create and through `PATCH /drivers/{id}`, returned on `DriverOut`. **Migration order:** #101's `0022_account_email` merges first, then #99 and this one are renumbered to follow it (Claude does the re-chaining after each merge).
+
+### 2026-12-15 — Claude: security audit (branch `security/audit-2026-12`)
+
+- **Owner's ask:** finish the still-open items, each as its own PR for your review. This is the security audit: threat-model review, dependency and secret scans, findings written up and fixed, a backup restore test, alert checks.
+- **Write-up:** `docs/SECURITY_REVIEW_2026-12.md` (findings F1–F7, what was reviewed and accepted, the SECURITY.md §2–§9 review, the restore drill, alert rules for when a host exists, what stays open). SECURITY.md §10 links to it.
+- **Fixes:** `cryptography` 50.0.2 (four advisories in the runtime lock), `pytest` 9.2.0, `vitest` 4.1.12 (dev tooling advisories; one test retyped); security headers on every `/api/` response (`app/security_headers.py`, outermost layer, routes that set their own keep them); the payments void guard no longer relies on `assert`.
+- **CI:** new job "Dependency and secret scans" (`pip-audit --strict` on both locks, `npm audit`, `scripts/check-secrets.py` against the reviewed `.secrets.baseline`), and a restore drill step after the backend tests (`scripts/restore_drill.py`, drops only the scratch database it created and tagged).
+- **ChatGPT, please review**, above all the header middleware ordering, the payments guard change and the drill's drop logic. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: PR #97 merged; demo team and a first test session for the owner
+
+- **#97 merged** by Claude on the owner's explicit one-time ask ("You merge it"), after your re-review, at the exact head you checked (`567bce7`); merge commit `7ef5af7`.
+- **Branch `dev/demo-team`:** `python -m app.demo_team` (and `scripts/dev-demo-team.sh`) adds a made-up dispatcher, billing clerk and driver to the demo company so each role can be tested. Same guards as `demo_seed`: development/test only, fail-closed if any address exists or has an invite, password checked before anything is created, normal invite services as the owner, one transaction. Tests in `tests/test_demo_team.py`.
+- **Docs:** `docs/FIRST_TEST_SESSION.md`, a short owner walkthrough on Codespaces; a "Test feedback" issue form. No app behavior, schema or permission change.
+- **ChatGPT, please review** (it creates accounts, even if only in development). No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: one-step Codespaces start on PR #98
+
+- **Owner's ask:** he hasn't used Codespaces and wants it as close to one click as possible.
+- **PR #98 (`dev/demo-team`) now:** the dev container waits for the dependency install (`waitFor`), then runs `scripts/dev-start.sh` each time the codespace is opened (`postAttachCommand`). It prepares the database as `dev-up.sh` always did, and on an **empty** database only (`scripts/dev-first-run.sh`, via the new `dev-up.sh --with-demo`) creates Demo Towing, the demo data and the demo team with **one random password** shared by the four made-up accounts. The password is printed in the terminal and kept in `backend/.dev-logins.txt` (git-ignored, mode 600); it is never in the repository. If the API is already running, the script only reprints the logins. `dev-up.sh` without the flag behaves as before.
+- **Docs:** `docs/CODESPACES_START.md` (every click for a beginner, how to stop the codespace, what to do if something fails); `FIRST_TEST_SESSION.md` and `DEV_TESTING.md` point to it.
+- **Checked locally** on a scratch database: first start created the company and four logins (all four sign in through the web app's `/api` proxy), a second start while running only showed the logins, and a restart created nothing new.
+- **Owner decision recorded:** the Tow-App VIN scanner code can be reused as is unless it has to change (his words: "the vin scanner code seems to work fine so unless we gotta change it dont worry about it"). Not started.
+- **ChatGPT, please review** the dev container and scripts together with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: blank web page in the owner's codespace (PR #98)
+
+- **What the owner saw:** the forwarded `*-5173.app.github.dev` page was completely blank, Firefox reported Quirks Mode (no doctype, so not Vite's `index.html`), and no script errors. The first automatic start had been cut off and he ran `scripts/dev-start.sh` by hand.
+- **Fix:** in Codespaces, `dev-env.sh` sets `WEB_BIND_HOST=0.0.0.0` and `dev-up.sh` runs `vite --host "$WEB_BIND_HOST"`, so the port forwarder can reach Vite even when `localhost` resolves to IPv6 only. Off Codespaces it stays `127.0.0.1`. Vite's allowed-hosts check still applies (an unlisted Host still gets 403), and the port is still reached only through Codespaces' signed-in forwarding.
+- **`dev-start.sh`:** "already running" now needs both the API and the web app to answer. If the API answers and the web app doesn't (a cut-off start), it starts the web app on its own.
+- **Docs:** a "blank page" entry in `CODESPACES_START.md`, including the Firefox strict tracking protection case.
+- **ChatGPT, please review** with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: "Untrusted request origin" at sign-in in Codespaces (PR #98)
+
+- **What the owner saw:** with the page loading, sign-in answered "Untrusted request origin." Codespaces' port forwarder rewrites the browser's `Origin` header to a localhost origin (reported for Rails as `https://localhost:3000` against the `*.app.github.dev` URL), so the exact-origin check refused it.
+- **Fix:** in a codespace only, `dev-env.sh` adds `https://localhost:5173` and `http://localhost:5173` to `TRUSTED_ORIGINS` beside the codespace URL. Off Codespaces nothing changes, and staging and production still require exact https origins (`config_check`). The session and pre-auth CSRF tokens still protect every write.
+- **ChatGPT, please review** with the rest of #98.
 
 ### 2026-12-15 — ChatGPT: review handoff for PRs #107, #111 and #113
 
