@@ -13,10 +13,12 @@ Checks, each pass/fail: the restore finishes without errors, the migration head 
 every table's row count matches, per-company row counts match, and the append-only
 triggers came back.
 
-pg_dump and pg_restore must not be newer than the server: a newer pg_dump writes settings
-(for example transaction_timeout) that an older server refuses. The drill uses the
-server's own major version from /usr/lib/postgresql/<major>/bin when it is installed,
-or --pg-bin, and otherwise refuses with a clear message.
+pg_dump and pg_restore must both be the server's own major version. An older pg_dump
+refuses to dump a newer server, and a newer one writes settings (for example
+transaction_timeout) that an older server rejects on restore, so the drill would report a
+failed restore that says nothing about the backup. The drill looks in --pg-bin, or else
+/usr/lib/postgresql/<major>/bin and then PATH, checks both tools' versions, and refuses
+with a clear message before it creates anything.
 """
 
 import argparse
@@ -106,20 +108,25 @@ def client_major(binary: str) -> int:
 
 
 def pick_tools(pg_bin: str | None, major: int) -> tuple[str, str]:
-    """pg_dump and pg_restore whose major version is not newer than the server's."""
-    folders = [pg_bin] if pg_bin else [f"/usr/lib/postgresql/{major}/bin", None]
+    """pg_dump and pg_restore that are both the server's major version (see the module note)."""
+    folders: list[str | None] = [pg_bin] if pg_bin else [f"/usr/lib/postgresql/{major}/bin", None]
+    seen: list[str] = []
     for folder in folders:
         if folder is None:
             dump, restore = shutil.which("pg_dump"), shutil.which("pg_restore")
         else:
             dump, restore = os.path.join(folder, "pg_dump"), os.path.join(folder, "pg_restore")
-            if not (os.access(dump, os.X_OK) and os.access(restore, os.X_OK)):
-                continue
-        if dump and restore and client_major(dump) <= major:
+        if not (dump and restore and os.access(dump, os.X_OK) and os.access(restore, os.X_OK)):
+            continue
+        versions = client_major(dump), client_major(restore)
+        if versions == (major, major):
             return dump, restore
+        seen.append(f"{os.path.dirname(dump)} (pg_dump {versions[0]}, pg_restore {versions[1]})")
+    found = "; found " + ", ".join(seen) if seen else ""
     raise SystemExit(
-        f"No pg_dump/pg_restore at or below PostgreSQL {major} was found. Install the "
-        f"server's client tools (for example postgresql-client-{major}) or pass --pg-bin."
+        f"The server is PostgreSQL {major}, and the drill needs pg_dump and pg_restore {major}"
+        f"{found}. Install postgresql-client-{major} or pass --pg-bin with that version's bin "
+        f"folder. Nothing was created."
     )
 
 

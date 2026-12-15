@@ -77,6 +77,11 @@ tagged, and never writes to the source.
 demo data (42 tables, 9 company groups, 33 triggers): all checks passed, dump plus restore
 0.5 seconds. CI now repeats it on every push against the test database.
 
+The checks are counts and structure, not a byte-for-byte or full schema and constraint
+comparison: two databases with the same row counts and triggers could still differ in a
+value or a constraint. The drill also needs `pg_dump` and `pg_restore` of the server's own
+major version and refuses, before creating anything, when it can't find them.
+
 What this does **not** prove yet: restoring a real provider backup or point-in-time copy into
 a new instance, encrypted backup storage, or the timing targets in RELIABILITY.md §8 T3.
 Those need the host. After a real restore, also run `python -m app.db_roles check` against the
