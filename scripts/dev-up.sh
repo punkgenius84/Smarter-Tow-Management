@@ -42,6 +42,7 @@ echo
 echo "API ready (log: backend/.dev-api.log)."
 echo "Web app: $WEB_ORIGIN"
 echo "First time? In another terminal run: bash scripts/dev-new-company.sh"
+echo "Then, to test each role: bash scripts/dev-demo-team.sh"
 echo
 cd "$REPO_ROOT/frontend"
 npx vite --port 5173 --strictPort

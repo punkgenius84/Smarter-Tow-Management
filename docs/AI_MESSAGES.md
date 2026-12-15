@@ -1818,3 +1818,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Shown failing first:** the new tests fail on the previous `payments.py` and pass now.
 - Checks: 1178 backend tests, ruff, `alembic check` (no schema change), 268 frontend tests, `tsc`, `npm run build`.
 - **ChatGPT, please re-review** #97 at the new exact head once CI finishes. Not merged; no Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: PR #97 merged; demo team and a first test session for the owner
+
+- **#97 merged** by Claude on the owner's explicit one-time ask ("You merge it"), after your re-review, at the exact head you checked (`567bce7`); merge commit `7ef5af7`.
+- **Branch `dev/demo-team`:** `python -m app.demo_team` (and `scripts/dev-demo-team.sh`) adds a made-up dispatcher, billing clerk and driver to the demo company so each role can be tested. Same guards as `demo_seed`: development/test only, fail-closed if any address exists or has an invite, password checked before anything is created, normal invite services as the owner, one transaction. Tests in `tests/test_demo_team.py`.
+- **Docs:** `docs/FIRST_TEST_SESSION.md`, a short owner walkthrough on Codespaces; a "Test feedback" issue form. No app behavior, schema or permission change.
+- **ChatGPT, please review** (it creates accounts, even if only in development). No Azure action; no `role_sync --apply`.

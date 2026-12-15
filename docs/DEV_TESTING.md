@@ -36,6 +36,11 @@ when you no longer need its data.
    profile for the owner (so one person can play dispatcher and driver), two sample customers
    and a **draft** sample rate schedule. The database survives stopping the codespace; deleting
    the codespace deletes it.
+   **Optional, for role testing:** run `bash scripts/dev-demo-team.sh` and choose one more
+   password. It adds made-up staff who share it: `dispatcher@example.com` (dispatcher),
+   `billing@example.com` (billing) and `driver@example.com` (driver, with a driver profile;
+   put them on duty under *Drivers & fleet* before assigning). It refuses if any of them
+   already exists, and like the demo seed it only runs in development or test.
 4. Open the web app from the **Ports** tab (port 5173, "Smarter Tow web app") or the address
    `dev-up.sh` printed. Sign in as `owner@example.com`.
 
@@ -56,6 +61,9 @@ two scripts. On plain `http://localhost` the API uses non-Secure cookies
 (`COOKIE_SECURE=false`, see `backend/README.md`); that's for local testing only.
 
 ## Walkthrough checklist (synthetic data)
+
+For a first, shorter run, use [FIRST_TEST_SESSION.md](FIRST_TEST_SESSION.md). Report problems on
+GitHub with **Issues → New issue → Test feedback**.
 
 Note what works, what's confusing and what breaks, with the time and the screen.
 
@@ -132,8 +140,9 @@ Note what works, what's confusing and what breaks, with the time and the screen.
 22. **Payments:** on a job with an issued invoice, the *Payments* panel shows the total and balance. Record
     part of it by check with a check number: the status says *Partly paid*. Try an amount over the balance
     and a card number in the reference: both should refuse. As the owner, void the check with a reason
-    (it stays in the list, crossed out) and record a refund with a reason. Sign in as a dispatcher: they
-    see the history but can't record anything.
+    (it stays in the list, crossed out) and record a refund with a reason. Sign in as a dispatcher
+    (`dispatcher@example.com` from `dev-demo-team.sh`): they see the history but can't record
+    anything. As `billing@example.com`, recording works but *Void* isn't offered.
 
 23. **Receivables:** the *Receivables* page lists every invoice with money still owed, grouped by how many
     days since it was issued. Pay one in full and it drops off the list.
