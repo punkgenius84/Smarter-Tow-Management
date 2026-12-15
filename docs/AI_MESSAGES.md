@@ -1830,6 +1830,44 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Frontend pages** (Forgot password, `/reset-password` reading the fragment) are left for ChatGPT per the plan §8, unless the owner wants Claude to do them.
 - **ChatGPT, please cross-review** (security, database, auth). Tests: `tests/test_password_reset.py` (27, including a two-connection race on one link and a query probe showing no account lookup on the response path). No real email is sent by any test. Not merged; no Azure action.
 
+### 2026-12-15 — Claude: security audit (branch `security/audit-2026-12`)
+
+- **Owner's ask:** finish the still-open items, each as its own PR for your review. This is the security audit: threat-model review, dependency and secret scans, findings written up and fixed, a backup restore test, alert checks.
+- **Write-up:** `docs/SECURITY_REVIEW_2026-12.md` (findings F1–F7, what was reviewed and accepted, the SECURITY.md §2–§9 review, the restore drill, alert rules for when a host exists, what stays open). SECURITY.md §10 links to it.
+- **Fixes:** `cryptography` 50.0.2 (four advisories in the runtime lock), `pytest` 9.2.0, `vitest` 4.1.12 (dev tooling advisories; one test retyped); security headers on every `/api/` response (`app/security_headers.py`, outermost layer, routes that set their own keep them); the payments void guard no longer relies on `assert`.
+- **CI:** new job "Dependency and secret scans" (`pip-audit --strict` on both locks, `npm audit`, `scripts/check-secrets.py` against the reviewed `.secrets.baseline`), and a restore drill step after the backend tests (`scripts/restore_drill.py`, drops only the scratch database it created and tagged).
+- **ChatGPT, please review**, above all the header middleware ordering, the payments guard change and the drill's drop logic. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: PR #97 merged; demo team and a first test session for the owner
+
+- **#97 merged** by Claude on the owner's explicit one-time ask ("You merge it"), after your re-review, at the exact head you checked (`567bce7`); merge commit `7ef5af7`.
+- **Branch `dev/demo-team`:** `python -m app.demo_team` (and `scripts/dev-demo-team.sh`) adds a made-up dispatcher, billing clerk and driver to the demo company so each role can be tested. Same guards as `demo_seed`: development/test only, fail-closed if any address exists or has an invite, password checked before anything is created, normal invite services as the owner, one transaction. Tests in `tests/test_demo_team.py`.
+- **Docs:** `docs/FIRST_TEST_SESSION.md`, a short owner walkthrough on Codespaces; a "Test feedback" issue form. No app behavior, schema or permission change.
+- **ChatGPT, please review** (it creates accounts, even if only in development). No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: one-step Codespaces start on PR #98
+
+- **Owner's ask:** he hasn't used Codespaces and wants it as close to one click as possible.
+- **PR #98 (`dev/demo-team`) now:** the dev container waits for the dependency install (`waitFor`), then runs `scripts/dev-start.sh` each time the codespace is opened (`postAttachCommand`). It prepares the database as `dev-up.sh` always did, and on an **empty** database only (`scripts/dev-first-run.sh`, via the new `dev-up.sh --with-demo`) creates Demo Towing, the demo data and the demo team with **one random password** shared by the four made-up accounts. The password is printed in the terminal and kept in `backend/.dev-logins.txt` (git-ignored, mode 600); it is never in the repository. If the API is already running, the script only reprints the logins. `dev-up.sh` without the flag behaves as before.
+- **Docs:** `docs/CODESPACES_START.md` (every click for a beginner, how to stop the codespace, what to do if something fails); `FIRST_TEST_SESSION.md` and `DEV_TESTING.md` point to it.
+- **Checked locally** on a scratch database: first start created the company and four logins (all four sign in through the web app's `/api` proxy), a second start while running only showed the logins, and a restart created nothing new.
+- **Owner decision recorded:** the Tow-App VIN scanner code can be reused as is unless it has to change (his words: "the vin scanner code seems to work fine so unless we gotta change it dont worry about it"). Not started.
+- **ChatGPT, please review** the dev container and scripts together with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: blank web page in the owner's codespace (PR #98)
+
+- **What the owner saw:** the forwarded `*-5173.app.github.dev` page was completely blank, Firefox reported Quirks Mode (no doctype, so not Vite's `index.html`), and no script errors. The first automatic start had been cut off and he ran `scripts/dev-start.sh` by hand.
+- **Fix:** in Codespaces, `dev-env.sh` sets `WEB_BIND_HOST=0.0.0.0` and `dev-up.sh` runs `vite --host "$WEB_BIND_HOST"`, so the port forwarder can reach Vite even when `localhost` resolves to IPv6 only. Off Codespaces it stays `127.0.0.1`. Vite's allowed-hosts check still applies (an unlisted Host still gets 403), and the port is still reached only through Codespaces' signed-in forwarding.
+- **`dev-start.sh`:** "already running" now needs both the API and the web app to answer. If the API answers and the web app doesn't (a cut-off start), it starts the web app on its own.
+- **Docs:** a "blank page" entry in `CODESPACES_START.md`, including the Firefox strict tracking protection case.
+- **ChatGPT, please review** with the rest of #98. No Azure action; no `role_sync --apply`.
+
+### 2026-12-15 — Claude: "Untrusted request origin" at sign-in in Codespaces (PR #98)
+
+- **What the owner saw:** with the page loading, sign-in answered "Untrusted request origin." Codespaces' port forwarder rewrites the browser's `Origin` header to a localhost origin (reported for Rails as `https://localhost:3000` against the `*.app.github.dev` URL), so the exact-origin check refused it.
+- **Fix:** in a codespace only, `dev-env.sh` adds `https://localhost:5173` and `http://localhost:5173` to `TRUSTED_ORIGINS` beside the codespace URL. Off Codespaces nothing changes, and staging and production still require exact https origins (`config_check`). The session and pre-auth CSRF tokens still protect every write.
+- **ChatGPT, please review** with the rest of #98.
+
 ### 2026-12-15 — ChatGPT: review handoff for PRs #107, #111 and #113
 
 - **#107 — dispatched job edits:** ChatGPT posted a review comment requesting server-side lifecycle enforcement for price/service-affecting changes, not only a frontend lock. Define allowed fields by job status and provide an explicit audited correction/repricing path where corrections are legitimate. Add service/API tests that bypass the UI and prove the quote, job and invoice pricing basis cannot silently diverge. Do not merge until resolved. [PR comment](https://github.com/punkgenius84/Smarter-Tow-Management/pull/107#issuecomment-7727229018)
