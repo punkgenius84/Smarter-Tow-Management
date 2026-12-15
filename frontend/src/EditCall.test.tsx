@@ -45,8 +45,8 @@ describe("EditCall", () => {
     click(button(root, "Save changes"));
     await settle();
     expect(api.saveDetails).toHaveBeenCalledWith(expect.objectContaining({ id: "j1", version: 4 }),
-      { customer_id: "c1", pickup_address: "9 Oak Ave, Ocala, FL", pickup_lat: null, pickup_lng: null }, null);
-    expect(api.saveVehicle).toHaveBeenCalledWith("j1", 5, { make: "Chevrolet" }, null);
+      { customer_id: "c1", pickup_address: "9 Oak Ave, Ocala, FL", pickup_lat: null, pickup_lng: null }, null, false);
+    expect(api.saveVehicle).toHaveBeenCalledWith("j1", 5, { make: "Chevrolet" }, null, false);
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ version: 6 }), expect.stringContaining("Call updated"));
   });
 
@@ -64,7 +64,24 @@ describe("EditCall", () => {
     change(byLabel(root, "Reason for the correction"), "Customer called back");
     click(button(root, "Save changes"));
     await settle();
-    expect(api.saveDetails).toHaveBeenCalledWith(expect.anything(), { destination_notes: "Gate code at the office" }, "Customer called back");
+    expect(api.saveDetails).toHaveBeenCalledWith(expect.anything(), { destination_notes: "Gate code at the office" }, "Customer called back", false);
+  });
+
+  it("re-prices a dispatched call only when the dispatcher asks to", async () => {
+    const api = fakeApi();
+    const onRequote = vi.fn();
+    const { root, onSaved } = await open(job({ status: "en_route" }), api, { onRequote });
+    click(byLabel(root, "Re-price this call (change service, tow authority or vehicle class)"));
+    await settle();
+    change(byLabel(root, "Service type"), "lockout");
+    await settle();
+    expect(root.textContent).toContain("can't be invoiced until then");
+    change(byLabel(root, "Reason for the correction"), "Customer only locked out");
+    click(button(root, "Save changes"));
+    await settle();
+    expect(api.saveDetails).toHaveBeenCalledWith(expect.anything(), { service_type: "lockout", tow_authority: null }, "Customer only locked out", true);
+    expect(onSaved).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("old quote no longer counts"));
+    expect(onRequote).toHaveBeenCalled();
   });
 
   it("warns that a priced change on a quoted call needs a new estimate", async () => {
@@ -74,7 +91,7 @@ describe("EditCall", () => {
     expect(root.textContent).toContain("the old quote no longer counts");
     click(button(root, "Save changes"));
     await settle();
-    expect(api.saveVehicle).toHaveBeenCalledWith("j1", 4, { vehicle_class: "heavy" }, null);
+    expect(api.saveVehicle).toHaveBeenCalledWith("j1", 4, { vehicle_class: "heavy" }, null, false);
     expect(onRequote).toHaveBeenCalled();
   });
 
@@ -84,7 +101,7 @@ describe("EditCall", () => {
     change(byLabel(root, "Service type"), "lockout");
     click(button(root, "Save changes"));
     await settle();
-    expect(api.saveDetails).toHaveBeenCalledWith(expect.anything(), { service_type: "lockout", tow_authority: null }, null);
+    expect(api.saveDetails).toHaveBeenCalledWith(expect.anything(), { service_type: "lockout", tow_authority: null }, null, false);
   });
 
   it("offers to confirm a VIN whose check digit doesn't match", async () => {
@@ -100,7 +117,7 @@ describe("EditCall", () => {
     click(byLabel<HTMLInputElement>(root, "I checked the VIN"));
     click(button(root, "Save changes"));
     await settle();
-    expect(saveVehicle).toHaveBeenLastCalledWith("j1", 4, { vin: "1HGCM82633A004353", allow_unverified_vin: true }, null);
+    expect(saveVehicle).toHaveBeenLastCalledWith("j1", 4, { vin: "1HGCM82633A004353", allow_unverified_vin: true }, null, false);
   });
 
   it("says which part saved when the vehicle fails after the details", async () => {

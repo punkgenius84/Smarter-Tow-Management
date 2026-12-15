@@ -88,6 +88,37 @@ def _database_url_problems(
     return username
 
 
+MAIL_PROVIDERS = ("disabled", "resend", "console", "memory")
+
+
+def _mail_problems(source: Mapping[str, str], origins: list[str]) -> list[str]:
+    """Strict environments: mail is off unless MAIL_PROVIDER=resend is fully configured.
+
+    Leaving ``MAIL_PROVIDER`` unset (or ``disabled``) is allowed, so an existing deployment
+    keeps starting; password and PIN recovery by email simply stay unavailable there.
+    """
+    found: list[str] = []
+    provider = source.get("MAIL_PROVIDER", "disabled").strip().lower() or "disabled"
+    if provider not in MAIL_PROVIDERS:
+        return [f"MAIL_PROVIDER must be one of {', '.join(MAIL_PROVIDERS)}."]
+    if provider in ("console", "memory"):
+        return ["MAIL_PROVIDER console and memory are for development and tests only."]
+    if provider != "resend":
+        return found
+    if len(source.get("RESEND_API_KEY", "")) < 20:
+        found.append("RESEND_API_KEY must be set when MAIL_PROVIDER is resend.")
+    sender = source.get("RESEND_FROM_EMAIL", "").strip()
+    if "@" not in sender or any(ch in sender for ch in "\r\n"):
+        found.append("RESEND_FROM_EMAIL must be a sender address on your verified domain.")
+    base = source.get("APP_BASE_URL", "").strip().rstrip("/")
+    parts = urlsplit(base)
+    if parts.scheme != "https" or not parts.hostname or parts.path or parts.query:
+        found.append("APP_BASE_URL must be the web app's https:// origin.")
+    elif base not in {o.rstrip("/") for o in origins}:
+        found.append("APP_BASE_URL must be one of TRUSTED_ORIGINS.")
+    return found
+
+
 def problems(env: Mapping[str, str] | None = None, purpose: str = "release") -> list[str]:
     """Every configuration problem for the given environment (no values included).
 
@@ -158,6 +189,8 @@ def problems(env: Mapping[str, str] | None = None, purpose: str = "release") -> 
         if parts.path or parts.query or parts.fragment:
             found.append("TRUSTED_ORIGINS entries must be bare origins (no path or query).")
             break
+
+    found.extend(_mail_problems(source, origins))
 
     keys = {name: source.get(name, "") for name in SECRET_KEYS}
     for name, value in keys.items():
