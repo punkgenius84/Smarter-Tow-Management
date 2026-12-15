@@ -15,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
-from app import auth, invites, members
+from app import auth, company_profile, invites, members
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import In, MemberOut, Out
 from app.rate_limits import hit, limit_key
@@ -73,6 +73,16 @@ class RoleOut(Out):
 
 class RoleChangeIn(In):
     role: str
+
+
+class CompanyProfileIn(In):
+    name: str
+
+
+class CompanyProfileOut(Out):
+    company_id: UUID
+    name: str
+    timezone: str
 
 
 class MemberStatusIn(In):
@@ -185,3 +195,12 @@ def accept_invite(
     )
     db.commit()
     return {"email": accepted.email, "company_id": str(accepted.company_id)}
+
+
+@router.patch("/profile", response_model=CompanyProfileOut)
+def update_profile(body: CompanyProfileIn, actor: Writer, db: DB):
+    """Rename the company (owner). Shown in the app's top left."""
+    company = company_profile.rename_company(db, actor, name=body.name)
+    out = CompanyProfileOut(company_id=company.id, name=company.name, timezone=company.timezone)
+    db.commit()
+    return out
