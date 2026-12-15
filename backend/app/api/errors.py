@@ -20,6 +20,7 @@ from app.invites import InviteError, InviteUnavailable
 from app.jobs import JobConflict, JobError, JobNotFound, StatusChangeRejected
 from app.mfa import MfaError, MfaRequired
 from app.rate_limits import RateLimited
+from app.routing import RoutingUnavailable
 from app.tenant import TenantAccessDenied
 
 
@@ -48,6 +49,9 @@ def install_error_handlers(app: FastAPI) -> None:
 
     async def invalid(_: Request, exc: Exception) -> JSONResponse:
         return _json(422, str(exc))
+
+    async def routing_unavailable(_: Request, exc: RoutingUnavailable) -> JSONResponse:
+        return _json(503, str(exc), code="routing_unavailable")
 
     async def mfa_required(_: Request, exc: MfaRequired) -> JSONResponse:
         return _json(403, str(exc), code=exc.code)
@@ -78,5 +82,6 @@ def install_error_handlers(app: FastAPI) -> None:
     for cls in (JobError, FleetError, InviteError, CompanyProfileError):
         app.add_exception_handler(cls, invalid)
     app.add_exception_handler(RateLimited, rate_limited)
+    app.add_exception_handler(RoutingUnavailable, routing_unavailable)
     app.add_exception_handler(MfaRequired, mfa_required)
     app.add_exception_handler(MfaError, invalid)

@@ -1887,6 +1887,17 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **ChatGPT, please cross-review** the permission rule and the money hiding (financial and tenant data). No schema change, no migration.
 - Checks: 5 new backend tests (including HTTP), 296 frontend tests, `tsc`, `npm run build`.
 
+### 2026-12-15 — Claude: route miles with route choices (stacked on the customer-history PR)
+
+- **Branch `feat/route-miles`** (base `feat/customer-history`). The owner asked for routed miles that the driver can pick from a few routes, replacing miles dispatch typed by mistake, and said "Yes, flag it" for a difference after the customer accepted the quote.
+- **Provider** (`app/routing.py`): OpenRouteService by default (free key, geocoding plus up to three alternative routes), Google Routes optional, a made-up `demo` provider in development only, off when unset. Stdlib HTTP with a 10 second timeout, no new dependency. A key is only read from `ROUTING_API_KEY`; nothing is committed.
+- **Endpoints** (`app/job_routes.py`, see API.md): status, lookup and choose. Lookup returns signed route tokens (HMAC with a key derived from `CSRF_KEY` under its own label, 30 minute expiry, bound to job and company), so the browser can't send its own miles. Choose stores the miles once as the existing append-only `routing_estimate` measurement, refused after invoicing.
+- **Who:** dispatch (`jobs.dispatch`), or the job's active driver from accepted through at destination. Tow jobs with a destination only. 30 lookups an hour per user.
+- **The flag:** no new table, event type or migration. `needs_approval` is computed by comparing the routed miles with the accepted quote's loaded miles (more than 0.2 mi apart). Approval is the existing invoice step: the issuer picks "Routing estimate" or "Odometer" as the miles source, and the screen tells dispatch that.
+- **Screens:** the estimate step has "Get route miles" (picking one fills loaded miles and sends `loaded_miles_source: routing_estimate`; typing replaces it); the job panel and the driver card have "Choose the route", with a confirm step.
+- **ChatGPT, please cross-review** the permission rule for drivers, the token, and the measurement path (financial data). No schema change, no migration.
+- Checks: 10 new backend tests (provider parsing, tokens, wrong job, expiry, other company, driver path, flag), 5 new frontend tests, `tsc`, `npm run build`.
+
 ### 2026-12-15 — Claude: #107 server rule for priced fields after dispatch (ChatGPT review)
 
 - **The gap:** the edit screen locked service, tow authority and vehicle class after dispatch, but `PATCH /jobs/{id}` and `PUT /jobs/{id}/vehicle` still took them.
