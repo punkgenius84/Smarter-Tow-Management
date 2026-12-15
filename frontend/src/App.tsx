@@ -1,6 +1,7 @@
 import { CALL_TABS, type CallTab, inCallTab } from "./callTabs";
 import { brandParts } from "./brand";
 import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuthority";
+import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
@@ -108,6 +109,7 @@ export default function App() {
   const [selectedTruckId, setSelectedTruckId] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
   const [requoteOpen, setRequoteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [truckCheck, setTruckCheck] = useState<{ verdict: string; reasons: string[]; missing: string[] } | null>(null);
   const [jobActionMessage, setJobActionMessage] = useState("");
   const [pendingEstimate, setPendingEstimate] = useState<Snapshot | null>(null);
@@ -123,7 +125,7 @@ export default function App() {
   const forcedDriverMode = driverMode && page !== "driver";
   const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
   useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
-  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setRequoteOpen(false); setTruckCheck(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setRequoteOpen(false); setEditOpen(false); setTruckCheck(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const selectedJobVersion = selectedJob?.version;
@@ -266,6 +268,16 @@ export default function App() {
         setUser(null); setCsrf(""); setScreen("login");
       }
     }
+  }, []);
+  const editCallApi: EditCallApi = useMemo(() => ({
+    vehicle: jobId => api.jobVehicle(companyId, jobId),
+    saveDetails: (job, changes, reason, reprice) => api.updateJob(companyId, csrf, job.id, job.version, changes, reason, reprice),
+    saveVehicle: async (jobId, version, vehicle, reason, reprice) => { await api.setJobVehicle(companyId, csrf, jobId, version, vehicle, reason, reprice); },
+    reload: jobId => api.job(companyId, jobId)
+  }), [companyId, csrf]);
+  const callEdited = useCallback((job: Job, message: string) => {
+    setJobs(current => current.map(row => row.id === job.id ? { ...row, ...job } : row));
+    if (message) { setEditOpen(false); setJobActionMessage(message); }
   }, []);
   const refreshJobs = useCallback(async () => {
     try { setJobs(await api.jobs(companyId)); } catch (err) { reportError(err); }
@@ -581,7 +593,10 @@ export default function App() {
       const fresh = await api.job(companyId, job.id);
       const quote = await api.acceptQuote(companyId, csrf, job.id, pendingEstimate.id, fresh.version);
       setPendingEstimate(null); setCustomerAccepted(false); setRequoteOpen(false);
-      setJobActionMessage(`Customer acceptance recorded. Accepted quote: ${new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100)}. You can now assign a driver and truck.`);
+      const total = new Intl.NumberFormat("en-US", { style: "currency", currency: quote.currency }).format(quote.total_minor / 100);
+      setJobActionMessage(["new", "quoted"].includes(fresh.status)
+        ? `Customer acceptance recorded. Accepted quote: ${total}. You can now assign a driver and truck.`
+        : `Customer acceptance recorded. The call's new accepted quote is ${total}.`);
       setJobs(await api.jobs(companyId));
     } catch (err) { reportError(err); }
     finally { setBusy(false); }
@@ -915,14 +930,15 @@ export default function App() {
             <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
           </form></div></div>}
           {selectedJob && <section className="panel job-actions">
-            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>
+            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{!isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
+            {editOpen && <EditCall key={selectedJob.id} job={selectedJob} customers={customers} api={editCallApi} onSaved={callEdited} onRequoteNeeded={() => setRequoteOpen(true)} onClose={() => setEditOpen(false)} />}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
-            {(selectedJob.status === "new" || (selectedJob.status === "quoted" && requoteOpen)) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
-              <h3>{selectedJob.status === "quoted" ? "Update the customer estimate" : "1. Prepare the customer estimate"}</h3>
+            {(selectedJob.status === "new" || (requoteOpen && selectedJob.status !== "cancelled")) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
+              <h3>{selectedJob.status === "new" ? "1. Prepare the customer estimate" : selectedJob.status === "quoted" ? "Update the customer estimate" : "Re-price this call"}</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => setLoadedMiles(event.target.value)} /></label>
                 <label>Estimated deadhead return miles<input type="number" min="0" step="any" required value={deadheadMiles} onChange={event => setDeadheadMiles(event.target.value)} /></label>

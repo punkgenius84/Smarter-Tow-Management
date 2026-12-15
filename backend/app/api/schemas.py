@@ -89,12 +89,15 @@ class JobDetailsIn(In):
     expected_version: int
     changes: dict[str, Any]
     reason: str | None = None
+    # After dispatch, a change to what the accepted quote was priced on needs this.
+    reprice: bool = False
 
 
 class VehicleIn(In):
     expected_version: int
     vehicle: dict[str, Any]
     reason: str | None = None
+    reprice: bool = False
 
 
 class NoteIn(In):

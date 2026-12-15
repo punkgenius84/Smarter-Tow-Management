@@ -51,6 +51,11 @@ export type Job = {
   /** When the call was received; earlier than created_at for a back-entered paper call. */
   received_at?: string; paper_ref?: string | null;
 };
+export type JobVehicle = {
+  id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
+  color: string | null; plate: string | null; plate_state: string | null; drivable: boolean | null; keys_present: boolean | null;
+  condition_notes: string | null; vehicle_class: string | null; weight_lbs: number | null; low_clearance: boolean | null;
+};
 export type Customer = { id: string; customer_type: string; display_name: string; created_at: string };
 export type Contact = { id: string; customer_id: string; kind: "phone" | "email"; value: string; label: string | null; sms_consent: boolean; created_at: string };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
@@ -321,6 +326,11 @@ export const api = {
   addNote: (companyId: string, csrf: string, jobId: string, note: string, idempotencyKey: string) =>
     request<JobEvent>(`/companies/${companyId}/jobs/${jobId}/notes`, { method: "POST", body: { note, idempotency_key: idempotencyKey }, csrf }),
   job: (companyId: string, jobId: string) => request<Job>(`/companies/${companyId}/jobs/${jobId}`),
+  updateJob: (companyId: string, csrf: string, jobId: string, expectedVersion: number, changes: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<Job>(`/companies/${companyId}/jobs/${jobId}`, { method: "PATCH", body: { expected_version: expectedVersion, changes, reason, reprice }, csrf }),
+  jobVehicle: (companyId: string, jobId: string) => request<JobVehicle | null>(`/companies/${companyId}/jobs/${jobId}/vehicle`),
+  setJobVehicle: (companyId: string, csrf: string, jobId: string, expectedVersion: number, vehicle: Record<string, unknown>, reason: string | null, reprice = false) =>
+    request<JobVehicle>(`/companies/${companyId}/jobs/${jobId}/vehicle`, { method: "PUT", body: { expected_version: expectedVersion, vehicle, reason, reprice }, csrf }),
   myJobs: (companyId: string) => request<Job[]>(`/companies/${companyId}/me/jobs`),
   drivers: (companyId: string) => request<Driver[]>(`/companies/${companyId}/drivers`),
   trucks: (companyId: string) => request<Truck[]>(`/companies/${companyId}/trucks`),
