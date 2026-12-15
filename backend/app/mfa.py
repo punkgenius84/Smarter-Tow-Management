@@ -149,6 +149,14 @@ def _audit(db: Session, user_id: UUID, action: str, **details) -> None:
     )
 
 
+def _notice(db: Session, user_id: UUID, kind: str) -> None:
+    """Queue a security notice in this transaction (sent after commit, best-effort)."""
+    from app.notifications import queue_notice
+
+    at = db.scalar(select(func.now())).isoformat()
+    queue_notice(db, user_id=user_id, kind=kind, payload={"at": at})
+
+
 def _code_key(user_id: UUID) -> str:
     return rate_limits.limit_key("mfa-code", user_id)
 
@@ -288,6 +296,7 @@ def confirm_enrollment(db: Session, user: User, session: UserSession, *, code: o
     codes = _new_recovery_codes(db, user.id)
     session.mfa_verified_at = instant
     _audit(db, user.id, "auth.mfa_enabled", session_id=str(session.id))
+    _notice(db, user.id, "mfa_enabled")
     db.flush()
     return codes
 
@@ -355,6 +364,7 @@ def regenerate_recovery_codes(db: Session, user: User, *, code: object) -> list[
         raise MfaCodeRejected()
     codes = _new_recovery_codes(db, user.id)
     _audit(db, user.id, "auth.mfa_recovery_codes_regenerated")
+    _notice(db, user.id, "mfa_recovery_codes_regenerated")
     db.flush()
     return codes
 
@@ -388,4 +398,5 @@ def disable(db: Session, user: User, *, current_password: object, code: object) 
         .values(mfa_verified_at=None)
     ).rowcount
     _audit(db, user.id, "auth.mfa_disabled", sessions_cleared=cleared)
+    _notice(db, user.id, "mfa_disabled")
     db.flush()

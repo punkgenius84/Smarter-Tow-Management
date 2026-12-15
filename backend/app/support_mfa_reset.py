@@ -43,6 +43,7 @@ from app.models import (
     UserTotp,
     normalize_email,
 )
+from app.notifications import queue_notice
 from app.operator_identity import operator_identity
 
 MIN_REASON_CHARS = 10
@@ -126,6 +127,13 @@ def reset_user_mfa(
                 "enrollment_confirmed": enrollment.confirmed_at is not None,
             },
         )
+    )
+    # Through the outbox, so this operator command never needs the mail key (M3).
+    queue_notice(
+        db,
+        user_id=user.id,
+        kind="mfa_reset_by_support",
+        payload={"at": db.scalar(select(func.now())).isoformat()},
     )
     db.flush()
     return MfaResetResult(user.id, codes, revoked)
