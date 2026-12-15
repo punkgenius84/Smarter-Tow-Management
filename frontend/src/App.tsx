@@ -1,4 +1,6 @@
 import { CALL_TABS, type CallTab, inCallTab } from "./callTabs";
+import { BRAND } from "./brand";
+import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuthority";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, inviteTokenFromHash, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
@@ -31,7 +33,7 @@ type Enrollment = { secret: string; otpauth_uri: string };
 const explain = (error: unknown) => error instanceof Error ? error.message : "Something went wrong.";
 
 function Brand() {
-  return <a className="brand" href="/" aria-label="Smarter Tow Management home"><span className="brand-mark">ST</span><span>SMARTER <strong>TOW MANAGEMENT</strong></span></a>;
+  return <a className="brand" href="/" aria-label={`${BRAND.label} home`}><span className="brand-mark">{BRAND.mark}</span><span className="brand-name"><strong>{BRAND.lead}</strong> {BRAND.rest}</span></a>;
 }
 
 /** Evidence loaders for one job, stable across renders so the panel doesn't reload. */
@@ -85,6 +87,7 @@ export default function App() {
   const [newCallOpen, setNewCallOpen] = useState(false);
   const [callTab, setCallTab] = useState<CallTab>("active");
   const [serviceType, setServiceType] = useState("");
+  const [towAuthority, setTowAuthority] = useState("");
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
   const [pickupNotes, setPickupNotes] = useState("");
@@ -481,10 +484,11 @@ export default function App() {
         ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
+        ...towAuthorityField(serviceType, towAuthority),
         ...(Object.keys(vehicle).length ? { vehicle } : {}),
         ...paper.fields
       }, idempotencyKey);
-      setNewCallOpen(false); setServiceType(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
+      setNewCallOpen(false); setServiceType(""); setTowAuthority(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
       setPaperCall(emptyPaperCall);
       clearActionKey(`create-job:${companyId}`);
@@ -642,7 +646,7 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">ST</span><p>Checking your secure session…</p></main>;
+  if (screen === "loading") return <main className="loading-screen"><span className="brand-mark">{BRAND.mark}</span><p>Checking your secure session…</p></main>;
 
   if (screen === "invite" && inviteToken) return <main className="auth-screen"><section className="auth-card">
     <Brand />
@@ -820,6 +824,7 @@ export default function App() {
               <PaperCallFields draft={paperCall} onChange={patch => setPaperCall(current => ({ ...current, ...patch }))} />
               <label>Service type<select value={serviceType} onChange={event => setServiceType(event.target.value)} required><option value="">Select service</option>{["tow","jump_start","lockout","tire_change"].map(item => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
               <label className="span-two">Pickup address<input value={pickup} onChange={event => setPickup(event.target.value)} required placeholder="Street address, city, state" /></label>
+              {needsTowAuthority(serviceType) && <label className="span-two">Who authorized this tow?<select value={towAuthority} onChange={event => setTowAuthority(event.target.value)} required><option value="">Select one</option>{TOW_AUTHORITIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
               {serviceType === "tow" && <>
                 <label>Vehicle class<select value={vehicleClass} onChange={event => setVehicleClass(event.target.value)}><option value="">Unknown</option><option value="light">Light</option><option value="medium">Medium</option><option value="heavy">Heavy</option></select></label>
                 <label>Approximate vehicle weight (lbs)<input type="number" min="1" step="1" value={vehicleWeight} onChange={event => setVehicleWeight(event.target.value)} placeholder="If known" /></label>
@@ -830,7 +835,7 @@ export default function App() {
             </div>
             <p className="fine-print">Only services with an active company rate sheet are offered here. Fuel delivery, winch-out, transport and accident recovery remain unavailable until priced. A quote is required before dispatch.</p>
             {error && <p className="error" role="alert">{error}</p>}
-            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim()}>{busy ? "Creating…" : "Create call"}</button>
+            <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
           </form></div></div>}
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div>

@@ -43,7 +43,7 @@
 /* App shell: main menu across the top, a side menu inside Settings, page title, content. */
 .app-shell{min-height:100vh;display:flex;flex-direction:column}
 .app-topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:22px;min-height:58px;padding:0 22px;background:var(--topbar);color:var(--on-topbar);border-bottom:3px solid var(--stripe)}
-.app-topbar .brand{font-size:10px}.app-topbar .brand strong{color:var(--on-topbar)}.app-topbar .brand-mark{width:32px;height:32px;border-radius:9px}
+.app-topbar .brand{font-size:10px}.brand-name{color:var(--silver)}.brand-name strong{color:var(--accent)}.app-topbar .brand strong{color:var(--accent)}.app-topbar .brand-mark{width:32px;height:32px;border-radius:9px}
 .top-nav{display:flex;align-items:center;gap:2px;flex:1;min-width:0;overflow-x:auto}
 .top-link{border:0;border-radius:7px;background:transparent;color:var(--topbar-muted);padding:9px 13px;font-size:14px;font-weight:650;white-space:nowrap}
 .top-link:hover{color:var(--on-topbar)}.top-link.active{background:var(--topbar-active);color:var(--on-topbar);box-shadow:inset 0 -3px 0 var(--accent)}
