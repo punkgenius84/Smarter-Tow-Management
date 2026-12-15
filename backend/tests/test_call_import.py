@@ -213,6 +213,26 @@ def test_rows_sharing_a_phone_make_one_new_customer(db: Session, shop) -> None:
                      .where(ImportedCall.customer_id == robert.id)) == 3
 
 
+def test_a_phone_added_by_a_later_row_still_matches(db: Session, shop) -> None:
+    """ChatGPT re-review on #113: the first row has no phone, the second adds one by name,
+    and a third row with another name and that phone joins the same new customer."""
+    data = (
+        "Call #,Date,Customer,Phone\r\n"
+        "3001,12/01/2026,Robert Smith,\r\n"
+        "3002,12/02/2026,Robert Smith,352-555-0177\r\n"
+        "3003,12/03/2026,Bob Smith,(352) 555-0177\r\n"
+    )
+    mapping = {"call_ref": 0, "call_date": 1, "customer_name": 2, "phone": 3}
+    shown = preview(db, shop.owner, mapping, data)
+    assert shown["counts"]["new_customers"] == 1
+    assert any("Same phone" in n for n in shown["rows"][2]["notes"])
+    done = run(db, shop.owner, mapping, data)
+    assert done["created"] == 3 and done["customers_created"] == 1
+    (robert,) = db.scalars(select(Customer).where(Customer.display_name.like("%Smith")))
+    assert db.scalar(select(func.count()).select_from(ImportedCall)
+                     .where(ImportedCall.customer_id == robert.id)) == 3
+
+
 def test_the_same_call_number_from_another_system_is_a_different_call(db: Session, shop) -> None:
     """ChatGPT review on #113: call numbers are only unique within one source system."""
     assert run(db, shop.owner)["created"] == 3

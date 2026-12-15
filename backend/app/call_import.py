@@ -310,6 +310,12 @@ def _plan(db: Session, actor: TenantContext, table: Table, mapping: dict[str, in
                     ):
                         notes.append("Same phone as an earlier row, so it goes with that "
                                      "new customer.")
+                    # Whichever way this row found the new customer, its own name and phone
+                    # now point there too, so a later row matching either one joins it.
+                    if phone:
+                        pending_phones.setdefault(phone, entry["pending_key"])
+                    if display:
+                        pending_names.setdefault(display.lower(), entry["pending_key"])
                 else:
                     entry["pending_key"] = display.lower()
                     pending_names[display.lower()] = entry["pending_key"]
