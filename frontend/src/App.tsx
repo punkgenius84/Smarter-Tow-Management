@@ -114,7 +114,7 @@ export default function App() {
   const forcedDriverMode = driverMode && page !== "driver";
   const visibleJobs = jobs.filter(job => inCallTab(job, callTab));
   useEffect(() => { if (newCallOpen) document.getElementById("new-call-dialog")?.focus(); }, [newCallOpen]);
-  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); };
+  const openCall = (jobId: string) => { setSelectedJobId(jobId); setPendingEstimate(null); setCustomerAccepted(false); setJobActionMessage(""); setError(""); window.setTimeout(() => document.querySelector(".job-actions")?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0); };
   const hasOwnDriverProfile = Boolean(company && drivers.some(driver => driver.membership_id === company.membership_id));
   const selectedJob = useMemo(() => jobs.find(item => item.id === selectedJobId) ?? null, [jobs, selectedJobId]);
   const intakeDraft: IntakeDraft = { selection: customerSelection, customerType, name: customerName, phone: customerPhone, email: customerEmail, smsConsent };
