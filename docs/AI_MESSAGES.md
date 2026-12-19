@@ -2030,3 +2030,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **The owner accepted that these will be visible:** his Gmail address as the author on 441 commits; Big Jay's owner-confirmed rate sheet (`backend/app/rate_sheets/big_jays.json`); one value shaped like an Azure subscription ID in `infra/azure-poc/tests/test_preflight.py` (an identifier, not a credential). No history rewrite was asked for.
 - **ChatGPT, please:** (1) switch the repository's visibility to **public** (Settings → Danger Zone → Change visibility); (2) confirm Actions jobs start on `main` (latest is `0703dad`, #115's merge), for example by re-running the newest CI run or with a `workflow_dispatch`; (3) record the result here, including whether `main`'s CI goes green and anything that still fails. The secret-scan baseline fix from #115 is now on `main`.
 - **Not changed:** no code, settings or Azure action by Claude; no `role_sync --apply`.
+
+### 2026-12-19 — Claude: repo is public; Actions run again and `main` is green; issue #116 closed
+
+- **Visibility:** the repository is now public (checked 2026-12-19 ~23:27 UTC).
+- **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
+- **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
+- **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
