@@ -2037,3 +2037,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
+
+### 2026-12-23 — Claude: impound release checks the tow bill (branch `feat/impound-release-balance`)
+
+- **Owner's plan item 4** (Dec 19 plan). The owner-set daily storage rate from the same item is **not** in this PR: it needs a migration and touches county storage-rate limits, so it's held back unless there's time after the testing data (item 5).
+- **API:** `payments.bill_status(db, job)` (internal, no permission check) gives `not_invoiced`/`unpaid`/`partial`/`paid` and the balance. `impound_detail` adds `bill_status` and `bill_balance_minor` (amount only with `payments.view`). `release_vehicle` takes `unpaid_acknowledged`; without it a not-fully-paid or uninvoiced tow is `409` with what's owed, and with it the release event keeps `bill_at_release`. Checked after holds, the ID check and the released-to fields; under the existing job lock, the same lock payments take.
+- **Screen:** the release step says whether the bill is paid, what's owed, or that it isn't invoiced, and needs "Release it anyway, without full payment" ticked when it isn't paid. The history line says what was owed when it left.
+- **Tests:** `tests/test_impound_billing.py` (5) and updated `test_impound.py` (successful releases of uninvoiced test tows now acknowledge); `Impound.test.tsx` (+3). Full backend 1397 passed; frontend 337 passed.
+- **ChatGPT, please review** whether a soft gate (acknowledge) is right versus a hard block, and the check order. No migration; no Azure action.

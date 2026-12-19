@@ -48,6 +48,7 @@ from app.impound_models import (
 from app.job_models import TOWING_SERVICES, Job, JobStatus, JobVehicle
 from app.jobs import JobConflict, JobError, JobNotFound, _company_job
 from app.models import AuditEvent, User
+from app.payments import PAYMENTS_VIEW, bill_status
 from app.tenant import TenantContext, scope_to_company
 
 IMPOUND_VIEW = "impound.view"
@@ -373,11 +374,14 @@ def release_vehicle(
     released_to_role: Any,
     id_checked: Any,
     note: Any = None,
+    unpaid_acknowledged: Any = False,
 ) -> ImpoundEvent:
     """Hand the vehicle over. Refused while any hold is active or without an ID check.
 
-    Payment isn't checked here yet: recorded payments arrive in Milestone 7. Staff place an
-    "unpaid" hold if a vehicle mustn't leave before it's paid for.
+    The tow bill is checked too: while it isn't paid in full (or isn't invoiced yet), the
+    release needs ``unpaid_acknowledged`` so nobody lets a vehicle go without seeing that.
+    What was owed at that moment is kept on the release. A vehicle that mustn't leave
+    unpaid still gets an "unpaid" hold, which blocks release outright.
     """
     require_permission(db, actor, IMPOUND_RELEASE)
     record = _record(db, actor, impound_id, lock_job=True)
@@ -400,6 +404,23 @@ def release_vehicle(
     why = _text(note, "Note", max_len=500, required=False)
     if why:
         details["note"] = why
+    job = db.scalar(
+        select(Job).where(Job.company_id == actor.company_id, Job.id == record.job_id)
+    )
+    bill = bill_status(db, job) if job is not None else {"status": "not_invoiced"}
+    if bill["status"] != "paid" and unpaid_acknowledged is not True:
+        owed = (
+            "isn't invoiced yet" if bill["status"] == "not_invoiced"
+            else f"still has ${bill['balance_minor'] / 100:,.2f} owed"
+        )
+        raise ImpoundConflict(
+            f"The tow bill for this vehicle {owed}. Confirm you're releasing it anyway, "
+            "or record the payment first."
+        )
+    if bill["status"] != "paid":
+        details["bill_at_release"] = {
+            "status": bill["status"], "balance_minor": bill.get("balance_minor", 0)
+        }
     event = _event(db, actor, record, ImpoundEventKind.RELEASED, details)
     _audit(db, actor, "impound.released", "impound_record", record.id, **details)
     db.flush()
@@ -528,6 +549,18 @@ def impound_detail(db: Session, actor: TenantContext, *, impound_id: UUID) -> di
         "parties": current_parties(db, actor, job_id=record.job_id),
         "can_manage": IMPOUND_MANAGE in granted,
         "can_release": IMPOUND_RELEASE in granted,
+        **_bill(db, actor, record.job_id, granted),
+    }
+
+
+def _bill(db: Session, actor: TenantContext, job_id: UUID, granted: frozenset[str]) -> dict:
+    """The tow bill's status for the release screen; the amount only with payments.view."""
+    job = db.scalar(select(Job).where(Job.company_id == actor.company_id, Job.id == job_id))
+    bill = bill_status(db, job) if job is not None else {"status": "not_invoiced"}
+    shows_money = PAYMENTS_VIEW in granted
+    return {
+        "bill_status": bill["status"],
+        "bill_balance_minor": bill.get("balance_minor", 0) if shows_money else None,
     }
 
 
