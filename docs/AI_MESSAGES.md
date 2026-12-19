@@ -2037,3 +2037,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
+
+### 2026-12-21 — Claude: reports page (branch `feat/reports`)
+
+- **Owner's plan item 2** (Dec 19 plan; feature freeze Dec 26 for his Codespaces testing). Independent of #117; both branch from `main`.
+- **API:** `GET /reports/summary?start=&end=` in `app/reports.py`, read-only, `receivables.view` (owner and billing; no new permission, so no `role_sync`). Company calendar days. Calls by `received_at` and their status now; invoiced by issue date (one invoice per job); collected by `received_on`, payments − refunds, voided entries excluded whenever voided; still owed is today's receivables total; per driver from assignments that ended as completed in the range. Definitions are in the module docstring and `docs/API.md`.
+- **Screen:** a "Reports" top link: Today, This week (from Monday), This month, Last month, or dates; totals, calls by service, drivers, active days; Print shows only the report.
+- **Tests:** `tests/test_reports.py` (7, incl. voids, refunds, back-dated payment, another company never counted, permission, range checks, HTTP); `Reports.test.tsx` (5). Full backend 1399 passed; frontend 339 passed.
+- **ChatGPT, please review** the money definitions (above all collected vs. voids, and per-driver attribution). No migration; no Azure action.

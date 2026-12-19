@@ -321,6 +321,14 @@ export type Receivables = {
   total_outstanding_minor: number;
 };
 
+export type CompanyReport = {
+  start: string; end: string;
+  calls: { total: number; completed: number; cancelled: number; unable_to_service: number; open: number; by_service: Record<string, number> };
+  money: { invoiced_minor: number; invoice_count: number; paid_minor: number; refunded_minor: number; collected_minor: number; outstanding_now_minor: number };
+  drivers: { driver_id: string; name: string; completed_calls: number; invoiced_minor: number; uninvoiced_calls: number }[];
+  days: { date: string; calls: number; invoiced_minor: number; collected_minor: number }[];
+};
+
 export const api = {
   preAuthCsrf: () => request<{ csrf_token: string }>("/auth/csrf"),
   loginWithPreAuth: async (email: string, password: string, token: string) => {
@@ -503,6 +511,8 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/jobs/${jobId}/refunds`, { method: "POST", body, csrf }),
   voidPayment: (companyId: string, csrf: string, entryId: string, reason: string, idempotency_key: string) =>
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
+  reportSummary: (companyId: string, start: string, end: string) =>
+    request<CompanyReport>(`/companies/${companyId}/reports/summary?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
   receivables: (companyId: string, asOf?: string) =>
     request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
   jobNotices: (companyId: string, jobId: string) => request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`),
