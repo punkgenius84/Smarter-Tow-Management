@@ -49,6 +49,14 @@ fi
 # geocoding.geo.census.gov. Set GEOCODER=demo to test offline, or off to turn it off.
 export GEOCODER="${GEOCODER:-census}"
 
+# Development mail: nothing is sent. Reset and verification emails print in the terminal
+# that runs the API, so the links can be opened while testing. Never set these outside a
+# developer's own machine or codespace (config_check refuses console mail in staging and
+# production).
+export MAIL_PROVIDER="${MAIL_PROVIDER:-console}"
+export MAIL_DEV_SHOW_LINKS="${MAIL_DEV_SHOW_LINKS:-1}"
+export APP_BASE_URL="${APP_BASE_URL:-$WEB_ORIGIN}"
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export REPO_ROOT
 if [[ -x "$REPO_ROOT/backend/.venv/bin/python" ]]; then
