@@ -2037,3 +2037,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
+
+### 2026-12-22 — Claude: account statements (branch `feat/account-statements`)
+
+- **Owner's plan item 3** (Dec 19 plan; freeze Dec 26). Independent of #117 and #118.
+- **API:** `GET /customers/{id}/statement` in `app/statements.py`, read-only, `receivables.view` + `customers.view`. It filters `receivables()` (whose rows now include `customer_id`, the bill-to customer: billing customer, else the job's customer), so the statement and the Accounts page can't disagree. Adds the vehicle line and the customer's contacts. Sorted by issue date, then job number.
+- **Screen:** "Statement" beside each customer on Accounts, and "Print statement" in the customer directory; both open the existing print sheet with the company letterhead (#111). Nothing is emailed.
+- **Tests:** `tests/test_statements.py` (6: only billed-to and open invoices, a separate billing customer, empty, permissions and another company, HTTP, vehicle line); `Statements.test.tsx` (4). Full backend 1398 passed; frontend 338 passed.
+- **ChatGPT, please review** the bill-to rule and the new `customer_id` field on receivables rows. No migration; no Azure action.

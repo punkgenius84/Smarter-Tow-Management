@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type Job, type JobPayments, type MoneyInput, type PaymentEntry, type Receivables } from "./api";
+import { ApiError, type Branding, type CustomerStatement, type Job, type JobPayments, type MoneyInput, type PaymentEntry, type Receivables } from "./api";
+import { StatementSheet } from "./Statements";
 import { formatMoney } from "./money";
 
 export type PaymentsApi = {
@@ -175,8 +176,13 @@ export function JobPaymentsPanel({ job, api }: { job: Job; api: PaymentsApi }) {
 }
 
 /** Invoices with money still owed, grouped by how long since they were issued. */
-export function ReceivablesPage({ api }: { api: PaymentsApi }) {
+export function ReceivablesPage({ api, statements }: {
+  api: PaymentsApi;
+  /** Printable account statements; left out when the company's letterhead isn't loaded. */
+  statements?: { branding: Branding; load: (customerId: string) => Promise<CustomerStatement> };
+}) {
   const [data, setData] = useState<Receivables | null>(null);
+  const [statementFor, setStatementFor] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     let live = true;
@@ -196,7 +202,7 @@ export function ReceivablesPage({ api }: { api: PaymentsApi }) {
       <thead><tr><th>Job</th><th>Customer</th><th>Issued</th><th>Days</th><th>Invoice</th><th>Paid</th><th>Balance</th></tr></thead>
       <tbody>{data.rows.map(row => <tr key={row.invoice_id}>
         <td>#{row.job_number}</td>
-        <td>{row.customer ?? "No customer recorded"}</td>
+        <td>{row.customer ?? "No customer recorded"}{statements && row.customer_id && <> <button type="button" className="link-button" onClick={() => setStatementFor(row.customer_id ?? "")}>Statement</button></>}</td>
         <td>{day(row.issued_on)}</td>
         <td>{row.days_outstanding}</td>
         <td>{usd(row.total_minor)}</td>
@@ -205,5 +211,6 @@ export function ReceivablesPage({ api }: { api: PaymentsApi }) {
       </tr>)}</tbody>
     </table>}
     <p className="fine-print">Days count calendar days since the invoice was issued, as of {day(data.as_of)}. No late fees or interest are added.</p>
+    {statements && statementFor && <StatementSheet customerId={statementFor} branding={statements.branding} load={statements.load} onClose={() => setStatementFor("")} />}
   </section>;
 }
