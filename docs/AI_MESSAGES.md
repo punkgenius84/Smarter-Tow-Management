@@ -2038,7 +2038,7 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
 
-### 2026-12-22 — Claude: account statements (branch `feat/account-statements`)
+### 2026-12-19 — Claude: account statements (branch `feat/account-statements`)
 
 - **Owner's plan item 3** (Dec 19 plan; freeze Dec 26). Independent of #117 and #118.
 - **API:** `GET /customers/{id}/statement` in `app/statements.py`, read-only, `receivables.view` + `customers.view`. It filters `receivables()` (whose rows now include `customer_id`, the bill-to customer: billing customer, else the job's customer), so the statement and the Accounts page can't disagree. Adds the vehicle line and the customer's contacts. Sorted by issue date, then job number.
