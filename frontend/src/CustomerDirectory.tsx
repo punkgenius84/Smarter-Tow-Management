@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
-import { ApiError, type Contact, type Customer, type CustomerHistory } from "./api";
+import { ApiError, type Branding, type Contact, type Customer, type CustomerHistory, type CustomerStatement } from "./api";
+import { StatementSheet } from "./Statements";
 import { formatMoney } from "./money";
 import { TOW_AUTHORITIES } from "./towAuthority";
 
@@ -25,13 +26,16 @@ function loadError(err: unknown, what: string): string {
  * the company (the caller passes `companyId` through the company-scoped API), and the caller
  * remounts this component with `key={companyId}` so nothing carries over between companies.
  */
-export function CustomerDirectory({ search, contacts, history, openJob }: {
+export function CustomerDirectory({ search, contacts, history, openJob, statements }: {
   search: (query: string) => Promise<Customer[]>;
   contacts: (customerId: string) => Promise<Contact[]>;
   /** The customer's calls and invoices, newest first. */
   history?: (customerId: string) => Promise<CustomerHistory>;
   openJob?: (jobId: string) => void;
+  /** Printable account statements (owner and billing); left out when not offered. */
+  statements?: { branding: Branding; load: (customerId: string) => Promise<CustomerStatement> };
 }) {
+  const [statementOpen, setStatementOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -114,7 +118,7 @@ export function CustomerDirectory({ search, contacts, history, openJob }: {
           : !calls ? <p className="muted" role="status">Loading past calls…</p>
           : !calls.jobs.length && !calls.imported_calls?.length ? <p className="muted">No calls for this customer yet.</p>
           : <>
-            {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}</p>}
+            {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}{statements && <> <button type="button" className="link-button" onClick={() => setStatementOpen(true)}>Print statement</button></>}</p>}
             {calls.jobs.length > 0 && <div className="table-wrap"><table>
               <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Status</th><th>Authorized by</th>{calls.shows_money && <><th>Invoice</th><th>Paid</th><th>Owed</th></>}</tr></thead>
               <tbody>{calls.jobs.map(row => <tr key={row.job_id}>
@@ -151,5 +155,6 @@ export function CustomerDirectory({ search, contacts, history, openJob }: {
           </>}
       </div>}
     </div>}
+    {statements && statementOpen && selected && <StatementSheet customerId={selected.id} branding={statements.branding} load={statements.load} onClose={() => setStatementOpen(false)} />}
   </section>;
 }
