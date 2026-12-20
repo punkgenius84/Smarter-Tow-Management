@@ -477,10 +477,10 @@ def test_driver_sees_only_their_own_jobs(db: Session, shop: Shop) -> None:
     assert job_history(db, dee_ctx, job_id=mine.id)
     with pytest.raises(JobError, match="not found"):
         get_job(db, dee_ctx, job_id=theirs.id)
-    # Billing has jobs.view but isn't assigned anything: sees nothing, finds nothing.
+    # Billing isn't assigned anything, so its own driver list is empty; it reads the office
+    # board instead (jobs.view_all), to invoice and record payments.
     assert my_jobs(db, shop.billing) == []
-    with pytest.raises(JobError, match="not found"):
-        get_job(db, shop.billing, job_id=mine.id)
+    assert get_job(db, shop.billing, job_id=mine.id).id == mine.id
     assert my_jobs(db, eli_ctx)[0].id == theirs.id
 
 
