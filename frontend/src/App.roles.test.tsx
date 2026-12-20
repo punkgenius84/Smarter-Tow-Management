@@ -53,11 +53,18 @@ describe("App: the job panel follows the member's permissions", () => {
     expect(headings(view)).toContain("Payments");
   });
 
+  it("offers Re-quote only to someone who can make quotes", async () => {
+    const dispatchOnly = await openJobAs(DISPATCHER.filter(p => p !== "pricing.quote.create"));
+    expect(headings(dispatchOnly).some(h => h.includes("Assign a qualified driver"))).toBe(true);
+    expect(buttons(dispatchOnly)).not.toContain("Re-quote");
+  });
+
   it("still shows dispatch controls to a dispatcher", async () => {
     const view = await openJobAs(DISPATCHER);
     expect(buttons(view)).toContain("+ New call");
     expect(buttons(view)).toContain("Edit call");
     expect(headings(view).some(h => h.includes("Assign a qualified driver"))).toBe(true);
+    expect(buttons(view)).toContain("Re-quote");
     expect(view.textContent).toContain("Dispatch note");
   });
 });
