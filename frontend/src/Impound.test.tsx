@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ImpoundDetail, type Job, type JobParty } from "./api";
-import { billNotice, ImpoundLot, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
+import { billNotice, ImpoundLot, storageText, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 const VEHICLE = {
@@ -115,6 +115,21 @@ describe("ImpoundRecord", () => {
     click(release);
     await settle();
     expect(api.release).toHaveBeenCalledWith("i1", expect.objectContaining({ unpaid_acknowledged: true }));
+  });
+
+  it("shows the storage total on the release step when the owner set a rate", async () => {
+    const storage = { daily_rate_minor: 3500, days: 4, total_minor: 14000 };
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "paid", bill_balance_minor: 0, storage })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.querySelector(".storage-line")?.textContent).toBe("Storage: $35.00 a day × 4 days = $140.00. It isn't added to the tow invoice.");
+  });
+
+  it("leaves the storage line off without a rate", async () => {
+    const view = render(<ImpoundRecord impoundId="i1" api={impoundApi({ load: vi.fn(async () => detail({ storage: null })) })} />);
+    await settle();
+    expect(view.querySelector(".storage-line")).toBeNull();
+    expect(storageText({ daily_rate_minor: 2500, days: 1, total_minor: 2500 })).toContain("× 1 day =");
   });
 
   it("releases a paid vehicle without the extra question", async () => {

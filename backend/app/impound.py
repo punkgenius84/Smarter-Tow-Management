@@ -47,7 +47,7 @@ from app.impound_models import (
 )
 from app.job_models import TOWING_SERVICES, Job, JobStatus, JobVehicle
 from app.jobs import JobConflict, JobError, JobNotFound, _company_job
-from app.models import AuditEvent, User
+from app.models import AuditEvent, Company, User
 from app.payments import PAYMENTS_VIEW, bill_status
 from app.tenant import TenantContext, scope_to_company
 
@@ -421,6 +421,9 @@ def release_vehicle(
         details["bill_at_release"] = {
             "status": bill["status"], "balance_minor": bill.get("balance_minor", 0)
         }
+    storage = _storage_now(db, actor, record)
+    if storage is not None:
+        details["storage_at_release"] = storage
     event = _event(db, actor, record, ImpoundEventKind.RELEASED, details)
     _audit(db, actor, "impound.released", "impound_record", record.id, **details)
     db.flush()
@@ -550,18 +553,56 @@ def impound_detail(db: Session, actor: TenantContext, *, impound_id: UUID) -> di
         "can_manage": IMPOUND_MANAGE in granted,
         "can_release": IMPOUND_RELEASE in granted,
         **_bill(db, actor, record.job_id, granted),
+        "storage": _storage(db, actor, record, s["released"], granted),
     }
 
 
-# Money kept on an event (what was owed at release). Only people with payments.view see it;
-# everyone with impound.view still sees the rest of the history.
-_MONEY_DETAILS = frozenset({"bill_at_release"})
+# Money kept on an event (what was owed and the storage figure at release). Only people with
+# payments.view see it; everyone with impound.view still sees the rest of the history.
+_MONEY_DETAILS = frozenset({"bill_at_release", "storage_at_release"})
 
 
 def _shown(details: dict, granted: frozenset[str]) -> dict:
     if PAYMENTS_VIEW in granted:
         return details
     return {k: v for k, v in details.items() if k not in _MONEY_DETAILS}
+
+
+def _daily_rate(db: Session, actor: TenantContext) -> int | None:
+    return db.scalar(
+        select(Company.impound_daily_rate_minor).where(Company.id == actor.company_id)
+    )
+
+
+def _storage_now(db: Session, actor: TenantContext, record: ImpoundRecord) -> dict | None:
+    """The owner's daily rate times the days stored so far, or None with no rate set.
+
+    Shown only: never added to an invoice, and no legal limit is applied.
+    """
+    rate = _daily_rate(db, actor)
+    if rate is None:
+        return None
+    days = _days_held(db, record, None)
+    return {"daily_rate_minor": rate, "days": days, "total_minor": rate * days}
+
+
+def _storage(
+    db: Session,
+    actor: TenantContext,
+    record: ImpoundRecord,
+    released: ImpoundEvent | None,
+    granted: frozenset[str],
+) -> dict | None:
+    """Storage for the release screen; only for people who can see money (payments.view).
+
+    A released vehicle shows what was worked out at its release, so a later rate change
+    doesn't rewrite it; one released before any rate was set shows none.
+    """
+    if PAYMENTS_VIEW not in granted:
+        return None
+    if released is not None:
+        return released.details.get("storage_at_release")
+    return _storage_now(db, actor, record)
 
 
 def _bill(db: Session, actor: TenantContext, job_id: UUID, granted: frozenset[str]) -> dict:

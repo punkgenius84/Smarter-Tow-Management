@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
-  ApiError, type HoldInput, type ImpoundDetail, type ImpoundRow, type ImpoundVehicle, type IntakeInput, type Job,
+  ApiError, type HoldInput, type ImpoundDetail, type ImpoundRow, type ImpoundStorage, type ImpoundVehicle, type IntakeInput, type Job,
   type JobParty, type PartyInput, type ReleaseInput
 } from "./api";
 import { formatMoney } from "./money";
@@ -55,6 +55,12 @@ function unpaidAtRelease(value: unknown): string {
   const bill = value as { status?: string; balance_minor?: number };
   if (bill.status === "not_invoiced") return ", released before it was invoiced";
   return typeof bill.balance_minor === "number" ? `, released with ${formatMoney(bill.balance_minor, "USD")} still owed` : ", released unpaid";
+}
+
+/** The storage line: the owner's daily rate × days stored. Shown only; it isn't on the invoice. */
+export function storageText(storage: ImpoundStorage): string {
+  const days = `${storage.days} day${storage.days === 1 ? "" : "s"}`;
+  return `Storage: ${formatMoney(storage.daily_rate_minor, "USD")} a day × ${days} = ${formatMoney(storage.total_minor, "USD")}. It isn't added to the tow invoice.`;
 }
 
 /** The release screen's line about the tow bill, and whether releasing needs a confirmation. */
@@ -120,8 +126,9 @@ export function ImpoundRecord({ impoundId, api, onChanged }: { impoundId: string
     <div className="impound-head">
       <h3>{vehicleLabel(data.vehicle)}</h3>
       <p>{data.job_number ? `Job #${data.job_number} · ` : ""}{open ? <>At <strong>{data.location}</strong> · held {daysText(data.days_held)}</> : <>Released {when(data.released_at!)} after {daysText(data.days_held)}</>}</p>
-      <p className="fine-print">Taken in by {data.intake_by} on {when(data.intake_at)}{data.keys_present === true ? " · keys with vehicle" : data.keys_present === false ? " · no keys" : ""}. Day count is calendar days for reference only; no storage fees are charged by this screen.</p>
+      <p className="fine-print">Taken in by {data.intake_by} on {when(data.intake_at)}{data.keys_present === true ? " · keys with vehicle" : data.keys_present === false ? " · no keys" : ""}. Days are counted as calendar days since intake (the intake day is day 0).</p>
       {data.condition_notes && <p className="muted">Condition at intake: {data.condition_notes}</p>}
+      {!open && data.storage && <p className="muted">At release: {storageText(data.storage)}</p>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="success-note" role="status">{notice}</p>}
@@ -155,6 +162,7 @@ export function ImpoundRecord({ impoundId, api, onChanged }: { impoundId: string
       {active.length ? <p className="warning" role="note">{active.length === 1 ? "1 hold is" : `${active.length} holds are`} still active. Lift {active.length === 1 ? "it" : "them"} before releasing the vehicle.</p>
         : <form className="form-grid" onSubmit={(event: FormEvent) => { event.preventDefault(); void run(() => api.release(impoundId, { released_to_name: release.name, released_to_role: release.role, id_checked: release.idChecked, note: blank(release.note), unpaid_acknowledged: bill.unpaid ? release.unpaidOk : false }), "Vehicle released.", () => setRelease({ name: "", role: "owner", idChecked: false, note: "", unpaidOk: false })); }}>
           {bill.text && <p className={bill.unpaid ? "warning span-two" : "muted span-two"} role="note">{bill.text}{bill.unpaid ? " Record the payment on the job first, or confirm below." : ""}</p>}
+          {data.storage && <p className="storage-line span-two" role="note">{storageText(data.storage)}</p>}
           <label>Released to<input value={release.name} onChange={event => setRelease({ ...release, name: event.target.value })} maxLength={160} placeholder="Name on their ID" /></label>
           <label>They are the<select value={release.role} onChange={event => setRelease({ ...release, role: event.target.value })}>{["owner", "agent", "lienholder", "insurer", "other"].map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></label>
           <label>Note (optional)<input value={release.note} onChange={event => setRelease({ ...release, note: event.target.value })} maxLength={500} /></label>

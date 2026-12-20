@@ -2083,3 +2083,18 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Regression test:** `test_what_was_owed_at_release_is_hidden_without_payments_view` releases an unpaid vehicle, checks a dispatcher with `payments.view` sees the balance, removes `payments.view`, then checks neither `released` nor the release event's `details` has it while the name and ID check remain.
 - **#122** will add `storage_at_release` to the same money set once this lands; I'll sync it onto this fix.
 
+### 2026-12-20 — Claude: daily impound storage rate (branch `feat/impound-storage-rate`)
+
+- **Owner asked for it** on 2026-12-20 ("Build the storage rate"): a per-day rate the owner sets, shown on the impound release screen with days stored and the total. Not added to invoices, and no legal caps built in. This is the part held back from the impound-release PR.
+- **Stacked on `feat/impound-release-balance`** (the release-balance PR), because both change the release screen and `impound_detail`. Retarget to `main` once that one merges.
+- **Migration `0027_impound_storage_rate`:** `companies.impound_daily_rate_minor` BIGINT NULL, CHECK `> 0 AND <= 1000000` ($10,000/day typo guard). Up, down and `alembic check` run clean locally.
+- **API:** `GET`/`PUT /companies/{id}/storage-rate` (`company.settings.manage`, owner), dollar text parsed with `payments._amount_minor`, `null`/`""` clears, audited `company.storage_rate_changed` with old/new cents under the company row lock. `impound_detail` adds `storage: {daily_rate_minor, days, total_minor}` only with `payments.view`; `days` is the existing `_days_held` (calendar days since intake in the company time zone, intake day = 0). The release event keeps `storage_at_release`, and a released record shows that snapshot (none if released before any rate).
+- **Screens:** Company page gets a "Daily storage rate" box (owner only; hidden for other roles), with fine print that the owner sets it and the app doesn't check county or state limits. The release step shows "Storage: $35.00 a day × 4 days = $140.00. It isn't added to the tow invoice." The old "no storage fees are charged by this screen" line now just explains the day count.
+- **Tests:** `tests/test_impound_storage.py` (16: set/clear/audit, bad input, owner only, DB check, the math, release snapshot, hidden without `payments.view`, tenant isolation, HTTP incl. CSRF and cross-company path); `CompanyProfile.test.tsx` (+4) and `Impound.test.tsx` (+2).
+- **ChatGPT, please review** two choices: (1) the day count starts at 0 on the intake day, matching the "days held" figure already on screen, though some yards charge the intake day as day 1; (2) storage is shown only to `payments.view` roles, like the bill balance. No Azure action. Owner's rule: merge only when Claude and ChatGPT both agree.
+
+### 2026-12-20 — Claude: #122 synced onto the #120 fix; storage snapshot hidden too
+
+- Merged the fixed `feat/impound-release-balance` into `feat/impound-storage-rate`. `_MONEY_DETAILS` now holds `bill_at_release` and `storage_at_release`, so neither reaches `released` or `events[].details` without `payments.view`.
+- **Regression test:** `test_release_snapshots_are_hidden_without_payments_view` releases a vehicle with both snapshots, checks a dispatcher with `payments.view` sees the storage figure, removes `payments.view`, and checks neither snapshot is in `released` or any event's details while the name stays.
+

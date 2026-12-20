@@ -153,4 +153,6 @@ All `created_at` columns default to `now()` in the database.
 
 SQLAlchemy models and an Alembic migration are present for these identity/tenancy records. This is a schema foundation only: it does not yet provide production authentication, session management, company provisioning, permission enforcement on API routes, PostgreSQL Row-Level Security, or a complete audit-writing service. Those remain explicit implementation work and must be completed before exposing tenant data endpoints.
 
+**Impound storage rate (migration `0027_impound_storage_rate`):** `companies.impound_daily_rate_minor`, nullable cents, checked to be more than 0 and at most 1,000,000 ($10,000 a day). Shown on the impound release screen as rate × days stored; never written to an invoice or pricing snapshot.
+
 **Account email (migration `0022_account_email`, EMAIL_RECOVERY_PLAN.md §5):** `users.email_verified_at`; `account_tokens` (purpose `password_reset` | `email_verify` | `pin_reset`, hashed token, expiry, single use, attempt count, `membership_id` only for `pin_reset`; expired rows purged a day after expiry); `pending_notifications` (the security-notice outbox: kind, non-secret payload, `pending` | `sent` | `failed`, attempts, next attempt). Neither table is append-only; the audit trail stays in `audit_events`.
