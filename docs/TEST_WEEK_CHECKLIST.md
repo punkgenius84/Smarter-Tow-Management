@@ -17,6 +17,8 @@ or feels slow (how to report is at the bottom). Use made-up data only.
 - [ ] **Edit a call:** open the call and press **Edit call**. Fix a typo in the address or
       phone. The change saves, and the call's history shows it.
 - [ ] **Assign and dispatch:** put a driver on duty, assign them and a truck, dispatch.
+- [ ] **Call the driver:** the open call shows the driver and truck, with a **Call** button
+      that dials the driver's phone (add a phone on **Drivers & trucks** first).
 - [ ] **Driver side:** in a private window or on your phone, sign in as
       `driver@example.com`. Move the job through each step to completed, with a photo and the
       customer's signature. The dispatcher sees each step.
@@ -36,9 +38,10 @@ or feels slow (how to report is at the bottom). Use made-up data only.
       account's open invoices, oldest first, with the total due. Print it.
 - [ ] **Reports:** open **Reports**. Try Today, This week, This month and Last month. Calls,
       invoiced, collected and still owed look right against the made-up day. Print it.
-- [ ] **Roles:** sign in as `billing@example.com`: can record a payment, can't void one. As
-      `dispatcher@example.com`: sees payments, can't record them, and sees no Accounts or
-      Reports data.
+- [ ] **Roles:** sign in as `billing@example.com`: opens calls from the board and from
+      **Accounts**, sees no dispatch buttons, can issue invoices and record a payment, can't
+      void one. As `dispatcher@example.com`: sees payments, can't record them, and sees no
+      Accounts or Reports data.
 
 ## Day 3 (Dec 28): impound lot and fleet
 
@@ -49,6 +52,8 @@ or feels slow (how to report is at the bottom). Use made-up data only.
       still owed asks you to tick "Release it anyway". Tick the photo ID box and release.
 - [ ] **After release:** the history shows who it went to and what was owed. As the
       dispatcher with no payment access, the amounts don't show.
+- [ ] **Who can release:** the dispatcher can't release. On **Users**, give the dispatcher
+      the extra **Impound release** role: now they can. A **Manager** can release too.
 - [ ] **Take one in:** finish a tow to the lot and take it into impound with a lot spot.
 - [ ] **Drivers and trucks:** on **Drivers & trucks**, edit a driver's phone, add a truck.
       As the driver, do a truck inspection and mark one item unsafe: that truck goes out of
@@ -61,7 +66,9 @@ or feels slow (how to report is at the bottom). Use made-up data only.
 - [ ] **Import:** import the sample files from `docs/samples` (right-click the file in the
       codespace's file list, then **Download**). The preview shows what's new, repeated or
       skipped before anything is saved.
-- [ ] **Users:** on **Users**, invite a made-up person and change someone's role.
+- [ ] **Users:** on **Users**, invite a made-up person and change someone's role. Make
+      someone a **Manager**: they can give others **Impound release**, **Dispatcher** or
+      **Driver**, but not Manager, Billing or Owner. A person can have more than one role.
 - [ ] **Forgot password:** sign out, press **Forgot your password?**, enter
       `dispatcher@example.com`. In the second terminal run `bash scripts/dev-mail.sh`, open
       the link it prints and set a new password.
