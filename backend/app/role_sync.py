@@ -35,7 +35,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.authz import sync_permission_catalog
+from app.authz import provision_company_roles, sync_permission_catalog
 from app.models import (
     AuditEvent,
     Company,
@@ -95,6 +95,41 @@ def plan(db: Session) -> list[Addition]:
     return out
 
 
+def missing_roles(db: Session) -> list[tuple[UUID, str, str]]:
+    """(company id, slug, template key) for each built-in role a company doesn't have yet.
+
+    New templates (like ``manager`` and ``impound_release``, 2026-12-20) reach companies
+    created earlier only through this, by hand.
+    """
+    sync_permission_catalog(db)
+    have = set(db.execute(select(Role.company_id, Role.key)).all())
+    keys = list(db.scalars(select(RoleTemplate.key).order_by(RoleTemplate.key)))
+    out = []
+    for company_id, slug in db.execute(select(Company.id, Company.slug).order_by(Company.slug)):
+        out.extend((company_id, slug, k) for k in keys if (company_id, k) not in have)
+    return out
+
+
+def add_missing_roles(db: Session, missing: list[tuple[UUID, str, str]], operator: dict) -> None:
+    """Copy the missing built-in roles in, with a ``company.roles_synced`` audit per company."""
+    by_company: dict[UUID, list[str]] = {}
+    for company_id, _, key in missing:
+        by_company.setdefault(company_id, []).append(key)
+    for company_id, keys in by_company.items():
+        provision_company_roles(db, company_id=company_id, actor_user_id=None)
+        db.add(
+            AuditEvent(
+                company_id=company_id,
+                actor_user_id=None,
+                action="company.roles_synced",
+                target_type="company",
+                target_id=str(company_id),
+                details={"added_roles": keys, **operator},
+            )
+        )
+    db.flush()
+
+
 def apply(db: Session, additions: list[Addition], operator: dict) -> None:
     perm_id = {p.key: p.id for p in db.scalars(select(Permission))}
     by_company: dict[UUID, dict[str, list[str]]] = {}
@@ -126,19 +161,24 @@ def main(argv: list[str] | None = None) -> int:
 
     with SessionLocal() as db:
         additions = plan(db)
-        if not additions:
+        missing = missing_roles(db)
+        if not additions and not missing:
             print("Every built-in role already has its template's permissions. Nothing to do.")
             db.rollback()
             return 0
+        for _, slug, key in missing:
+            print(f"{slug}: add the built-in role {key}")
         for a in additions:
             print(f"{a.company_slug} / {a.role_key}: add {', '.join(a.permission_keys)}")
         if not args.apply:
             print("Dry run: nothing was changed. Re-run with --apply to add these.")
             db.rollback()
             return 0
-        apply(db, additions, operator_identity())
+        operator = operator_identity()
+        add_missing_roles(db, missing, operator)
+        apply(db, additions, operator)
         db.commit()
-        print(f"Added permissions to {len(additions)} role(s).")
+        print(f"Added {len(missing)} role(s) and permissions to {len(additions)} role(s).")
     return 0
 
 

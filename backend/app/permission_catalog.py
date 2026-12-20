@@ -112,6 +112,27 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
             "notices.manage",
         }),
     ),
+    # Owner decision 2026-12-20: impound release isn't owner-only. Managers can release, and
+    # an owner or manager can give a worker the extra "Impound release" role.
+    RoleTemplateDef(
+        "manager",
+        "Manager",
+        "Runs the yard: everything dispatch does, releases impounded vehicles, and gives "
+        "staff roles up to their own access",
+        frozenset({
+            "company.members.view", "company.roles.assign", "jobs.view", "jobs.view_all",
+            "jobs.create", "jobs.dispatch", "jobs.update_status", "jobs.edit", "customers.view",
+            "customers.manage", "fleet.view", "pricing.schedule.view", "pricing.quote.create",
+            "impound.view", "impound.manage", "impound.release", "payments.view",
+            "notices.view", "notices.manage",
+        }),
+    ),
+    RoleTemplateDef(
+        "impound_release",
+        "Impound release",
+        "Extra role: may release impounded vehicles (an owner or manager gives it)",
+        frozenset({"impound.view", "impound.release"}),
+    ),
     RoleTemplateDef(
         "driver",
         "Driver",
