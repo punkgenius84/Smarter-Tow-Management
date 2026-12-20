@@ -28,7 +28,7 @@ import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMe
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
-import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyProfile";
+import { BrandingSettings, CompanyProfile, StorageRateSettings, type BrandingApi, type StorageRateApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
@@ -773,6 +773,10 @@ export default function App() {
     setLogo: (contentType, data) => api.setLogo(companyId, csrf, contentType, data),
     removeLogo: () => api.removeLogo(companyId, csrf)
   }), [companyId, csrf]);
+  const storageRateApi = useMemo<StorageRateApi>(() => ({
+    load: () => api.storageRate(companyId),
+    save: dailyRate => api.setStorageRate(companyId, csrf, dailyRate)
+  }), [companyId, csrf]);
 
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
@@ -950,6 +954,7 @@ export default function App() {
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
+        <StorageRateSettings key={`${company.company_id}:storage-rate`} api={storageRateApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
         <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />

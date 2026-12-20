@@ -142,6 +142,11 @@ class Company(Base):
         CheckConstraint(
             "(logo_png IS NULL) = (logo_sha256 IS NULL)", name="ck_companies_logo_pair"
         ),
+        CheckConstraint(
+            "impound_daily_rate_minor IS NULL OR "
+            "(impound_daily_rate_minor > 0 AND impound_daily_rate_minor <= 1000000)",
+            name="ck_companies_impound_daily_rate",
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -163,6 +168,9 @@ class Company(Base):
     brand_website: Mapped[str | None] = mapped_column(String(200))
     logo_png: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     logo_sha256: Mapped[str | None] = mapped_column(String(64))
+    # Daily impound storage rate in cents (owner request 2026-12-20). Shown on the release
+    # screen only, never invoiced; no legal limit is built in.
+    impound_daily_rate_minor: Mapped[int | None] = mapped_column(BigInteger)
 
     memberships: Mapped[list[CompanyMembership]] = relationship(back_populates="company")
     roles: Mapped[list[Role]] = relationship(back_populates="company")

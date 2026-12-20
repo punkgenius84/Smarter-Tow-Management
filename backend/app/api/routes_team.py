@@ -105,6 +105,15 @@ class BrandingOut(Out):
     logo_sha256: str | None
 
 
+class StorageRateIn(In):
+    # Dollar text such as "35.00"; null or "" clears it.
+    daily_rate: str | None
+
+
+class StorageRateOut(Out):
+    daily_rate_minor: int | None
+
+
 class MemberStatusIn(In):
     status: str
     reason: str
@@ -227,6 +236,20 @@ def get_branding(actor: Reader, db: DB):
 def update_branding(body: BrandingIn, actor: Writer, db: DB):
     company = company_profile.update_branding(db, actor, changes=body.changes)
     out = company_profile.branding(company)
+    db.commit()
+    return out
+
+
+@router.get("/storage-rate", response_model=StorageRateOut)
+def get_storage_rate(actor: Reader, db: DB):
+    """The owner's daily impound storage rate (shown on the release screen, never invoiced)."""
+    return company_profile.get_storage_rate(db, actor)
+
+
+@router.put("/storage-rate", response_model=StorageRateOut)
+def set_storage_rate(body: StorageRateIn, actor: Writer, db: DB):
+    company = company_profile.set_storage_rate(db, actor, daily_rate=body.daily_rate)
+    out = company_profile.storage_rate(company)
     db.commit()
     return out
 

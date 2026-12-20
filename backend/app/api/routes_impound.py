@@ -68,6 +68,12 @@ class PartyOut(Out):
     changed: bool
 
 
+class StorageOut(Out):
+    daily_rate_minor: int
+    days: int
+    total_minor: int
+
+
 class ImpoundDetailOut(Out):
     id: UUID
     job_id: UUID
@@ -89,6 +95,7 @@ class ImpoundDetailOut(Out):
     can_release: bool
     bill_status: str
     bill_balance_minor: int | None
+    storage: StorageOut | None
 
 
 class JobImpoundOut(Out):

@@ -54,6 +54,7 @@ export type Job = {
   received_at?: string; paper_ref?: string | null;
 };
 export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
+export type StorageRate = { daily_rate_minor: number | null };
 export type Branding = { company_id: string; name: string; phone: string | null; email: string | null; address: string | null; website: string | null; logo_sha256: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
@@ -129,6 +130,7 @@ export type PartyInput = {
   role: string; name: string; source: string; address_line1?: string | null; address_line2?: string | null; city?: string | null;
   state?: string | null; postal_code?: string | null; phone?: string | null; email?: string | null;
 };
+export type ImpoundStorage = { daily_rate_minor: number; days: number; total_minor: number };
 export type ImpoundDetail = {
   id: string; job_id: string; job_number: number | null; vehicle: ImpoundVehicle; intake_location: string; location: string;
   condition_notes: string | null; keys_present: boolean | null; intake_by: string; intake_at: string; days_held: number;
@@ -136,6 +138,8 @@ export type ImpoundDetail = {
   parties: JobParty[]; can_manage: boolean; can_release: boolean;
   /** The tow bill: not_invoiced, unpaid, partial or paid; the amount only with payments.view. */
   bill_status?: string; bill_balance_minor?: number | null;
+  /** The owner's daily rate × days stored (kept as it was at release); null with no rate or without payments.view. */
+  storage?: ImpoundStorage | null;
 };
 export type IntakeInput = { location: string; condition_notes?: string | null; keys_present?: boolean | null };
 export type HoldInput = { kind: string; reason: string; requested_by?: string | null; reference?: string | null };
@@ -346,6 +350,9 @@ export const api = {
   setLogo: (companyId: string, csrf: string, contentType: string, dataBase64: string) =>
     request<Branding>(`/companies/${companyId}/branding/logo`, { method: "PUT", body: { content_type: contentType, data_base64: dataBase64 }, csrf }),
   removeLogo: (companyId: string, csrf: string) => request<Branding>(`/companies/${companyId}/branding/logo`, { method: "DELETE", csrf }),
+  storageRate: (companyId: string) => request<StorageRate>(`/companies/${companyId}/storage-rate`),
+  setStorageRate: (companyId: string, csrf: string, dailyRate: string | null) =>
+    request<StorageRate>(`/companies/${companyId}/storage-rate`, { method: "PUT", body: { daily_rate: dailyRate }, csrf }),
   renameCompany: (companyId: string, csrf: string, name: string) =>
     request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),

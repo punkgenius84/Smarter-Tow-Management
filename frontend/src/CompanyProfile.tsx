@@ -1,6 +1,7 @@
-import { FormEvent, useState } from "react";
-import { ApiError, logoUrl, type Branding, type Company } from "./api";
+import { FormEvent, useEffect, useState } from "react";
+import { ApiError, logoUrl, type Branding, type Company, type StorageRate } from "./api";
 import { brandParts } from "./brand";
+import { formatMoney } from "./money";
 import { displayPhone, DocumentHeader } from "./PrintDocument";
 
 /** The company's name, shown in the top left of every screen. Owners can change it. */
@@ -118,5 +119,58 @@ export function BrandingSettings({ branding, api, onChange }: { branding: Brandi
       <button className="primary" disabled={busy || !changed.length}>{busy ? "Saving…" : "Save printed details"}</button>
     </form>
     <div className="branding-preview"><p className="fine-print">Preview</p><DocumentHeader branding={branding} title="Invoice" /></div>
+  </section>;
+}
+
+export type StorageRateApi = {
+  load: () => Promise<StorageRate>;
+  save: (dailyRate: string | null) => Promise<StorageRate>;
+};
+
+const rateText = (minor: number | null) => (minor === null ? "" : (minor / 100).toFixed(2));
+
+/** The owner's daily impound storage rate. The release screen shows rate × days stored; it's never added to an invoice. */
+export function StorageRateSettings({ api }: { api: StorageRateApi }) {
+  const [saved, setSaved] = useState<number | null | undefined>(undefined);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [ownerOnly, setOwnerOnly] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api.load().then(rate => { if (live) { setSaved(rate.daily_rate_minor); setDraft(rateText(rate.daily_rate_minor)); } })
+      .catch(err => { if (live) { if (err instanceof ApiError && err.status === 403) setOwnerOnly(true); else setError("The storage rate couldn't be loaded."); } });
+    return () => { live = false; };
+  }, [api]);
+
+  if (ownerOnly) return null;
+  const cleaned = draft.trim().replace(/^\$/, "");
+  const changed = saved !== undefined && cleaned !== rateText(saved);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!changed) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const next = await api.save(cleaned || null);
+      setSaved(next.daily_rate_minor);
+      setDraft(rateText(next.daily_rate_minor));
+      setNotice(next.daily_rate_minor === null ? "Storage rate cleared. The release screen won't show a storage total." : `Saved: ${formatMoney(next.daily_rate_minor, "USD")} a day.`);
+    } catch (err) { setError(failure(err, "storage rate")); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel storage-rate-settings">
+    <div className="section-title"><div><p className="eyebrow">IMPOUND</p><h2>Daily storage rate</h2>
+      <p className="muted">The impound release screen shows this rate times the days stored, so the yard can tell the customer the storage total. It isn't added to the invoice.</p></div></div>
+    <form className="form-grid" onSubmit={save} aria-label="Daily storage rate">
+      <label>Rate per day ($)<input inputMode="decimal" value={draft} maxLength={12} disabled={saved === undefined} onChange={event => setDraft(event.target.value)} placeholder="35.00" /></label>
+      <p className="fine-print span-two">You set this number. The app doesn't check it against county or state limits, so make sure it follows the rules where you operate. Leave it empty to turn the storage total off.</p>
+      {error && <p className="error span-two" role="alert">{error}</p>}
+      {notice && <p className="success-note span-two" role="status">{notice}</p>}
+      <button className="primary" disabled={busy || !changed}>{busy ? "Saving…" : "Save storage rate"}</button>
+    </form>
   </section>;
 }
