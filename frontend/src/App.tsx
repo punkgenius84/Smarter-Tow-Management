@@ -247,6 +247,9 @@ export default function App() {
     receivables: () => api.receivables(companyId)
   }), [companyId, csrf]);
   const reportsApi = useMemo<ReportsApi>(() => ({ summary: (start, end) => api.reportSummary(companyId, start, end) }), [companyId]);
+  const statements = useMemo(() => branding && branding.company_id === companyId
+    ? { branding, load: (customerId: string) => api.customerStatement(companyId, customerId) }
+    : undefined, [branding, companyId]);
   const noticesApi = useMemo<NoticesApi>(() => ({
     load: jobId => api.jobNotices(companyId, jobId),
     parties: jobId => api.jobParties(companyId, jobId),
@@ -980,12 +983,12 @@ export default function App() {
       </div> : page === "reports" && company && !driverMode ? <div className="content-area">
         <ReportsPage key={company.company_id} api={reportsApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
-        <ReceivablesPage key={company.company_id} api={paymentsApi} />
+        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
-        <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
+        <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} statements={statements} />
         <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
         <CallImport key={`${company.company_id}:call-import`} api={callImportApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
       </div> : <>

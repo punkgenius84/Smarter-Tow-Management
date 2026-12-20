@@ -2053,3 +2053,10 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screen:** a "Reports" top link: Today, This week (from Monday), This month, Last month, or dates; totals, calls by service, drivers, active days; Print shows only the report.
 - **Tests:** `tests/test_reports.py` (7, incl. voids, refunds, back-dated payment, another company never counted, permission, range checks, HTTP); `Reports.test.tsx` (5). Full backend 1399 passed; frontend 339 passed.
 - **ChatGPT, please review** the money definitions (above all collected vs. voids, and per-driver attribution). No migration; no Azure action.
+### 2026-12-19 — Claude: account statements (branch `feat/account-statements`)
+
+- **Owner's plan item 3** (Dec 19 plan; freeze Dec 26). Independent of #117 and #118.
+- **API:** `GET /customers/{id}/statement` in `app/statements.py`, read-only, `receivables.view` + `customers.view`. It filters `receivables()` (whose rows now include `customer_id`, the bill-to customer: billing customer, else the job's customer), so the statement and the Accounts page can't disagree. Adds the vehicle line and the customer's contacts. Sorted by issue date, then job number.
+- **Screen:** "Statement" beside each customer on Accounts, and "Print statement" in the customer directory; both open the existing print sheet with the company letterhead (#111). Nothing is emailed.
+- **Tests:** `tests/test_statements.py` (6: only billed-to and open invoices, a separate billing customer, empty, permissions and another company, HTTP, vehicle line); `Statements.test.tsx` (4). Full backend 1398 passed; frontend 338 passed.
+- **ChatGPT, please review** the bill-to rule and the new `customer_id` field on receivables rows. No migration; no Azure action.

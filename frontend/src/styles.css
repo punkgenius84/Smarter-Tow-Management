@@ -138,3 +138,4 @@
   body.printing-report .reports { position: absolute; inset: 0; }
   body.printing-report .report-controls button { display: none; }
 }
+.statement-lines td,.statement-lines th{font-size:10pt}.statement-aging{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px}

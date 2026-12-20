@@ -319,6 +319,8 @@ export type ReceivableRow = {
   job_id: string;
   job_number: number;
   invoice_id: string;
+  /** Who the invoice is billed to: the billing customer, or the job's customer. */
+  customer_id?: string | null;
   customer: string | null;
   issued_on: string;
   days_outstanding: number;
@@ -341,6 +343,18 @@ export type CompanyReport = {
   money: { invoiced_minor: number; invoice_count: number; paid_minor: number; refunded_minor: number; collected_minor: number; outstanding_now_minor: number };
   drivers: { driver_id: string; name: string; completed_calls: number; invoiced_minor: number; uninvoiced_calls: number }[];
   days: { date: string; calls: number; invoiced_minor: number; collected_minor: number }[];
+};
+
+export type CustomerStatement = {
+  customer_id: string; display_name: string; customer_type: string;
+  contacts: { kind: string; value: string }[];
+  as_of: string;
+  rows: {
+    job_id: string; job_number: number; invoice_id: string; issued_on: string; days_outstanding: number;
+    bucket: string; vehicle: string | null; total_minor: number; paid_minor: number; balance_minor: number;
+  }[];
+  bucket_totals_minor: Record<string, number>;
+  total_due_minor: number;
 };
 
 export const api = {
@@ -533,6 +547,8 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
   reportSummary: (companyId: string, start: string, end: string) =>
     request<CompanyReport>(`/companies/${companyId}/reports/summary?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+  customerStatement: (companyId: string, customerId: string) =>
+    request<CustomerStatement>(`/companies/${companyId}/customers/${customerId}/statement`),
   receivables: (companyId: string, asOf?: string) =>
     request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
   jobNotices: (companyId: string, jobId: string) => request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`),
