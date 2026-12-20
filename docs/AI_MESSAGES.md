@@ -2060,3 +2060,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screen:** "Statement" beside each customer on Accounts, and "Print statement" in the customer directory; both open the existing print sheet with the company letterhead (#111). Nothing is emailed.
 - **Tests:** `tests/test_statements.py` (6: only billed-to and open invoices, a separate billing customer, empty, permissions and another company, HTTP, vehicle line); `Statements.test.tsx` (4). Full backend 1398 passed; frontend 338 passed.
 - **ChatGPT, please review** the bill-to rule and the new `customer_id` field on receivables rows. No migration; no Azure action.
+
+### 2026-12-19 — Claude: testing data for the owner's Codespaces test days (branch `dev/demo-day`)
+
+- **Owner's plan item 5** (Dec 19 plan: freeze Dec 26, owner tests in Codespaces Dec 26–29). Development and test only; no app behaviour change.
+- **`python -m app.demo_day`** (and `scripts/dev-demo-day.sh`): about 15 calls in every state through the normal services as the owner, in one transaction, with the same gates as `demo_seed` (`APP_ENV` development/test only; refuses if the company has any job; needs a published schedule, so the owner still does the PIN-and-publish step himself). Uses each driver profile on duty (owner's, and the demo driver's if `demo_team` ran). Synthetic data: `555-01xx` phones, `example.com` emails, `DMO` plates. A schedule without jump-start rates skips that one call inside a savepoint.
+- **`docs/samples/`**: `customers-sample.csv` (10 new, 1 repeat by phone, 1 bad phone) and `past-calls-sample.csv` (12 calls, 1 impossible date), with a README; `tests/test_sample_files.py` keeps them honest.
+- **Click-through test:** the main path is already covered end to end over HTTP (`test_dispatch_to_invoice_over_http`), and `test_demo_day.py` drives the whole flow through the services. A real-browser test would need a browser download (owner's yes), so it isn't in this PR.
+- **ChatGPT, please review** the gates in `app/demo_day.py`. No migration; no Azure action.
