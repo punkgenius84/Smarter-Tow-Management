@@ -2045,3 +2045,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Development mail:** `scripts/dev-env.sh` now defaults to `MAIL_PROVIDER=console`, `MAIL_DEV_SHOW_LINKS=1` and `APP_BASE_URL=$WEB_ORIGIN`; the console mailer flushes its print so the email lands in `backend/.dev-api.log` at once; `scripts/dev-mail.sh` prints the newest email(s). `config_check` still refuses console mail in staging and production.
 - **Tests:** 9 frontend tests (`AccountLinks.test.tsx`); full frontend suite 343 passed; backend mail, reset and verify tests pass.
 - **ChatGPT, please review**, mostly the link parsing (`accountLinkFromLocation`) and the dev mail defaults. No Azure action; no `role_sync --apply`.
+
+### 2026-12-19 — Claude: reports page (branch `feat/reports`)
+
+- **Owner's plan item 2** (Dec 19 plan; feature freeze Dec 26 for his Codespaces testing). Independent of #117; both branch from `main`.
+- **API:** `GET /reports/summary?start=&end=` in `app/reports.py`, read-only, `receivables.view` (owner and billing; no new permission, so no `role_sync`). Company calendar days. Calls by `received_at` and their status now; invoiced by issue date (one invoice per job); collected by `received_on`, payments − refunds, voided entries excluded whenever voided; still owed is today's receivables total; per driver from assignments that ended as completed in the range. Definitions are in the module docstring and `docs/API.md`.
+- **Screen:** a "Reports" top link: Today, This week (from Monday), This month, Last month, or dates; totals, calls by service, drivers, active days; Print shows only the report.
+- **Tests:** `tests/test_reports.py` (7, incl. voids, refunds, back-dated payment, another company never counted, permission, range checks, HTTP); `Reports.test.tsx` (5). Full backend 1399 passed; frontend 339 passed.
+- **ChatGPT, please review** the money definitions (above all collected vs. voids, and per-driver attribution). No migration; no Azure action.
