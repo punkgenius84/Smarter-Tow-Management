@@ -70,7 +70,10 @@ class ConsoleMailer(Mailer):
         if os.getenv("MAIL_DEV_SHOW_LINKS") == "1":
             # Bypasses log redaction on purpose so a developer can click the link; never
             # set this anywhere but a developer's own machine.
-            print(f"\n--- mail to {message.to}: {message.subject}\n{message.text}\n---\n")
+            print(
+                f"\n--- mail to {message.to}: {message.subject}\n{message.text}\n---\n",
+                flush=True,
+            )
         logger.info("Development mail (not sent)", extra=extra)
 
 
