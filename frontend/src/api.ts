@@ -41,7 +41,7 @@ async function request<T>(path: string, options: {
   return payload as T;
 }
 
-export type User = { user_id: string; email: string; csrf_token: string };
+export type User = { user_id: string; email: string; email_verified?: boolean; csrf_token: string };
 export type Company = { company_id: string; membership_id: string; name: string; timezone: string };
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
 export type Job = {
@@ -247,6 +247,20 @@ async function preAuthPost<T>(path: string, body: unknown, preAuth: string): Pro
   return payload as T;
 }
 
+/**
+ * A password reset or email verification link (`/reset-password#token=...`,
+ * `/verify-email#token=...`). The token sits after `#`, so it never reaches a server log.
+ */
+export type AccountLink = { kind: "reset" | "verify"; token: string };
+export function accountLinkFromLocation(pathname: string, hash: string): AccountLink | null {
+  const match = /^#token=([A-Za-z0-9_-]{20,200})$/.exec(hash);
+  if (!match) return null;
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/reset-password") return { kind: "reset", token: match[1] };
+  if (path === "/verify-email") return { kind: "verify", token: match[1] };
+  return null;
+}
+
 /** The invite token from a link like `https://host/#invite=<token>` (kept out of server logs). */
 export function inviteTokenFromHash(hash: string): string | null {
   const match = /^#invite=([A-Za-z0-9_-]{40,64})$/.exec(hash);
@@ -339,6 +353,12 @@ export const api = {
     return payload as { csrf_token: string; user_id: string; email: string; mfa_required: boolean };
   },
   me: () => request<User>("/auth/me"),
+  requestPasswordReset: (email: string, preAuth: string) =>
+    preAuthPost<{ detail: string }>("/auth/password-reset/request", { email }, preAuth),
+  completePasswordReset: (token: string, newPassword: string, preAuth: string) =>
+    preAuthPost<{ detail: string }>("/auth/password-reset/complete", { token, new_password: newPassword }, preAuth),
+  verifyEmail: (token: string, preAuth: string) => preAuthPost<{ detail: string }>("/auth/email/verify", { token }, preAuth),
+  requestEmailVerification: (csrf: string) => request<{ detail: string }>("/auth/email/verify-request", { method: "POST", csrf }),
   companies: () => request<Company[]>("/auth/companies"),
   branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
   updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
