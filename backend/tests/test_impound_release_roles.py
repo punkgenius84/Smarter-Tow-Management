@@ -86,6 +86,42 @@ def test_manager_cannot_make_managers_or_hand_out_more_than_they_have(db, shop) 
     )
 
 
+def test_manager_role_needs_the_owner_role_not_just_owner_permissions(db, shop) -> None:
+    """A non-owner holding company.members.manage plus company.roles.assign (through a
+    custom role stacked on Manager) still can't grant or remove Manager."""
+    from app.models import Permission, role_permissions
+
+    lead = Role(company_id=shop.company.id, key="office_lead", name="Office lead")
+    db.add(lead)
+    db.flush()
+    perms = {p.key: p.id for p in db.scalars(select(Permission))}
+    db.execute(
+        role_permissions.insert(),
+        [
+            {"role_id": lead.id, "permission_id": perms[k]}
+            for k in ("company.members.manage", "company.roles.assign")
+        ],
+    )
+    almost = worker(db, shop, "almost", "manager", "office_lead")
+    assert "company.members.manage" in effective_permissions(db, almost)
+    with pytest.raises(PermissionDenied, match="Only an owner"):
+        change_role(
+            db, almost, membership_id=shop.disp.membership_id, role_key="manager", grant=True
+        )
+    manager = worker(db, shop, "mo", "manager")
+    with pytest.raises(PermissionDenied, match="Only an owner"):
+        change_role(
+            db, almost, membership_id=manager.membership_id, role_key="manager", grant=False
+        )
+    # The owner can do both.
+    assert change_role(
+        db, shop.owner, membership_id=shop.disp.membership_id, role_key="manager", grant=True
+    )
+    assert change_role(
+        db, shop.owner, membership_id=manager.membership_id, role_key="manager", grant=False
+    )
+
+
 def test_owner_makes_a_manager_and_a_dispatcher_cannot_grant(db, shop) -> None:
     assert change_role(
         db, shop.owner, membership_id=shop.disp.membership_id, role_key="manager", grant=True
