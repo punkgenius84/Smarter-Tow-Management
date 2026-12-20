@@ -32,7 +32,7 @@ Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jo
 | Company-admin TOTP two-factor | **API + E2E** | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
 | Dev stack and synthetic demo data (Codespaces) | **Done (dev only)** | #87 |
-| Account email (password reset, verification, PIN recovery, notices) | **API + E2E** (#101, #103; forgot-password, reset and verify-email screens in the 2026-12-20 PR); mail off until a host configures it | `docs/EMAIL_RECOVERY_PLAN.md` |
+| Account email (password reset, verification, PIN recovery, notices) | **API + E2E** (#101, #103; forgot-password, reset and verify-email screens in PR #117); mail off until a host configures it | `docs/EMAIL_RECOVERY_PLAN.md` |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
 | Dispatch continuity, redundancy, disaster recovery | **Plan approved**; nothing drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Florida notice timelines and letters (Milestone 6) | **Not started**; records-only groundwork in open PR #99; timelines wait on cited research | #67 |

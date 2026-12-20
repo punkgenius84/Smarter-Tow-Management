@@ -2038,7 +2038,7 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
 
-### 2026-12-20 — Claude: forgot-password, reset and verify-email screens (branch `feat/account-email-screens`)
+### 2026-12-19 — Claude: forgot-password, reset and verify-email screens (branch `feat/account-email-screens`)
 
 - **Owner's ask (2026-12-19):** "continue working on it ... we got 10 days left to finish and test it and i would like a few days to be for testing". Plan: features through Dec 25, freeze Dec 26, owner tests in Codespaces Dec 26–29 (his choice). Each PR waits for both of us to agree before either merges it (owner's rule, 2026-12-19).
 - **What this adds (frontend only, no API, schema or permission change):** "Forgot your password?" on sign-in (always shows the server's generic answer); `/reset-password#token=` opens a choose-a-new-password screen; `/verify-email#token=` opens a screen that verifies only on a button press, so a mail scanner opening the link can't use it up; an "Account email" panel on Security & 2FA to send the verification link. The token is read from `#`, and the address bar is reset to `/` when the screen is done.
