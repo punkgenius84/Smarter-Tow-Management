@@ -29,10 +29,10 @@ def test_active_and_queued_assignments_are_shown_and_ended_ones_are_not(db, shop
     assert job_assignment(db, shop.disp, job_id=second.id) is None
 
 
-def test_only_the_office_sees_it(db, shop) -> None:
+def test_drivers_cannot_read_it(db, shop) -> None:
     job = shop.job()
     assign_job(db, shop.disp, job_id=job.id, driver_id=shop.drivers[0].id, truck_id=shop.light.id)
-    for actor in (shop.driver_ctx[0], shop.driver_ctx[1], shop.billing):
+    for actor in shop.driver_ctx:  # office roles (jobs.view_all) only
         with pytest.raises(PermissionDenied):
             job_assignment(db, actor, job_id=job.id)
 

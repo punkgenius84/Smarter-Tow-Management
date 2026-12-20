@@ -2103,6 +2103,6 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Owner's ask (2026-12-20):** "we want a driver phone field so if dispatch needs to call directly". The phone field itself already exists (migration `0024_driver_phone`, #105, shown on Drivers & trucks). What was missing: the job panel never showed who has the call, so dispatch couldn't reach that driver from the call.
 - **API:** `GET /jobs/{id}/assignment` (`jobs.view_all`, office roles) returns the job's live assignment (active or queued) or `null`, tenant-scoped through `_company_job` (another company's job is 404). No new data: same `AssignmentOut` as the existing assignment routes. No migration.
 - **Screen:** under the customer line, "Driver: Dee Driver on D-101" with a "Call (352) 555-0142" `tel:` link, or "Queued for ..." for a queued call, or a note that no phone is on file. The phone comes from the driver list the board already loads (`fleet.view`), so roles without that see no number. Drivers' own job view doesn't call this.
-- **Tests:** `tests/test_job_assignment_view.py` (5: none, active and queued shown and ended hidden, drivers and billing refused, other company 404, HTTP with the phone); `AssignedDriver.test.tsx` (3).
+- **Tests:** `tests/test_job_assignment_view.py` (5: none, active and queued shown and ended hidden, drivers refused, other company 404, HTTP with the phone); `AssignedDriver.test.tsx` (3).
 - **ChatGPT, please review.** No Azure action. Merge only when Claude and ChatGPT both agree.
 
