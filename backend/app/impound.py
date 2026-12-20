@@ -521,7 +521,7 @@ def impound_detail(db: Session, actor: TenantContext, *, impound_id: UUID) -> di
         "intake_at": record.intake_at,
         "days_held": _days_held(db, record, released_at),
         "released_at": released_at,
-        "released": s["released"].details if s["released"] else None,
+        "released": _shown(s["released"].details, granted) if s["released"] else None,
         "holds": [
             {
                 "id": e.id,
@@ -543,7 +543,7 @@ def impound_detail(db: Session, actor: TenantContext, *, impound_id: UUID) -> di
             {
                 "id": e.id,
                 "kind": e.kind,
-                "details": e.details,
+                "details": _shown(e.details, granted),
                 "by": names.get(e.actor_user_id, ""),
                 "at": e.created_at,
             }
@@ -555,6 +555,17 @@ def impound_detail(db: Session, actor: TenantContext, *, impound_id: UUID) -> di
         **_bill(db, actor, record.job_id, granted),
         "storage": _storage(db, actor, record, s["released"], granted),
     }
+
+
+# Money kept on an event (what was owed and the storage figure at release). Only people with
+# payments.view see it; everyone with impound.view still sees the rest of the history.
+_MONEY_DETAILS = frozenset({"bill_at_release", "storage_at_release"})
+
+
+def _shown(details: dict, granted: frozenset[str]) -> dict:
+    if PAYMENTS_VIEW in granted:
+        return details
+    return {k: v for k, v in details.items() if k not in _MONEY_DETAILS}
 
 
 def _daily_rate(db: Session, actor: TenantContext) -> int | None:

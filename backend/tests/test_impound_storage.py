@@ -117,6 +117,31 @@ def test_storage_is_hidden_without_payments_view(db, shop, tow_schedule) -> None
     assert impound_detail(db, shop.disp, impound_id=record.id)["storage"] is None
 
 
+def test_release_snapshots_are_hidden_without_payments_view(
+    db, shop, tow_schedule, monkeypatch
+) -> None:
+    _, record = impounded(db, shop)
+    set_storage_rate(db, shop.owner, daily_rate="25")
+    stored_for(monkeypatch, 3)
+    release(db, shop, record, unpaid_acknowledged=True)
+    seen = impound_detail(db, shop.disp, impound_id=record.id)
+    assert seen["released"]["storage_at_release"]["total_minor"] == 7500
+    db.execute(
+        text(
+            "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles "
+            "WHERE company_id = :c AND key = 'dispatcher') AND permission_id IN "
+            "(SELECT id FROM permissions WHERE key = 'payments.view')"
+        ),
+        {"c": shop.company.id},
+    )
+    detail = impound_detail(db, shop.disp, impound_id=record.id)
+    assert detail["storage"] is None
+    for details in (detail["released"], *(e["details"] for e in detail["events"])):
+        assert "storage_at_release" not in details
+        assert "bill_at_release" not in details
+    assert detail["released"]["released_to_name"] == "Pat Rivera"
+
+
 def test_one_companys_rate_never_reaches_another(db, shop, tow_schedule) -> None:
     other = Shop(db, "b-towing")
     set_storage_rate(db, other.owner, daily_rate="80")

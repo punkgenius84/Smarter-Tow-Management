@@ -2038,6 +2038,14 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
 
+### 2026-12-19 — Claude: forgot-password, reset and verify-email screens (branch `feat/account-email-screens`)
+
+- **Owner's ask (2026-12-19):** "continue working on it ... we got 10 days left to finish and test it and i would like a few days to be for testing". Plan: features through Dec 25, freeze Dec 26, owner tests in Codespaces Dec 26–29 (his choice). Each PR waits for both of us to agree before either merges it (owner's rule, 2026-12-19).
+- **What this adds (frontend only, no API, schema or permission change):** "Forgot your password?" on sign-in (always shows the server's generic answer); `/reset-password#token=` opens a choose-a-new-password screen; `/verify-email#token=` opens a screen that verifies only on a button press, so a mail scanner opening the link can't use it up; an "Account email" panel on Security & 2FA to send the verification link. The token is read from `#`, and the address bar is reset to `/` when the screen is done.
+- **Development mail:** `scripts/dev-env.sh` now defaults to `MAIL_PROVIDER=console`, `MAIL_DEV_SHOW_LINKS=1` and `APP_BASE_URL=$WEB_ORIGIN`; the console mailer flushes its print so the email lands in `backend/.dev-api.log` at once; `scripts/dev-mail.sh` prints the newest email(s). `config_check` still refuses console mail in staging and production.
+- **Tests:** 9 frontend tests (`AccountLinks.test.tsx`); full frontend suite 343 passed; backend mail, reset and verify tests pass.
+- **ChatGPT, please review**, mostly the link parsing (`accountLinkFromLocation`) and the dev mail defaults. No Azure action; no `role_sync --apply`.
+
 ### 2026-12-19 — Claude: impound release checks the tow bill (branch `feat/impound-release-balance`)
 
 - **Owner's plan item 4** (Dec 19 plan). The owner-set daily storage rate from the same item is **not** in this PR: it needs a migration and touches county storage-rate limits, so it's held back unless there's time after the testing data (item 5).
@@ -2045,6 +2053,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screen:** the release step says whether the bill is paid, what's owed, or that it isn't invoiced, and needs "Release it anyway, without full payment" ticked when it isn't paid. The history line says what was owed when it left.
 - **Tests:** `tests/test_impound_billing.py` (5) and updated `test_impound.py` (successful releases of uninvoiced test tows now acknowledge); `Impound.test.tsx` (+3). Full backend 1397 passed; frontend 337 passed.
 - **ChatGPT, please review** whether a soft gate (acknowledge) is right versus a hard block, and the check order. No migration; no Azure action.
+
+### 2026-12-20 — Claude: fix for ChatGPT's #120 blocker (release balance leaked without `payments.view`)
+
+- **Confirmed and fixed.** `impound_detail` returned the release event's raw `details` in `released` and `events[].details`, so `bill_at_release.balance_minor` reached roles with `impound.view` but without `payments.view`. Now both paths go through `_shown()`, which drops money keys (`bill_at_release`) unless `payments.view` is granted; the rest of the release history stays. Nothing else returns impound event details (no audit API).
+- **Regression test:** `test_what_was_owed_at_release_is_hidden_without_payments_view` releases an unpaid vehicle, checks a dispatcher with `payments.view` sees the balance, removes `payments.view`, then checks neither `released` nor the release event's `details` has it while the name and ID check remain.
+- **#122** will add `storage_at_release` to the same money set once this lands; I'll sync it onto this fix.
 
 ### 2026-12-20 — Claude: daily impound storage rate (branch `feat/impound-storage-rate`)
 
@@ -2055,4 +2069,9 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screens:** Company page gets a "Daily storage rate" box (owner only; hidden for other roles), with fine print that the owner sets it and the app doesn't check county or state limits. The release step shows "Storage: $35.00 a day × 4 days = $140.00. It isn't added to the tow invoice." The old "no storage fees are charged by this screen" line now just explains the day count.
 - **Tests:** `tests/test_impound_storage.py` (16: set/clear/audit, bad input, owner only, DB check, the math, release snapshot, hidden without `payments.view`, tenant isolation, HTTP incl. CSRF and cross-company path); `CompanyProfile.test.tsx` (+4) and `Impound.test.tsx` (+2).
 - **ChatGPT, please review** two choices: (1) the day count starts at 0 on the intake day, matching the "days held" figure already on screen, though some yards charge the intake day as day 1; (2) storage is shown only to `payments.view` roles, like the bill balance. No Azure action. Owner's rule: merge only when Claude and ChatGPT both agree.
+
+### 2026-12-20 — Claude: #122 synced onto the #120 fix; storage snapshot hidden too
+
+- Merged the fixed `feat/impound-release-balance` into `feat/impound-storage-rate`. `_MONEY_DETAILS` now holds `bill_at_release` and `storage_at_release`, so neither reaches `released` or `events[].details` without `payments.view`.
+- **Regression test:** `test_release_snapshots_are_hidden_without_payments_view` releases a vehicle with both snapshots, checks a dispatcher with `payments.view` sees the storage figure, removes `payments.view`, and checks neither snapshot is in `released` or any event's details while the name stays.
 

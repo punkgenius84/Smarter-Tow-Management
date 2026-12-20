@@ -75,6 +75,23 @@ def test_the_amount_is_shown_only_with_payments_view(db, shop, tow_schedule) -> 
     assert (detail["bill_status"], detail["bill_balance_minor"]) == ("unpaid", None)
 
 
+def test_what_was_owed_at_release_is_hidden_without_payments_view(db, shop, tow_schedule) -> None:
+    _, record = impounded(db, shop)
+    release(db, shop, record, unpaid_acknowledged=True)
+    with_money = impound_detail(db, shop.disp, impound_id=record.id)
+    assert with_money["released"]["bill_at_release"]["balance_minor"] == TOTAL
+    db.execute(text(
+        "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE company_id = :c "
+        "AND key = 'dispatcher') AND permission_id IN (SELECT id FROM permissions WHERE key = "
+        "'payments.view')"), {"c": shop.company.id})
+    detail = impound_detail(db, shop.disp, impound_id=record.id)
+    assert "bill_at_release" not in detail["released"]
+    assert detail["released"]["released_to_name"] == "Pat Rivera"  # the rest of the release stays
+    (released_event,) = [e for e in detail["events"] if e["kind"] == "released"]
+    assert "bill_at_release" not in released_event["details"]
+    assert released_event["details"]["id_checked"] is True
+
+
 def test_http_release_with_a_balance(http, db, shop, tow_schedule) -> None:
     _, record = impounded(db, shop)
     owner = sign_in(db, shop.owner)
