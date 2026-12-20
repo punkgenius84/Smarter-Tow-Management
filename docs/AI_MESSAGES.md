@@ -2038,7 +2038,7 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
 
-### 2026-12-21 — Claude: reports page (branch `feat/reports`)
+### 2026-12-19 — Claude: reports page (branch `feat/reports`)
 
 - **Owner's plan item 2** (Dec 19 plan; feature freeze Dec 26 for his Codespaces testing). Independent of #117; both branch from `main`.
 - **API:** `GET /reports/summary?start=&end=` in `app/reports.py`, read-only, `receivables.view` (owner and billing; no new permission, so no `role_sync`). Company calendar days. Calls by `received_at` and their status now; invoiced by issue date (one invoice per job); collected by `received_on`, payments − refunds, voided entries excluded whenever voided; still owed is today's receivables total; per driver from assignments that ended as completed in the range. Definitions are in the module docstring and `docs/API.md`.
