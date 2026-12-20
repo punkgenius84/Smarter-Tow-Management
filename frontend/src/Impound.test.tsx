@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ImpoundDetail, type Job, type JobParty } from "./api";
-import { ImpoundLot, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
+import { billNotice, ImpoundLot, storageText, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 const VEHICLE = {
@@ -59,6 +59,16 @@ describe("vehicleLabel", () => {
   });
 });
 
+describe("billNotice", () => {
+  it("describes each bill state", () => {
+    expect(billNotice("paid", 0)).toEqual({ text: "The tow bill is paid in full.", unpaid: false });
+    expect(billNotice("not_invoiced", 0)).toEqual({ text: "The tow isn't invoiced yet.", unpaid: true });
+    expect(billNotice("unpaid", 14110).text).toBe("$141.10 is still owed on the tow bill.");
+    expect(billNotice("partial", null)).toEqual({ text: "The tow bill isn't paid in full.", unpaid: true });
+    expect(billNotice(undefined, undefined)).toEqual({ text: "", unpaid: false });
+  });
+});
+
 describe("ImpoundRecord", () => {
   it("shows where the vehicle is and blocks release while a hold is active", async () => {
     const api = impoundApi({ load: vi.fn(async () => detail({ holds: [HOLD] })) });
@@ -87,8 +97,47 @@ describe("ImpoundRecord", () => {
     expect(release.disabled).toBe(false);
     click(release);
     await settle();
-    expect(api.release).toHaveBeenCalledWith("i1", { released_to_name: "Pat Rivera", released_to_role: "owner", id_checked: true, note: null });
+    expect(api.release).toHaveBeenCalledWith("i1", { released_to_name: "Pat Rivera", released_to_role: "owner", id_checked: true, note: null, unpaid_acknowledged: false });
     expect(view.textContent).toContain("after 2 days");
+  });
+
+  it("shows what's owed and asks before releasing an unpaid vehicle", async () => {
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "partial", bill_balance_minor: 10000 })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.textContent).toContain("$100.00 is still owed on the tow bill.");
+    const release = button(view, "Release vehicle");
+    change(byLabel(view, "Released to"), "Pat Rivera");
+    click(byLabel(view, "I checked their photo ID"));
+    expect(release.disabled).toBe(true);
+    click(byLabel(view, "Release it anyway"));
+    expect(release.disabled).toBe(false);
+    click(release);
+    await settle();
+    expect(api.release).toHaveBeenCalledWith("i1", expect.objectContaining({ unpaid_acknowledged: true }));
+  });
+
+  it("shows the storage total on the release step when the owner set a rate", async () => {
+    const storage = { daily_rate_minor: 3500, days: 4, total_minor: 14000 };
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "paid", bill_balance_minor: 0, storage })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.querySelector(".storage-line")?.textContent).toBe("Storage: $35.00 a day × 4 days = $140.00. It isn't added to the tow invoice.");
+  });
+
+  it("leaves the storage line off without a rate", async () => {
+    const view = render(<ImpoundRecord impoundId="i1" api={impoundApi({ load: vi.fn(async () => detail({ storage: null })) })} />);
+    await settle();
+    expect(view.querySelector(".storage-line")).toBeNull();
+    expect(storageText({ daily_rate_minor: 2500, days: 1, total_minor: 2500 })).toContain("× 1 day =");
+  });
+
+  it("releases a paid vehicle without the extra question", async () => {
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "paid", bill_balance_minor: 0 })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.textContent).toContain("The tow bill is paid in full.");
+    expect(() => byLabel(view, "Release it anyway")).toThrow();
   });
 
   it("places a hold with optional details", async () => {

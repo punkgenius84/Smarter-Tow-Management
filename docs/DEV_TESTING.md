@@ -159,6 +159,31 @@ permissions (like the impound and payments ones) by itself. Run `python -m app.r
 `python -m app.role_sync --apply` to add it (audited). The demo database created by `dev-setup` after
 this change already has them.
 
+## Forgot password and email verification
+
+Development never sends real email (`MAIL_PROVIDER=console`, set by `scripts/dev-env.sh`). The
+API writes each email to `backend/.dev-api.log` instead. To try it:
+
+1. On the sign-in screen, choose **Forgot your password?** and enter a demo account's email.
+2. In a second terminal, run `bash scripts/dev-mail.sh` to print the newest email, and open its
+   link in the same browser. Choose a new password; it signs that account out everywhere.
+3. Signed in, **Settings → Security & 2FA → Send verification email**, then
+   `bash scripts/dev-mail.sh` again and open the verification link.
+
+The links are built from `APP_BASE_URL` (the web app's address) and keep the token after `#`.
+
+## A full day of made-up calls
+
+After you've set your approval PIN and published the demo rate schedule, run
+`bash scripts/dev-demo-day.sh` once. It adds about 15 calls in every state, so each screen has
+something on it: new, quoted and on-hold calls, one call per driver on the road, finished calls
+that are unpaid, partly paid and paid, a motor club account with open invoices (try its
+statement), a cancelled call, an unable-to-service call, a paper run-sheet call and an
+impounded vehicle with an unpaid hold. It refuses if the company already has calls.
+
+To try the imports, use the made-up files in `docs/samples/` (its README says what each should
+show).
+
 ## Resetting
 
 To start over with an empty database, delete the codespace and create a new one. On your own

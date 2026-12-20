@@ -68,6 +68,12 @@ class PartyOut(Out):
     changed: bool
 
 
+class StorageOut(Out):
+    daily_rate_minor: int
+    days: int
+    total_minor: int
+
+
 class ImpoundDetailOut(Out):
     id: UUID
     job_id: UUID
@@ -87,6 +93,9 @@ class ImpoundDetailOut(Out):
     parties: list[PartyOut]
     can_manage: bool
     can_release: bool
+    bill_status: str
+    bill_balance_minor: int | None
+    storage: StorageOut | None
 
 
 class JobImpoundOut(Out):
@@ -124,6 +133,7 @@ class ReleaseIn(In):
     released_to_role: str
     id_checked: bool
     note: str | None = None
+    unpaid_acknowledged: bool = False
 
 
 class PartyIn(In):

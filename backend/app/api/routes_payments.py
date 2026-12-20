@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, status
 from pydantic import Field
 
-from app import payments
+from app import payments, statements
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import In, Out
 
@@ -49,6 +49,7 @@ class ReceivableRowOut(Out):
     job_id: UUID
     job_number: int
     invoice_id: UUID
+    customer_id: UUID | None
     customer: str | None
     issued_on: date
     days_outstanding: int
@@ -105,6 +106,40 @@ def void_entry(entry_id: UUID, body: VoidIn, actor: Writer, db: DB):
     row = payments.void_entry(db, actor, entry_id=entry_id, **body.model_dump())
     db.commit()
     return payments.job_payments(db, actor, job_id=row.job_id)
+
+
+class StatementContactOut(Out):
+    kind: str
+    value: str
+
+
+class StatementRowOut(Out):
+    job_id: UUID
+    job_number: int
+    invoice_id: UUID
+    issued_on: date
+    days_outstanding: int
+    bucket: str
+    vehicle: str | None
+    total_minor: int
+    paid_minor: int
+    balance_minor: int
+
+
+class StatementOut(Out):
+    customer_id: UUID
+    display_name: str
+    customer_type: str
+    contacts: list[StatementContactOut]
+    as_of: date
+    rows: list[StatementRowOut]
+    bucket_totals_minor: dict[str, int]
+    total_due_minor: int
+
+
+@router.get("/customers/{customer_id}/statement", response_model=StatementOut)
+def customer_statement(customer_id: UUID, actor: Reader, db: DB, as_of: date | None = Query(None)):
+    return statements.statement(db, actor, customer_id=customer_id, as_of=as_of)
 
 
 @router.get("/receivables", response_model=ReceivablesOut)

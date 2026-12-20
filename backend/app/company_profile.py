@@ -21,6 +21,7 @@ from app.authz import require_permission
 from app.dispatch_validation import InvalidValue, normalize_email, normalize_phone
 from app.errors import NotFound
 from app.models import AuditEvent, Company
+from app.payments import PaymentError, _amount_minor
 from app.tenant import TenantContext
 
 COMPANY_SETTINGS_MANAGE = "company.settings.manage"
@@ -153,6 +154,52 @@ def update_branding(db: Session, actor: TenantContext, *, changes: dict) -> Comp
         db.add(AuditEvent(company_id=company.id, actor_user_id=actor.user_id,
                           action="company.branding_changed", target_type="company",
                           target_id=str(company.id), details={"changes": diff}))
+        db.flush()
+    return company
+
+
+# ----------------------------------------------------------------- impound storage rate
+# The owner's own per-day storage charge (owner request 2026-12-20). The release screen
+# shows rate x days stored; it is never added to an invoice, and no legal limit is built
+# in: the owner sets the number. The cap matches ck_companies_impound_daily_rate and only
+# guards against a typo.
+
+MAX_DAILY_RATE_MINOR = 1_000_000
+
+
+def storage_rate(company: Company) -> dict:
+    return {"daily_rate_minor": company.impound_daily_rate_minor}
+
+
+def get_storage_rate(db: Session, actor: TenantContext) -> dict:
+    """Owner-level, like changing it: other roles see it on the release screen instead."""
+    require_permission(db, actor, COMPANY_SETTINGS_MANAGE)
+    return storage_rate(_own_company(db, actor))
+
+
+def set_storage_rate(db: Session, actor: TenantContext, *, daily_rate: object) -> Company:
+    """Set the per-day rate from dollar text such as "35.00", or clear it with None or "".
+
+    Owner-level; audited with the old and new value in cents.
+    """
+    require_permission(db, actor, COMPANY_SETTINGS_MANAGE)
+    if daily_rate is None or (isinstance(daily_rate, str) and not daily_rate.strip()):
+        new = None
+    else:
+        try:
+            new = _amount_minor(daily_rate)
+        except PaymentError as exc:
+            raise CompanyProfileError(f"Daily storage rate: {exc}") from exc
+        if new > MAX_DAILY_RATE_MINOR:
+            raise CompanyProfileError("Daily storage rate can be at most $10,000.00.")
+    company = _own_company(db, actor, lock=True)
+    old = company.impound_daily_rate_minor
+    if old != new:
+        company.impound_daily_rate_minor = new
+        db.add(AuditEvent(company_id=company.id, actor_user_id=actor.user_id,
+                          action="company.storage_rate_changed", target_type="company",
+                          target_id=str(company.id),
+                          details={"daily_rate_minor": {"old": old, "new": new}}))
         db.flush()
     return company
 

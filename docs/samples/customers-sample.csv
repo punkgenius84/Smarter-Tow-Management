@@ -1,0 +1,13 @@
+Customer Name,Company,Type,Phone,Phone 2,Email
+Alex Rivera,,individual,(352) 555-0141,,alex.rivera@example.com
+Bea Thompson,,individual,352-555-0142,352-555-0143,
+,Marion Fleet Rentals,commercial,352-555-0144,,dispatch@marionfleet.example.com
+Carlos Nguyen,Nguyen Auto Body,commercial,3525550145,,
+,Sunshine Motor Club,motor club,800-555-0146,,claims@sunshine-club.example.com
+Dana Brooks,,,352.555.0147,,dana.b@example.com
+Eli Watson,,individual,+1 352 555 0148,,
+Faye Morgan,,individual,352-555-0149,,faye.morgan@example.com
+Gus Patel,Patel Property Management,commercial,352-555-0150,352-555-0151,office@patelpm.example.com
+Hana Kim,,individual,352-555-0152,,
+Alex Rivera (same phone again),,individual,(352) 555-0141,,
+Ivan Lopez,,individual,not a phone,,

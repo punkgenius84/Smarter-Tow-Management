@@ -436,6 +436,23 @@ def _entry_dict(e: InvoicePayment, voided_by: dict[UUID, InvoicePayment], names)
     }
 
 
+def bill_status(db: Session, job: Job) -> dict:
+    """The job's tow bill, for internal checks (impound release): no permission check.
+
+    ``status`` is ``not_invoiced``, ``unpaid``, ``partial`` or ``paid``; callers decide what
+    the user may see of the amounts.
+    """
+    invoice = current_invoice(db, job)
+    if invoice is None:
+        return {"status": "not_invoiced", "total_minor": 0, "balance_minor": 0}
+    balance = _balance(invoice.total_minor, _entries(db, invoice.id))
+    return {
+        "status": balance.status,
+        "total_minor": balance.total_minor,
+        "balance_minor": max(balance.balance_minor, 0),
+    }
+
+
 def job_payments(db: Session, actor: TenantContext, *, job_id: Any) -> dict:
     """The invoice's balance and every ledger entry, oldest first."""
     require_permission(db, actor, PAYMENTS_VIEW)
@@ -523,9 +540,11 @@ def receivables(db: Session, actor: TenantContext, *, as_of: date | None = None)
         bucket = _bucket(days)
         totals[bucket] += balance.balance_minor
         job = jobs[inv.job_id]
+        bill_to = job.billing_customer_id or job.customer_id
         rows.append({
             "job_id": job.id, "job_number": job.number, "invoice_id": inv.id,
-            "customer": customers.get(job.billing_customer_id or job.customer_id or UUID(int=0)),
+            "customer_id": bill_to,
+            "customer": customers.get(bill_to or UUID(int=0)),
             "issued_on": issued_on, "days_outstanding": days, "bucket": bucket,
             "total_minor": balance.total_minor, "paid_minor": balance.net_paid_minor,
             "balance_minor": balance.balance_minor, "status": balance.status,

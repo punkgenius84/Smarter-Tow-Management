@@ -41,7 +41,7 @@ async function request<T>(path: string, options: {
   return payload as T;
 }
 
-export type User = { user_id: string; email: string; csrf_token: string };
+export type User = { user_id: string; email: string; email_verified?: boolean; csrf_token: string };
 export type Company = { company_id: string; membership_id: string; name: string; timezone: string };
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
 export type Job = {
@@ -54,6 +54,7 @@ export type Job = {
   received_at?: string; paper_ref?: string | null;
 };
 export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
+export type StorageRate = { daily_rate_minor: number | null };
 export type Branding = { company_id: string; name: string; phone: string | null; email: string | null; address: string | null; website: string | null; logo_sha256: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
@@ -129,15 +130,20 @@ export type PartyInput = {
   role: string; name: string; source: string; address_line1?: string | null; address_line2?: string | null; city?: string | null;
   state?: string | null; postal_code?: string | null; phone?: string | null; email?: string | null;
 };
+export type ImpoundStorage = { daily_rate_minor: number; days: number; total_minor: number };
 export type ImpoundDetail = {
   id: string; job_id: string; job_number: number | null; vehicle: ImpoundVehicle; intake_location: string; location: string;
   condition_notes: string | null; keys_present: boolean | null; intake_by: string; intake_at: string; days_held: number;
   released_at: string | null; released: Record<string, unknown> | null; holds: ImpoundHold[]; events: ImpoundEventRow[];
   parties: JobParty[]; can_manage: boolean; can_release: boolean;
+  /** The tow bill: not_invoiced, unpaid, partial or paid; the amount only with payments.view. */
+  bill_status?: string; bill_balance_minor?: number | null;
+  /** The owner's daily rate × days stored (kept as it was at release); null with no rate or without payments.view. */
+  storage?: ImpoundStorage | null;
 };
 export type IntakeInput = { location: string; condition_notes?: string | null; keys_present?: boolean | null };
 export type HoldInput = { kind: string; reason: string; requested_by?: string | null; reference?: string | null };
-export type ReleaseInput = { released_to_name: string; released_to_role: string; id_checked: boolean; note?: string | null };
+export type ReleaseInput = { released_to_name: string; released_to_role: string; id_checked: boolean; note?: string | null; unpaid_acknowledged?: boolean };
 export type ChecklistItem = { item: string; label: string };
 export type InspectableTruck = {
   id: string; unit_number: string; truck_class: string; body_type: string; status: string;
@@ -245,6 +251,20 @@ async function preAuthPost<T>(path: string, body: unknown, preAuth: string): Pro
   return payload as T;
 }
 
+/**
+ * A password reset or email verification link (`/reset-password#token=...`,
+ * `/verify-email#token=...`). The token sits after `#`, so it never reaches a server log.
+ */
+export type AccountLink = { kind: "reset" | "verify"; token: string };
+export function accountLinkFromLocation(pathname: string, hash: string): AccountLink | null {
+  const match = /^#token=([A-Za-z0-9_-]{20,200})$/.exec(hash);
+  if (!match) return null;
+  const path = pathname.replace(/\/+$/, "");
+  if (path === "/reset-password") return { kind: "reset", token: match[1] };
+  if (path === "/verify-email") return { kind: "verify", token: match[1] };
+  return null;
+}
+
 /** The invite token from a link like `https://host/#invite=<token>` (kept out of server logs). */
 export function inviteTokenFromHash(hash: string): string | null {
   const match = /^#invite=([A-Za-z0-9_-]{40,64})$/.exec(hash);
@@ -305,6 +325,8 @@ export type ReceivableRow = {
   job_id: string;
   job_number: number;
   invoice_id: string;
+  /** Who the invoice is billed to: the billing customer, or the job's customer. */
+  customer_id?: string | null;
   customer: string | null;
   issued_on: string;
   days_outstanding: number;
@@ -319,6 +341,26 @@ export type Receivables = {
   rows: ReceivableRow[];
   bucket_totals_minor: Record<string, number>;
   total_outstanding_minor: number;
+};
+
+export type CompanyReport = {
+  start: string; end: string;
+  calls: { total: number; completed: number; cancelled: number; unable_to_service: number; open: number; by_service: Record<string, number> };
+  money: { invoiced_minor: number; invoice_count: number; paid_minor: number; refunded_minor: number; collected_minor: number; outstanding_now_minor: number };
+  drivers: { driver_id: string; name: string; completed_calls: number; invoiced_minor: number; uninvoiced_calls: number }[];
+  days: { date: string; calls: number; invoiced_minor: number; collected_minor: number }[];
+};
+
+export type CustomerStatement = {
+  customer_id: string; display_name: string; customer_type: string;
+  contacts: { kind: string; value: string }[];
+  as_of: string;
+  rows: {
+    job_id: string; job_number: number; invoice_id: string; issued_on: string; days_outstanding: number;
+    bucket: string; vehicle: string | null; total_minor: number; paid_minor: number; balance_minor: number;
+  }[];
+  bucket_totals_minor: Record<string, number>;
+  total_due_minor: number;
 };
 
 export const api = {
@@ -337,6 +379,12 @@ export const api = {
     return payload as { csrf_token: string; user_id: string; email: string; mfa_required: boolean };
   },
   me: () => request<User>("/auth/me"),
+  requestPasswordReset: (email: string, preAuth: string) =>
+    preAuthPost<{ detail: string }>("/auth/password-reset/request", { email }, preAuth),
+  completePasswordReset: (token: string, newPassword: string, preAuth: string) =>
+    preAuthPost<{ detail: string }>("/auth/password-reset/complete", { token, new_password: newPassword }, preAuth),
+  verifyEmail: (token: string, preAuth: string) => preAuthPost<{ detail: string }>("/auth/email/verify", { token }, preAuth),
+  requestEmailVerification: (csrf: string) => request<{ detail: string }>("/auth/email/verify-request", { method: "POST", csrf }),
   companies: () => request<Company[]>("/auth/companies"),
   branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
   updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
@@ -344,6 +392,9 @@ export const api = {
   setLogo: (companyId: string, csrf: string, contentType: string, dataBase64: string) =>
     request<Branding>(`/companies/${companyId}/branding/logo`, { method: "PUT", body: { content_type: contentType, data_base64: dataBase64 }, csrf }),
   removeLogo: (companyId: string, csrf: string) => request<Branding>(`/companies/${companyId}/branding/logo`, { method: "DELETE", csrf }),
+  storageRate: (companyId: string) => request<StorageRate>(`/companies/${companyId}/storage-rate`),
+  setStorageRate: (companyId: string, csrf: string, dailyRate: string | null) =>
+    request<StorageRate>(`/companies/${companyId}/storage-rate`, { method: "PUT", body: { daily_rate: dailyRate }, csrf }),
   renameCompany: (companyId: string, csrf: string, name: string) =>
     request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
@@ -503,6 +554,10 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/jobs/${jobId}/refunds`, { method: "POST", body, csrf }),
   voidPayment: (companyId: string, csrf: string, entryId: string, reason: string, idempotency_key: string) =>
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
+  reportSummary: (companyId: string, start: string, end: string) =>
+    request<CompanyReport>(`/companies/${companyId}/reports/summary?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+  customerStatement: (companyId: string, customerId: string) =>
+    request<CustomerStatement>(`/companies/${companyId}/customers/${customerId}/statement`),
   receivables: (companyId: string, asOf?: string) =>
     request<Receivables>(`/companies/${companyId}/receivables${asOf ? `?as_of=${asOf}` : ""}`),
   jobNotices: (companyId: string, jobId: string) => request<JobNotices>(`/companies/${companyId}/jobs/${jobId}/notices`),

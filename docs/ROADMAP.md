@@ -27,16 +27,19 @@ Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jo
 | Live GPS sharing on active jobs, dispatcher map | **API + E2E** (browser location while a job is active; no native phone app) | #91 |
 | Impound custody: intake, lot spot, holds, release with ID check, call parties | **API + E2E**; no storage charges or legal rules | #95 (`0020`) |
 | Recorded payments, refunds, voids, receivables aging | **API + E2E**; records only, no card processor or money movement | #97 (`0021`) |
+| Reports: calls, invoiced, collected, still owed, per driver, per day | **API + E2E** (owner and billing; printable) | #118 |
+| Account statements for commercial and motor-club accounts | **API + E2E** (printable from Accounts and the customer directory) | #119 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |
 | Company-admin TOTP two-factor | **API + E2E** | #30, #31 |
 | First-owner bootstrap; support MFA reset | **Done** (operator-run CLIs; no web UI by design) | #35, #38, #37 |
 | Dev stack and synthetic demo data (Codespaces) | **Done (dev only)** | #87 |
-| Account email (password reset, verification, PIN recovery, notices) | **Open PRs**, not merged: Phase A #101, Phase B #103 | `docs/EMAIL_RECOVERY_PLAN.md` |
+| Account email (password reset, verification, PIN recovery, notices) | **API + E2E** (#101, #103; forgot-password, reset and verify-email screens in PR #117); mail off until a host configures it | `docs/EMAIL_RECOVERY_PLAN.md` |
 | Subscription billing / self-service sign-up | **Decided, deferred** | #28 (`docs/BILLING.md`) |
 | Dispatch continuity, redundancy, disaster recovery | **Plan approved**; nothing drilled | #50 (`docs/RELIABILITY.md`, ADR-0009) |
 | Florida notice timelines and letters (Milestone 6) | **Not started**; records-only groundwork in open PR #99; timelines wait on cited research | #67 |
 | Payment processing, integrations, native GPS app | **Not started** | |
+| Impound daily storage rate (owner sets it; release screen shows rate × days; not invoiced) | **Open PR** (branch `feat/impound-storage-rate`, stacked on `feat/impound-release-balance`) | migration `0027_impound_storage_rate` |
 | Customer and past-call import (TowBook and other exports) | **Open PRs** #112 and #113, not merged | #73 |
 
 **Open PRs on 2026-12-15:** #98 (demo team per role), #99 (notice records), #100 (security review), #101 and #103 (account email), #102 (new app shell and tenant company name), #104 (status controls after dispatch), #105 (edit drivers and driver phone), #106 (this status catch-up), #107 (edit a call), #108 (customer history), #109 (route miles), #110 (map pins), #111 (company branding), #112 (customer import) and #113 (past-call import). #99 to #113 are stacked: #99 and #103 on #101, #102 on #99, #104 and #105 on #102, #107 on #104, then #108 to #113 each on the one before, with #111 also carrying #105. The migrations form one chain: `0021_payments` → `0022_account_email` (#101) → `0023_notices` (#99) → `0024_driver_phone` (#105) → `0025_company_branding` (#111) → `0026_imported_calls` (#113). Proposed merge order, one at a time with merge commits, retargeting each next PR to `main`: #100, #101, #103, #99, #102, #104, #105, #107 to #113; #98 and #106 any time. Re-check this list against GitHub right before each merge.

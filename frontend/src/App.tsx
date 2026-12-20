@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -19,6 +19,8 @@ import { ImpoundLot, JobImpound, type ImpoundApi } from "./Impound";
 import { JobNoticesPanel, type NoticesApi } from "./Notices";
 import { JobPaymentsPanel, ReceivablesPage, type PaymentsApi } from "./Payments";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
+import { ReportsPage, type ReportsApi } from "./Reports";
+import { EmailVerificationPanel, ForgotPassword, ResetPassword, VerifyEmailLink } from "./AccountLinks";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
 import { LocationSharing, type LocationReport } from "./LocationSharing";
@@ -28,12 +30,12 @@ import { DispatchMeasurements, type DispatchMeasurementsApi } from "./DispatchMe
 import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
-import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyProfile";
+import { BrandingSettings, CompanyProfile, StorageRateSettings, type BrandingApi, type StorageRateApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
-type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "company" | "security" | "driver";
+type Screen = "loading" | "login" | "forgot" | "account-link" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "reports" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 /** True while an open call has an address that isn't on the map yet. */
@@ -127,6 +129,8 @@ export default function App() {
   // An invite link (`/#invite=<token>`) opens the join screen instead of sign-in.
   const [inviteToken, setInviteToken] = useState<string | null>(() => inviteTokenFromHash(window.location.hash));
   const [loginNotice, setLoginNotice] = useState("");
+  // A password reset or email verification link opens its own screen before anything else.
+  const [accountLink, setAccountLink] = useState<AccountLink | null>(() => accountLinkFromLocation(window.location.pathname, window.location.hash));
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   // Driver mode is forced when the user can't see the company's job list (a driver-only
@@ -193,6 +197,17 @@ export default function App() {
     setLoginNotice(email ? `You're in. Sign in as ${email} with the password you just chose.` : "");
     setInviteToken(null);
   }, []);
+  const finishAccountLink = useCallback((notice: string) => {
+    // Take the token out of the address bar and history once the screen is done with it.
+    window.history.replaceState(null, "", "/");
+    setLoginNotice(notice);
+    setAccountLink(null);
+    setError("");
+    // Back through the session check: to sign in, or straight to the workspace if this
+    // browser is still signed in (a password reset signs every session out).
+    setScreen("loading");
+  }, []);
+  const requestEmailVerification = useCallback(() => api.requestEmailVerification(csrf), [csrf]);
   const fleetApi = useMemo<FleetApi>(() => ({
     trucks: () => api.trucks(companyId),
     drivers: () => api.drivers(companyId),
@@ -231,6 +246,10 @@ export default function App() {
     voidEntry: (entryId, reason, key) => api.voidPayment(companyId, csrf, entryId, reason, key),
     receivables: () => api.receivables(companyId)
   }), [companyId, csrf]);
+  const reportsApi = useMemo<ReportsApi>(() => ({ summary: (start, end) => api.reportSummary(companyId, start, end) }), [companyId]);
+  const statements = useMemo(() => branding && branding.company_id === companyId
+    ? { branding, load: (customerId: string) => api.customerStatement(companyId, customerId) }
+    : undefined, [branding, companyId]);
   const noticesApi = useMemo<NoticesApi>(() => ({
     load: jobId => api.jobNotices(companyId, jobId),
     parties: jobId => api.jobParties(companyId, jobId),
@@ -407,6 +426,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (accountLink) { setScreen("account-link"); return; }
     if (inviteToken) { setScreen("invite"); return; }
     let live = true;
     api.me().then(async profile => {
@@ -421,7 +441,7 @@ export default function App() {
       setScreen("workspace");
     }).catch(() => { if (live) setScreen("login"); });
     return () => { live = false; };
-  }, [inviteToken]);
+  }, [inviteToken, accountLink]);
 
   useEffect(() => {
     if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
@@ -773,6 +793,10 @@ export default function App() {
     setLogo: (contentType, data) => api.setLogo(companyId, csrf, contentType, data),
     removeLogo: () => api.removeLogo(companyId, csrf)
   }), [companyId, csrf]);
+  const storageRateApi = useMemo<StorageRateApi>(() => ({
+    load: () => api.storageRate(companyId),
+    save: dailyRate => api.setStorageRate(companyId, csrf, dailyRate)
+  }), [companyId, csrf]);
 
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
@@ -808,6 +832,18 @@ export default function App() {
     <AcceptInvite token={inviteToken} preAuth={loadPreAuth} preview={api.previewInvite} accept={api.acceptInvite} done={finishInvite} />
   </section></main>;
 
+  if (screen === "account-link" && accountLink) return <main className="auth-screen"><section className="auth-card">
+    <Brand />
+    {accountLink.kind === "reset"
+      ? <ResetPassword token={accountLink.token} preAuth={loadPreAuth} complete={api.completePasswordReset} done={finishAccountLink} />
+      : <VerifyEmailLink token={accountLink.token} preAuth={loadPreAuth} verify={api.verifyEmail} done={finishAccountLink} />}
+  </section></main>;
+
+  if (screen === "forgot") return <main className="auth-screen"><section className="auth-card">
+    <Brand />
+    <ForgotPassword preAuth={loadPreAuth} request={api.requestPasswordReset} back={() => { setError(""); setScreen("login"); }} />
+  </section></main>;
+
   if (screen === "login") return <main className="auth-screen"><section className="auth-card">
     <Brand /><p className="eyebrow">SECURE WORKSPACE</p><h1>Welcome back.</h1>
     <p className="muted">Sign in to your towing operations workspace.</p>
@@ -818,6 +854,7 @@ export default function App() {
       {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
       <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>
+    <button type="button" className="text-button" onClick={() => { setError(""); setLoginNotice(""); setScreen("forgot"); }}>Forgot your password?</button>
     <p className="fine-print">Access is provided by your company administrator. Self-service sign-up is not enabled.</p>
   </section></main>;
 
@@ -870,7 +907,7 @@ export default function App() {
   const go = (next: Page) => { setPage(next); setError(""); };
   const navLink = (target: Page, label: string, className: string, active = page === target) =>
     <button type="button" className={active ? `${className} active` : className} aria-current={active ? "page" : undefined} onClick={() => go(target)}>{label}</button>;
-  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
+  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "reports" && !driverMode ? "Reports" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
 
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <header className="app-topbar">
@@ -881,6 +918,7 @@ export default function App() {
         {!forcedDriverMode && navLink("customers", "Customers", "top-link")}
         {!forcedDriverMode && navLink("impound", "Impounds", "top-link")}
         {!forcedDriverMode && navLink("receivables", "Accounts", "top-link")}
+        {!forcedDriverMode && navLink("reports", "Reports", "top-link")}
         {navLink(forcedDriverMode ? "security" : "rates", "Settings", "top-link", inSettings)}
       </nav>
       <div className="topbar-actions">
@@ -900,6 +938,7 @@ export default function App() {
       <main className="workspace-main">
       <div className="page-heading"><h1>{pageTitle}</h1></div>
       {page === "security" ? <div className="content-area">
+        {user && <EmailVerificationPanel email={user.email} verified={user.email_verified === true} request={requestEmailVerification} />}
         <section className="panel security-panel">
           <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
           <p className="security-status">Status: <strong>{mfaStatus === null ? "Checking…" : mfaStatus.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
@@ -945,13 +984,16 @@ export default function App() {
         <FleetSetup key={company.company_id} fleet={fleetApi} upkeep={upkeepApi} />
       </div> : page === "impound" && company && !driverMode ? <div className="content-area">
         <ImpoundLot key={company.company_id} api={impoundApi} />
+      </div> : page === "reports" && company && !driverMode ? <div className="content-area">
+        <ReportsPage key={company.company_id} api={reportsApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
-        <ReceivablesPage key={company.company_id} api={paymentsApi} />
+        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
+        <StorageRateSettings key={`${company.company_id}:storage-rate`} api={storageRateApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
-        <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} />
+        <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} statements={statements} />
         <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
         <CallImport key={`${company.company_id}:call-import`} api={callImportApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
       </div> : <>
