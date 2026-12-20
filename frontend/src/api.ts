@@ -66,7 +66,7 @@ export type CustomerHistoryRow = {
   tow_authority: string | null; pickup_address: string; roles: string[]; invoiced_on: string | null;
   total_minor: number | null; paid_minor: number | null; balance_minor: number | null; payment_status: string | null;
 };
-export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[]; imported_calls?: ImportedCall[] };
+export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; can_print_statement?: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[]; imported_calls?: ImportedCall[] };
 export type RouteOption = { token: string; miles: string; minutes: number; summary: string; differs_from_quote: boolean };
 export type RouteOptions = { provider_label: string; quoted_miles: string | null; options: RouteOption[] };
 export type RouteStatus = {
@@ -387,6 +387,7 @@ export const api = {
   verifyEmail: (token: string, preAuth: string) => preAuthPost<{ detail: string }>("/auth/email/verify", { token }, preAuth),
   requestEmailVerification: (csrf: string) => request<{ detail: string }>("/auth/email/verify-request", { method: "POST", csrf }),
   companies: () => request<Company[]>("/auth/companies"),
+  myPermissions: (companyId: string) => request<{ permissions: string[] }>(`/companies/${companyId}/me/permissions`),
   branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
   updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
     request<Branding>(`/companies/${companyId}/branding`, { method: "PATCH", body: { changes }, csrf }),

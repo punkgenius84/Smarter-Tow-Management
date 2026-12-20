@@ -124,6 +124,7 @@ class CustomerHistoryOut(Out):
     customer_id: UUID
     display_name: str
     shows_money: bool
+    can_print_statement: bool = False
     owed_minor: int | None
     jobs: list[CustomerHistoryRow]
     # Past calls brought over from another system (history only; never in owed_minor).
