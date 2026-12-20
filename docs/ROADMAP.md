@@ -27,6 +27,7 @@ Verified against `main` and its GitHub Actions checks on 2026-12-15: all five jo
 | Live GPS sharing on active jobs, dispatcher map | **API + E2E** (browser location while a job is active; no native phone app) | #91 |
 | Impound custody: intake, lot spot, holds, release with ID check, call parties | **API + E2E**; no storage charges or legal rules | #95 (`0020`) |
 | Recorded payments, refunds, voids, receivables aging | **API + E2E**; records only, no card processor or money movement | #97 (`0021`) |
+| Reports: calls, invoiced, collected, still owed, per driver, per day | **API + E2E** (owner and billing; printable) | #118 |
 | Account statements for commercial and motor-club accounts | **API + E2E** (printable from Accounts and the customer directory) | #119 |
 | Dispatch HTTP API (error contract, tenant resolution) | **Done** | #27 (`docs/API.md`) |
 | Rate limiting (sensitive endpoints, per-user budgets) | **Done** | #29, #33 |

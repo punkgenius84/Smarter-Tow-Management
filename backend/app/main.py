@@ -12,6 +12,7 @@ from app.api.routes_jobs import router as jobs_router
 from app.api.routes_notices import router as notices_router
 from app.api.routes_payments import router as payments_router
 from app.api.routes_pricing import router as pricing_router
+from app.api.routes_reports import router as reports_router
 from app.api.routes_team import public_router as invites_router
 from app.api.routes_team import router as team_router
 from app.auth import router as auth_router
@@ -68,6 +69,7 @@ app.include_router(fleet_router)
 app.include_router(fleet_upkeep_router)
 app.include_router(impound_router)
 app.include_router(payments_router)
+app.include_router(reports_router)
 app.include_router(notices_router)
 app.include_router(attachments_router)
 app.include_router(pricing_router)

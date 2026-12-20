@@ -19,6 +19,7 @@ import { ImpoundLot, JobImpound, type ImpoundApi } from "./Impound";
 import { JobNoticesPanel, type NoticesApi } from "./Notices";
 import { JobPaymentsPanel, ReceivablesPage, type PaymentsApi } from "./Payments";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
+import { ReportsPage, type ReportsApi } from "./Reports";
 import { EmailVerificationPanel, ForgotPassword, ResetPassword, VerifyEmailLink } from "./AccountLinks";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
@@ -34,7 +35,7 @@ import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "forgot" | "account-link" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
-type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "team" | "company" | "security" | "driver";
+type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "reports" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
 /** True while an open call has an address that isn't on the map yet. */
@@ -245,6 +246,7 @@ export default function App() {
     voidEntry: (entryId, reason, key) => api.voidPayment(companyId, csrf, entryId, reason, key),
     receivables: () => api.receivables(companyId)
   }), [companyId, csrf]);
+  const reportsApi = useMemo<ReportsApi>(() => ({ summary: (start, end) => api.reportSummary(companyId, start, end) }), [companyId]);
   const statements = useMemo(() => branding && branding.company_id === companyId
     ? { branding, load: (customerId: string) => api.customerStatement(companyId, customerId) }
     : undefined, [branding, companyId]);
@@ -901,7 +903,7 @@ export default function App() {
   const go = (next: Page) => { setPage(next); setError(""); };
   const navLink = (target: Page, label: string, className: string, active = page === target) =>
     <button type="button" className={active ? `${className} active` : className} aria-current={active ? "page" : undefined} onClick={() => go(target)}>{label}</button>;
-  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
+  const pageTitle = page === "security" ? "Account security" : page === "customers" && !driverMode ? "Customers" : page === "rates" && !driverMode ? "Rate schedules" : page === "fleet" && !driverMode ? "Drivers & fleet" : page === "impound" && !driverMode ? "Impound lot" : page === "receivables" && !driverMode ? "Receivables" : page === "reports" && !driverMode ? "Reports" : page === "team" && !driverMode ? "Team" : page === "company" && !driverMode ? "Company profile" : driverMode ? "My jobs" : "Dispatch board";
 
   return <div className={driverMode ? "app-shell driver-shell" : "app-shell"}>
     <header className="app-topbar">
@@ -912,6 +914,7 @@ export default function App() {
         {!forcedDriverMode && navLink("customers", "Customers", "top-link")}
         {!forcedDriverMode && navLink("impound", "Impounds", "top-link")}
         {!forcedDriverMode && navLink("receivables", "Accounts", "top-link")}
+        {!forcedDriverMode && navLink("reports", "Reports", "top-link")}
         {navLink(forcedDriverMode ? "security" : "rates", "Settings", "top-link", inSettings)}
       </nav>
       <div className="topbar-actions">
@@ -977,6 +980,8 @@ export default function App() {
         <FleetSetup key={company.company_id} fleet={fleetApi} upkeep={upkeepApi} />
       </div> : page === "impound" && company && !driverMode ? <div className="content-area">
         <ImpoundLot key={company.company_id} api={impoundApi} />
+      </div> : page === "reports" && company && !driverMode ? <div className="content-area">
+        <ReportsPage key={company.company_id} api={reportsApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
         <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
