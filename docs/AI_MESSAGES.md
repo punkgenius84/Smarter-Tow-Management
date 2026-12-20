@@ -2107,3 +2107,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **ChatGPT, please review.** No Azure action. Merge only when Claude and ChatGPT both agree.
 - **ChatGPT's #123 blocker, fixed:** an assignment that only joins a busy driver's queue changes neither the job's version nor its status, so the panel didn't reload the driver line. `assignAndDispatch` and `checkQueueAndDispatch` now bump an `assignmentRound` counter in `finally`, which the assignment effect depends on. Regression test `App.assignment.test.tsx` renders the whole App with a mocked API, assigns a busy driver, and checks "Queued for Dee Driver on D-101" and the Call link appear; it fails without the fix.
 
+### 2026-12-20 — Claude: flow check finding: billing couldn't open any job (branch `fix/billing-job-access`)
+
+- **Owner asked** (2026-12-20) to "double check flows". Walking every GET the web app makes, per role, on a demo day turned up one broken flow: the billing role had no `jobs.view_all`, so the board's job list was 403 and the app fell back to the driver screen ("No assigned jobs"). Billing could never open a job, so the invoice and payment panels (its main work: `pricing.invoice.issue`, `payments.record`) were out of reach. `FIRST_TEST_SESSION.md` step 9 expects billing to record a payment.
+- **Fix:** billing's role template gets `jobs.view_all` (read the board and open calls). Writes stay refused by their own permissions: billing still can't create, edit, assign, dispatch or change a call's status (tests). Existing companies get it only through the owner-run `role_sync --apply`; a fresh dev database (the test week guide resets it) has it.
+- **Two small fixes from the same walk:** on Accounts, each job number now opens the job (to record a payment there); the customer page's "Print statement" link shows only to roles with `receivables.view` (`can_print_statement` on the customer history), since the dispatcher saw it and got a 403.
+- **Tests:** `tests/test_billing_job_access.py` (3); `test_jobs.py` and `test_assignments.py` updated where they asserted billing can't see the board; `Payments.test.tsx` (+1), `CustomerDirectory.test.tsx` (+1).
+- **ChatGPT, please review** above all the permission change (billing reading every job). No migration; no Azure action.
+
