@@ -293,6 +293,9 @@ export default function App() {
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
   const [selectedAssignment, setSelectedAssignment] = useState<JobAssignment | null>(null);
+  // Bumped after every assign or queue check, so a queued assignment (which changes neither
+  // the job's version nor its status) still shows who has the call.
+  const [assignmentRound, setAssignmentRound] = useState(0);
   useEffect(() => {
     setSelectedAssignment(null);
     if (!companyId || !selectedJob || driverMode) return;
@@ -300,7 +303,7 @@ export default function App() {
     // Office view only; a role without it (403) simply shows no driver line.
     api.jobAssignment(companyId, selectedJob.id).then(found => { if (live) setSelectedAssignment(found ?? null); }).catch(() => undefined);
     return () => { live = false; };
-  }, [companyId, selectedJob?.id, selectedJob?.version, selectedJob?.status, driverMode]);
+  }, [companyId, selectedJob?.id, selectedJob?.version, selectedJob?.status, driverMode, assignmentRound]);
 
   function actionKey(action: string): string {
     const existing = actionKeys[action];
@@ -725,7 +728,7 @@ export default function App() {
       clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err);
       if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAssignmentRound(round => round + 1); }
   }
 
   async function putOnDuty(driverId: string) {
@@ -763,7 +766,7 @@ export default function App() {
       clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err);
       if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAssignmentRound(round => round + 1); }
   }
 
   async function regenerateCodes() {
