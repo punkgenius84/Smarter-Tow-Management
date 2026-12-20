@@ -245,9 +245,11 @@ def test_no_privilege_escalation_through_role_assignment(db: Session, catalog) -
     t = ctx(db, lead)
 
     assert assign_role(db, t, membership_id=staff.id, role_key="driver")  # subset: allowed
-    for higher in ("billing", "owner"):
-        with pytest.raises(PermissionDenied, match="does not hold"):
-            assign_role(db, t, membership_id=staff.id, role_key=higher)
+    with pytest.raises(PermissionDenied, match="does not hold"):
+        assign_role(db, t, membership_id=staff.id, role_key="billing")
+    # Owner (like Manager) can assign roles, so only an owner may grant it (2026-12-20).
+    with pytest.raises(PermissionDenied, match="Only an owner"):
+        assign_role(db, t, membership_id=staff.id, role_key="owner")
     with pytest.raises(PermissionDenied):  # cannot self-promote either
         assign_role(db, t, membership_id=lead.id, role_key="owner")
 

@@ -41,6 +41,7 @@ from app.permission_catalog import (
 from app.tenant import TenantAccessDenied, TenantContext
 
 ROLE_ASSIGN = "company.roles.assign"
+MEMBERS_MANAGE = "company.members.manage"
 OWNER_ROLE_KEY = "owner"
 
 
@@ -268,7 +269,14 @@ def _authorize_role_change(db: Session, actor: TenantContext, role: Role) -> Non
     actor_perms = effective_permissions(db, actor)
     if ROLE_ASSIGN not in actor_perms:
         raise PermissionDenied(f"Missing permission {ROLE_ASSIGN}.")
-    beyond = _role_permission_keys(db, role) - actor_perms
+    granting = _role_permission_keys(db, role)
+    # A role that can itself hand out roles (like Manager) is the owner's to give or take:
+    # otherwise a manager could make more managers.
+    if ROLE_ASSIGN in granting and MEMBERS_MANAGE not in actor_perms:
+        raise PermissionDenied(
+            f"Only an owner can grant or remove role {role.key!r}, because it can assign roles."
+        )
+    beyond = granting - actor_perms
     if beyond:
         raise PermissionDenied(
             f"Cannot grant or remove role {role.key!r}: it includes permissions the actor "
