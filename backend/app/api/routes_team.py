@@ -18,6 +18,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from app import auth, company_profile, invites, members
 from app.api.deps import DB, Reader, Writer
 from app.api.schemas import In, MemberOut, Out
+from app.authz import effective_permissions
 from app.errors import NotFound
 from app.rate_limits import hit, limit_key
 
@@ -84,6 +85,10 @@ class CompanyProfileOut(Out):
     company_id: UUID
     name: str
     timezone: str
+
+
+class MyPermissionsOut(Out):
+    permissions: list[str]
 
 
 class BrandingIn(In):
@@ -224,6 +229,15 @@ def accept_invite(
     )
     db.commit()
     return {"email": accepted.email, "company_id": str(accepted.company_id)}
+
+
+@router.get("/me/permissions", response_model=MyPermissionsOut)
+def my_permissions(actor: Reader, db: DB):
+    """What the signed-in member may do here, so screens can hide what they can't use.
+
+    Display only: every route still checks its own permission.
+    """
+    return {"permissions": sorted(effective_permissions(db, actor))}
 
 
 @router.get("/branding", response_model=BrandingOut)

@@ -261,8 +261,9 @@ def test_job_permissions(db: Session, shop) -> None:
     for actor in (shop["driver"], shop["billing"]):
         with pytest.raises(PermissionDenied):
             tow(db, actor)
-        with pytest.raises(PermissionDenied):
-            list_jobs(db, actor)  # own-job access arrives with assignments (step 4)
+        if actor is shop["driver"]:  # billing reads the board (jobs.view_all) to invoice
+            with pytest.raises(PermissionDenied):
+                list_jobs(db, actor)
         with pytest.raises(PermissionDenied):
             update_job_details(
                 db, actor, job_id=job.id, expected_version=1, changes={"pickup_notes": "x"}

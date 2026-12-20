@@ -66,7 +66,7 @@ export type CustomerHistoryRow = {
   tow_authority: string | null; pickup_address: string; roles: string[]; invoiced_on: string | null;
   total_minor: number | null; paid_minor: number | null; balance_minor: number | null; payment_status: string | null;
 };
-export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[]; imported_calls?: ImportedCall[] };
+export type CustomerHistory = { customer_id: string; display_name: string; shows_money: boolean; can_print_statement?: boolean; owed_minor: number | null; jobs: CustomerHistoryRow[]; imported_calls?: ImportedCall[] };
 export type RouteOption = { token: string; miles: string; minutes: number; summary: string; differs_from_quote: boolean };
 export type RouteOptions = { provider_label: string; quoted_miles: string | null; options: RouteOption[] };
 export type RouteStatus = {
@@ -98,6 +98,7 @@ export type ImportedCall = {
 };
 export type JobEvent = { id: string; seq: number; event_type: string; from_status: string | null; to_status: string | null; actor_user_id: string | null; occurred_at: string; reported_at: string | null; payload: Record<string, unknown> };
 export type Driver = { id: string; membership_id: string; display_name: string; duty_status: string; phone?: string | null; license_class?: string | null; license_expires_on?: string | null; can_operate_light: boolean; can_operate_medium: boolean; can_operate_heavy: boolean };
+export type JobAssignment = { id: string; job_id: string; driver_id: string; truck_id: string; state: string; queue_position: number | null };
 export type Truck = {
   id: string; unit_number: string; truck_class: string; body_type: string; status: string;
   has_winch?: boolean; has_dollies?: boolean; has_go_jacks?: boolean; low_clearance_capable?: boolean;
@@ -386,6 +387,7 @@ export const api = {
   verifyEmail: (token: string, preAuth: string) => preAuthPost<{ detail: string }>("/auth/email/verify", { token }, preAuth),
   requestEmailVerification: (csrf: string) => request<{ detail: string }>("/auth/email/verify-request", { method: "POST", csrf }),
   companies: () => request<Company[]>("/auth/companies"),
+  myPermissions: (companyId: string) => request<{ permissions: string[] }>(`/companies/${companyId}/me/permissions`),
   branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
   updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
     request<Branding>(`/companies/${companyId}/branding`, { method: "PATCH", body: { changes }, csrf }),
@@ -595,6 +597,7 @@ export const api = {
     request<{ email_code_required: boolean }>(`/companies/${companyId}/me/approval-pin/requirements`),
   sendPinCode: (companyId: string, csrf: string) =>
     request<{ detail: string }>(`/companies/${companyId}/me/approval-pin/code`, { method: "POST", csrf }),
+  jobAssignment: (companyId: string, jobId: string) => request<JobAssignment | null>(`/companies/${companyId}/jobs/${jobId}/assignment`),
   assignJob: (companyId: string, csrf: string, jobId: string, driverId: string, truckId: string, idempotencyKey: string, overrideReason?: string) =>
     request<{ id: string; state: string; queue_position: number | null }>(`/companies/${companyId}/jobs/${jobId}/assignment`, {
       method: "POST", body: {

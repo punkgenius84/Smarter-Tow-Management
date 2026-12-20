@@ -176,10 +176,12 @@ export function JobPaymentsPanel({ job, api }: { job: Job; api: PaymentsApi }) {
 }
 
 /** Invoices with money still owed, grouped by how long since they were issued. */
-export function ReceivablesPage({ api, statements }: {
+export function ReceivablesPage({ api, statements, openJob }: {
   api: PaymentsApi;
   /** Printable account statements; left out when the company's letterhead isn't loaded. */
   statements?: { branding: Branding; load: (customerId: string) => Promise<CustomerStatement> };
+  /** Open the job (to record a payment there); left out when not offered. */
+  openJob?: (jobId: string) => void;
 }) {
   const [data, setData] = useState<Receivables | null>(null);
   const [statementFor, setStatementFor] = useState("");
@@ -201,7 +203,7 @@ export function ReceivablesPage({ api, statements }: {
     {data.rows.length === 0 ? <p className="muted">Nothing is owed right now.</p> : <table>
       <thead><tr><th>Job</th><th>Customer</th><th>Issued</th><th>Days</th><th>Invoice</th><th>Paid</th><th>Balance</th></tr></thead>
       <tbody>{data.rows.map(row => <tr key={row.invoice_id}>
-        <td>#{row.job_number}</td>
+        <td>{openJob ? <button type="button" className="link-button" onClick={() => openJob(row.job_id)}>#{row.job_number}</button> : `#${row.job_number}`}</td>
         <td>{row.customer ?? "No customer recorded"}{statements && row.customer_id && <> <button type="button" className="link-button" onClick={() => setStatementFor(row.customer_id ?? "")}>Statement</button></>}</td>
         <td>{day(row.issued_on)}</td>
         <td>{row.days_outstanding}</td>

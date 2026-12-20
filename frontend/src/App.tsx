@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobAssignment, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -32,6 +32,7 @@ import { CustomerDirectory } from "./CustomerDirectory";
 import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
 import { BrandingSettings, CompanyProfile, StorageRateSettings, type BrandingApi, type StorageRateApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
+import { AssignedDriver } from "./AssignedDriver";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "forgot" | "account-link" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
@@ -178,6 +179,17 @@ export default function App() {
     api.branding(companyId).then(result => { if (live && result.company_id === companyId) setBranding(result); }).catch(() => undefined);
     return () => { live = false; };
   }, [companyId]);
+  // What this member may do here, to hide controls they can't use. Display only: the
+  // server checks every action. Until it loads (or if it can't), nothing extra is hidden.
+  const [permissions, setPermissions] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    setPermissions(null);
+    if (!companyId) return;
+    let live = true;
+    api.myPermissions(companyId).then(result => { if (live) setPermissions(new Set(result.permissions)); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [companyId]);
+  const can = useCallback((permission: string) => permissions === null || permissions.has(permission), [permissions]);
   const loadLiveLocations = useCallback(() => api.liveLocations(companyId), [companyId]);
   const reportLocation = useCallback((body: LocationReport) => api.reportLocation(companyId, csrf, body), [companyId, csrf]);
   const listRateSheets = useCallback(() => api.rateSheets(companyId), [companyId]);
@@ -291,6 +303,18 @@ export default function App() {
   const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
+  const [selectedAssignment, setSelectedAssignment] = useState<JobAssignment | null>(null);
+  // Bumped after every assign or queue check, so a queued assignment (which changes neither
+  // the job's version nor its status) still shows who has the call.
+  const [assignmentRound, setAssignmentRound] = useState(0);
+  useEffect(() => {
+    setSelectedAssignment(null);
+    if (!companyId || !selectedJob || driverMode) return;
+    let live = true;
+    // Office view only; a role without it (403) simply shows no driver line.
+    api.jobAssignment(companyId, selectedJob.id).then(found => { if (live) setSelectedAssignment(found ?? null); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [companyId, selectedJob?.id, selectedJob?.version, selectedJob?.status, driverMode, assignmentRound]);
 
   function actionKey(action: string): string {
     const existing = actionKeys[action];
@@ -715,7 +739,7 @@ export default function App() {
       clearRejectedActionKey(err, assignmentKey); clearRejectedActionKey(err, dispatchKey); reportError(err);
       if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAssignmentRound(round => round + 1); }
   }
 
   async function putOnDuty(driverId: string) {
@@ -753,7 +777,7 @@ export default function App() {
       clearRejectedActionKey(err, `status:${job.id}:dispatched`); reportError(err);
       if (err instanceof ApiError && err.code === "quote_required") setRequoteOpen(true);
     }
-    finally { setBusy(false); }
+    finally { setBusy(false); setAssignmentRound(round => round + 1); }
   }
 
   async function regenerateCodes() {
@@ -987,7 +1011,7 @@ export default function App() {
       </div> : page === "reports" && company && !driverMode ? <div className="content-area">
         <ReportsPage key={company.company_id} api={reportsApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
-        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} />
+        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} openJob={openFromHistory} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
@@ -1000,7 +1024,7 @@ export default function App() {
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
         <div className="page-toolbar">
-          {!driverMode && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
+          {!driverMode && can("jobs.create") && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
           <p className="fine-print">{company.name} · times in {company.timezone}</p>
         </div>
         {error && !(selectedJob && !driverMode && !newCallOpen) && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
@@ -1043,14 +1067,15 @@ export default function App() {
             <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
           </form></div></div>}
           {selectedJob && <section className="panel job-actions">
-            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{!isClosed(selectedJob) && needsMapPoint(selectedJob) && <button className="quiet-button" disabled={busy} onClick={() => placeOnMap(selectedJob, false)}>Put on map</button>}{!isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
+            <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{can("jobs.edit") && !isClosed(selectedJob) && needsMapPoint(selectedJob) && <button className="quiet-button" disabled={busy} onClick={() => placeOnMap(selectedJob, false)}>Put on map</button>}{can("jobs.edit") && !isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
+            <AssignedDriver assignment={selectedAssignment} drivers={drivers} trucks={trucks} />
             {editOpen && <EditCall key={selectedJob.id} job={selectedJob} customers={customers} api={editCallApi} onSaved={callEdited} onRequoteNeeded={() => setRequoteOpen(true)} onClose={() => setEditOpen(false)} />}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
             {selectedJob.status === "new" && !["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <p className="fine-print">No active company rate schedule is configured for this service type. It cannot be quoted or dispatched yet.</p>}
-            {(selectedJob.status === "new" || (requoteOpen && selectedJob.status !== "cancelled")) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
+            {can("pricing.quote.create") && (selectedJob.status === "new" || (requoteOpen && selectedJob.status !== "cancelled")) && ["tow", "jump_start", "lockout", "tire_change"].includes(selectedJob.service_type) && <div className="workflow-step">
               <h3>{selectedJob.status === "new" ? "1. Prepare the customer estimate" : selectedJob.status === "quoted" ? "Update the customer estimate" : "Re-price this call"}</h3>
               {selectedJob.service_type === "tow" ? <div className="form-grid">
                 <label>Estimated loaded miles<input type="number" min="0" step="any" required value={loadedMiles} onChange={event => { setLoadedMiles(event.target.value); setLoadedMilesRoute(""); }} /></label>
@@ -1068,7 +1093,7 @@ export default function App() {
               <button className="primary" disabled={busy || retryAfter > 0 || (selectedJob.service_type === "tow" ? !loadedMiles.trim() || !deadheadMiles.trim() || !skatesDollies : !serviceDistanceMiles.trim())} onClick={() => createEstimate(selectedJob)}>{busy ? "Calculating…" : "Calculate estimate"}</button>
               {pendingEstimate && pendingEstimate.job_id === selectedJob.id && <><p className="estimate-total">Estimate total: <strong>{formatMoney(pendingEstimate.total_minor, pendingEstimate.currency)}</strong></p><label className="check-row"><input type="checkbox" checked={customerAccepted} onChange={event => setCustomerAccepted(event.target.checked)} /> The customer has explicitly accepted this estimate.</label><button className="primary" disabled={busy || retryAfter > 0 || !customerAccepted} onClick={() => acceptEstimate(selectedJob)}>{busy ? "Recording…" : "Record customer acceptance"}</button></>}
             </div>}
-            {selectedJob.status === "quoted" && <div className="workflow-step">
+            {can("jobs.dispatch") && selectedJob.status === "quoted" && <div className="workflow-step">
               <h3>2. Assign a qualified driver and truck</h3>
               {!drivers.some(driver => driver.duty_status === "on_duty") && <div className="notice-box" role="status">
                 <p>No driver is on duty, so nobody can be picked yet.</p>
@@ -1085,23 +1110,23 @@ export default function App() {
                 ? `The system can't confirm this truck fits the vehicle${truckCheck.missing.length ? ` (missing: ${truckCheck.missing.join(", ").replaceAll("_", " ")})` : ""}. Add the vehicle details, or type an override reason above.`
                 : `This truck may not fit the vehicle: ${truckCheck.reasons.join("; ")}. Pick another truck, or type an override reason above.`}</p>}
               <p className="fine-print">The server checks driver qualification, duty status, truck condition and suitability. A queued assignment is not dispatched automatically.</p>
-              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button>{!requoteOpen && <button type="button" className="quiet-button" disabled={busy} onClick={() => setRequoteOpen(true)}>Re-quote</button>}</div>
+              <div className="assignment-actions"><button className="primary" disabled={busy || retryAfter > 0 || !selectedDriverId || !selectedTruckId} onClick={() => assignAndDispatch(selectedJob)}>{busy ? "Assigning…" : "Assign and dispatch"}</button><button className="secondary" disabled={busy || retryAfter > 0 || !selectedDriverId} onClick={() => checkQueueAndDispatch(selectedJob)}>Check queue and dispatch if active</button>{!requoteOpen && can("pricing.quote.create") && <button type="button" className="quiet-button" disabled={busy} onClick={() => setRequoteOpen(true)}>Re-quote</button>}</div>
             </div>}
-            {selectedJob.service_type === "tow" && selectedJob.status !== "new" && !(selectedJob.status === "quoted" && requoteOpen) && !isClosed(selectedJob) && <div className="workflow-step"><h3>Route miles</h3><RoutePicker key={`${companyId}:${selectedJob.id}:${selectedJob.version}:route`} jobId={selectedJob.id} mode="record" api={routesApi} /></div>}
-            <JobStatusControls key={`${selectedJob.id}:${selectedJob.version}`} job={selectedJob} busy={busy || retryAfter > 0} change={officeStatusChange} />
-            <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />
+            {can("jobs.dispatch") && selectedJob.service_type === "tow" && selectedJob.status !== "new" && !(selectedJob.status === "quoted" && requoteOpen) && !isClosed(selectedJob) && <div className="workflow-step"><h3>Route miles</h3><RoutePicker key={`${companyId}:${selectedJob.id}:${selectedJob.version}:route`} jobId={selectedJob.id} mode="record" api={routesApi} /></div>}
+            {(can("jobs.update_status") || can("jobs.dispatch")) && <JobStatusControls key={`${selectedJob.id}:${selectedJob.version}`} job={selectedJob} busy={busy || retryAfter > 0} change={officeStatusChange} />}
+            {can("jobs.dispatch") && <DispatchMeasurements key={`${companyId}:${selectedJob.id}:${selectedJob.status}:measurements`} job={selectedJob} measurementsApi={dispatchMeasurementsApi} />}
             <JobImpound key={`${companyId}:${selectedJob.id}:${selectedJob.status}:impound`} job={selectedJob} api={impoundApi} />
             <JobNoticesPanel key={`${companyId}:${selectedJob.id}:notices`} job={selectedJob} api={noticesApi} />
             <InvoicePanel key={`${companyId}:${selectedJob.id}`} job={selectedJob} load={loadPricing} issue={issueInvoice} onJobStale={refreshJobs} loadApprovers={loadApprovers} branding={branding && branding.company_id === companyId ? branding : null} customerName={selectedJobCustomer?.display_name ?? null} />
             <JobPaymentsPanel key={`${companyId}:${selectedJob.id}:${selectedJob.version}:payments`} job={selectedJob} api={paymentsApi} />
-            <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd /></div>
+            <div className="workflow-step"><Evidence key={`${companyId}:${selectedJob.id}:evidence`} companyId={companyId} csrf={csrf} jobId={selectedJob.id} canAdd={can("jobs.dispatch") || can("jobs.update_status")} /></div>
             <div className="workflow-step">
               <h3>Job history</h3>
               <JobHistoryList events={jobHistory} loading={historyLoading} failed={historyFailed} />
-              <form onSubmit={addJobNote} className="note-form">
+              {can("jobs.edit") && <form onSubmit={addJobNote} className="note-form">
                 <label>Dispatch note<textarea value={noteText} onChange={event => setNoteText(event.target.value)} rows={2} maxLength={2000} /></label>
                 <button className="secondary" disabled={busy || retryAfter > 0 || !noteText.trim()}>{busy ? "Saving…" : "Add note"}</button>
-              </form>
+              </form>}
             </div>
           </section>}
           <div className="kpi-grid">

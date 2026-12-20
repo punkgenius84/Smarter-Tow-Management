@@ -111,6 +111,21 @@ describe("CustomerDirectory", () => {
     expect(openJob).toHaveBeenCalledWith("j1");
   });
 
+  it("offers the printable statement only to roles that can see accounts", async () => {
+    const calls: CustomerHistory = { customer_id: "a", display_name: "Jane Doe", shows_money: true, owed_minor: 4110, jobs: [
+      { job_id: "j1", job_number: 40, received_at: "2026-12-01T15:00:00Z", service_type: "tow", status: "completed", tow_authority: null, pickup_address: "I-75", roles: ["billing"], invoiced_on: "2026-12-01", total_minor: 14110, paid_minor: 10000, balance_minor: 4110, payment_status: "partial" }
+    ] };
+    const statements = { branding: { company_id: "c1", name: "Demo", phone: null, email: null, address: null, website: null, logo_sha256: null }, load: vi.fn() };
+    for (const [allowed, shown] of [[false, false], [true, true]] as const) {
+      const view = render(<CustomerDirectory search={vi.fn().mockResolvedValue([customer("a", "Jane Doe")])} contacts={vi.fn().mockResolvedValue([])}
+        history={vi.fn().mockResolvedValue({ ...calls, can_print_statement: allowed })} statements={statements} />);
+      await settle();
+      click(view.querySelector(".customer-row")!);
+      await settle();
+      expect([...view.querySelectorAll("button")].some(b => b.textContent === "Print statement")).toBe(shown);
+    }
+  });
+
   it("hides money columns when the role can't see payments", async () => {
     const history = vi.fn().mockResolvedValue({ customer_id: "a", display_name: "Jane Doe", shows_money: false, owed_minor: null, jobs: [
       { job_id: "j1", job_number: 40, received_at: "2026-12-01T15:00:00Z", service_type: "tow", status: "completed", tow_authority: "consent", pickup_address: "I-75", roles: ["customer"], invoiced_on: null, total_minor: null, paid_minor: null, balance_minor: null, payment_status: null }

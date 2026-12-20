@@ -264,11 +264,32 @@ def _company_membership(
     return membership
 
 
+def _holds_owner_role(db: Session, actor: TenantContext) -> bool:
+    """True when the acting membership itself holds this company's built-in owner role."""
+    return db.scalar(
+        select(MembershipRole.membership_id)
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(
+            MembershipRole.membership_id == actor.membership_id,
+            Role.company_id == actor.company_id,
+            Role.key == OWNER_ROLE_KEY,
+        )
+    ) is not None
+
+
 def _authorize_role_change(db: Session, actor: TenantContext, role: Role) -> None:
     actor_perms = effective_permissions(db, actor)
     if ROLE_ASSIGN not in actor_perms:
         raise PermissionDenied(f"Missing permission {ROLE_ASSIGN}.")
-    beyond = _role_permission_keys(db, role) - actor_perms
+    granting = _role_permission_keys(db, role)
+    # A role that can itself hand out roles (like Manager) is the owner's to give or take:
+    # otherwise a manager could make more managers. This checks the owner role itself, not
+    # a permission another (stacked or custom) role could also carry.
+    if ROLE_ASSIGN in granting and not _holds_owner_role(db, actor):
+        raise PermissionDenied(
+            f"Only an owner can grant or remove role {role.key!r}, because it can assign roles."
+        )
+    beyond = granting - actor_perms
     if beyond:
         raise PermissionDenied(
             f"Cannot grant or remove role {role.key!r}: it includes permissions the actor "

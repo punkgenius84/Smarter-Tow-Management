@@ -118,7 +118,7 @@ export function CustomerDirectory({ search, contacts, history, openJob, statemen
           : !calls ? <p className="muted" role="status">Loading past calls…</p>
           : !calls.jobs.length && !calls.imported_calls?.length ? <p className="muted">No calls for this customer yet.</p>
           : <>
-            {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}{statements && <> <button type="button" className="link-button" onClick={() => setStatementOpen(true)}>Print statement</button></>}</p>}
+            {calls.shows_money && <p className="muted">{calls.owed_minor ? `Owes ${usd(calls.owed_minor)} in total.` : "Nothing owed."}{statements && calls.can_print_statement && <> <button type="button" className="link-button" onClick={() => setStatementOpen(true)}>Print statement</button></>}</p>}
             {calls.jobs.length > 0 && <div className="table-wrap"><table>
               <thead><tr><th>Date</th><th>Call</th><th>Service</th><th>Status</th><th>Authorized by</th>{calls.shows_money && <><th>Invoice</th><th>Paid</th><th>Owed</th></>}</tr></thead>
               <tbody>{calls.jobs.map(row => <tr key={row.job_id}>
