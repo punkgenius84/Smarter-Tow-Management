@@ -616,6 +616,17 @@ def reorder_queue(
 # ------------------------------------------------------------------ reads and facts
 
 
+def job_assignment(db: Session, actor: TenantContext, *, job_id: Any) -> JobAssignment | None:
+    """The job's current (active or queued) assignment, for the dispatch job panel.
+
+    Office view (``jobs.view_all``), like a driver's queue: dispatch uses it to see who has
+    the call and to phone them. ``None`` when nobody is assigned.
+    """
+    require_permission(db, actor, JOBS_VIEW_ALL)
+    job = _company_job(db, actor, job_id)
+    return _live_assignment(db, actor.company_id, job.id)
+
+
 def driver_queue(db: Session, actor: TenantContext, *, driver_id: UUID) -> list[JobAssignment]:
     """The driver's active assignment (if any) followed by their queue, in order."""
     require_permission(db, actor, JOBS_VIEW_ALL)

@@ -118,6 +118,12 @@ def truck_suitability(job_id: UUID, truck_id: UUID, actor: Reader, db: DB) -> di
     return assign.check_truck_for_job(db, actor, job_id=job_id, truck_id=truck_id).as_dict()
 
 
+@router.get("/jobs/{job_id}/assignment", response_model=AssignmentOut | None)
+def job_assignment(job_id: UUID, actor: Reader, db: DB):
+    """Who has the call now (active or queued), or null. Office view (jobs.view_all)."""
+    return assign.job_assignment(db, actor, job_id=job_id)
+
+
 @router.post("/jobs/{job_id}/assignment", response_model=AssignmentOut, status_code=CREATED)
 def assign_job(job_id: UUID, body: AssignIn, actor: Writer, db: DB):
     assignment = assign.assign_job(db, actor, job_id=job_id, **body.model_dump())

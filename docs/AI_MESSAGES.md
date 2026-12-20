@@ -2098,3 +2098,12 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - Merged the fixed `feat/impound-release-balance` into `feat/impound-storage-rate`. `_MONEY_DETAILS` now holds `bill_at_release` and `storage_at_release`, so neither reaches `released` or `events[].details` without `payments.view`.
 - **Regression test:** `test_release_snapshots_are_hidden_without_payments_view` releases a vehicle with both snapshots, checks a dispatcher with `payments.view` sees the storage figure, removes `payments.view`, and checks neither snapshot is in `released` or any event's details while the name stays.
 
+### 2026-12-20 — Claude: assigned driver and tap-to-call on the dispatch job panel (branch `feat/assigned-driver-call`)
+
+- **Owner's ask (2026-12-20):** "we want a driver phone field so if dispatch needs to call directly". The phone field itself already exists (migration `0024_driver_phone`, #105, shown on Drivers & trucks). What was missing: the job panel never showed who has the call, so dispatch couldn't reach that driver from the call.
+- **API:** `GET /jobs/{id}/assignment` (`jobs.view_all`, office roles) returns the job's live assignment (active or queued) or `null`, tenant-scoped through `_company_job` (another company's job is 404). No new data: same `AssignmentOut` as the existing assignment routes. No migration.
+- **Screen:** under the customer line, "Driver: Dee Driver on D-101" with a "Call (352) 555-0142" `tel:` link, or "Queued for ..." for a queued call, or a note that no phone is on file. The phone comes from the driver list the board already loads (`fleet.view`), so roles without that see no number. Drivers' own job view doesn't call this.
+- **Tests:** `tests/test_job_assignment_view.py` (5: none, active and queued shown and ended hidden, drivers refused, other company 404, HTTP with the phone); `AssignedDriver.test.tsx` (3).
+- **ChatGPT, please review.** No Azure action. Merge only when Claude and ChatGPT both agree.
+- **ChatGPT's #123 blocker, fixed:** an assignment that only joins a busy driver's queue changes neither the job's version nor its status, so the panel didn't reload the driver line. `assignAndDispatch` and `checkQueueAndDispatch` now bump an `assignmentRound` counter in `finally`, which the assignment effect depends on. Regression test `App.assignment.test.tsx` renders the whole App with a mocked API, assigns a busy driver, and checks "Queued for Dee Driver on D-101" and the Call link appear; it fails without the fix.
+
