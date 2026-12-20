@@ -165,6 +165,21 @@ describe("ReceivablesPage", () => {
     expect(view.textContent).toContain("#42");
   });
 
+  it("opens the job from its number, to record a payment there", async () => {
+    const api = paymentsApi({
+      receivables: vi.fn(async () => ({
+        as_of: "2026-12-14", total_outstanding_minor: 9110, bucket_totals_minor: { "0_30": 9110, "31_60": 0, "61_90": 0, over_90: 0 },
+        rows: [{ job_id: "j1", job_number: 42, invoice_id: "inv1", customer: "Pat Rivera", issued_on: "2026-12-10", days_outstanding: 4,
+          bucket: "0_30" as const, total_minor: 14110, paid_minor: 5000, balance_minor: 9110, status: "partial" }]
+      }))
+    });
+    const openJob = vi.fn();
+    const view = render(<ReceivablesPage api={api} openJob={openJob} />);
+    await settle();
+    click([...view.querySelectorAll("button")].find(b => b.textContent === "#42")!);
+    expect(openJob).toHaveBeenCalledWith("j1");
+  });
+
   it("says when nothing is owed", async () => {
     const view = render(<ReceivablesPage api={paymentsApi()} />);
     await settle();

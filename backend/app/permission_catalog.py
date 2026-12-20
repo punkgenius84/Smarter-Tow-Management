@@ -123,7 +123,10 @@ ROLE_TEMPLATES: tuple[RoleTemplateDef, ...] = (
         "Billing",
         "Invoices, credits, and adjustments",
         frozenset({
-            "jobs.view", "customers.view", "pricing.schedule.view", "pricing.quote.adjust",
+            # jobs.view_all (read only): billing has to open a finished call to issue its
+            # invoice or record a payment; without it they only reached a driver screen.
+            "jobs.view", "jobs.view_all", "customers.view", "pricing.schedule.view",
+            "pricing.quote.adjust",
             "pricing.invoice.issue", "pricing.invoice.credit", "audit.view", "impound.view",
             "payments.view", "payments.record", "receivables.view", "notices.view",
         }),
