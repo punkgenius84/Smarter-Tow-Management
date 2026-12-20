@@ -159,6 +159,18 @@ permissions (like the impound and payments ones) by itself. Run `python -m app.r
 `python -m app.role_sync --apply` to add it (audited). The demo database created by `dev-setup` after
 this change already has them.
 
+## A full day of made-up calls
+
+After you've set your approval PIN and published the demo rate schedule, run
+`bash scripts/dev-demo-day.sh` once. It adds about 15 calls in every state, so each screen has
+something on it: new, quoted and on-hold calls, one call per driver on the road, finished calls
+that are unpaid, partly paid and paid, a motor club account with open invoices (try its
+statement), a cancelled call, an unable-to-service call, a paper run-sheet call and an
+impounded vehicle with an unpaid hold. It refuses if the company already has calls.
+
+To try the imports, use the made-up files in `docs/samples/` (its README says what each should
+show).
+
 ## Resetting
 
 To start over with an empty database, delete the codespace and create a new one. On your own

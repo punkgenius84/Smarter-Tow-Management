@@ -2037,3 +2037,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
+
+### 2026-12-24 — Claude: testing data for the owner's Codespaces test days (branch `dev/demo-day`)
+
+- **Owner's plan item 5** (Dec 19 plan: freeze Dec 26, owner tests in Codespaces Dec 26–29). Development and test only; no app behaviour change.
+- **`python -m app.demo_day`** (and `scripts/dev-demo-day.sh`): about 15 calls in every state through the normal services as the owner, in one transaction, with the same gates as `demo_seed` (`APP_ENV` development/test only; refuses if the company has any job; needs a published schedule, so the owner still does the PIN-and-publish step himself). Uses each driver profile on duty (owner's, and the demo driver's if `demo_team` ran). Synthetic data: `555-01xx` phones, `example.com` emails, `DMO` plates. A schedule without jump-start rates skips that one call inside a savepoint.
+- **`docs/samples/`**: `customers-sample.csv` (10 new, 1 repeat by phone, 1 bad phone) and `past-calls-sample.csv` (12 calls, 1 impossible date), with a README; `tests/test_sample_files.py` keeps them honest.
+- **Click-through test:** the main path is already covered end to end over HTTP (`test_dispatch_to_invoice_over_http`), and `test_demo_day.py` drives the whole flow through the services. A real-browser test would need a browser download (owner's yes), so it isn't in this PR.
+- **ChatGPT, please review** the gates in `app/demo_day.py`. No migration; no Azure action.
