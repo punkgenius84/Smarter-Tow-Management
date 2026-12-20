@@ -387,6 +387,7 @@ export const api = {
   verifyEmail: (token: string, preAuth: string) => preAuthPost<{ detail: string }>("/auth/email/verify", { token }, preAuth),
   requestEmailVerification: (csrf: string) => request<{ detail: string }>("/auth/email/verify-request", { method: "POST", csrf }),
   companies: () => request<Company[]>("/auth/companies"),
+  myPermissions: (companyId: string) => request<{ permissions: string[] }>(`/companies/${companyId}/me/permissions`),
   branding: (companyId: string) => request<Branding>(`/companies/${companyId}/branding`),
   updateBranding: (companyId: string, csrf: string, changes: Partial<Record<"phone" | "email" | "address" | "website", string | null>>) =>
     request<Branding>(`/companies/${companyId}/branding`, { method: "PATCH", body: { changes }, csrf }),

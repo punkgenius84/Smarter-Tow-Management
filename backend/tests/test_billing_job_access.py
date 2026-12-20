@@ -52,3 +52,17 @@ def test_http_billing_board(http, db, shop) -> None:
     assert billing.get(f"/jobs/{job.id}/history").status_code == 200
     driver = sign_in(db, shop.driver_ctx[0])
     assert driver.get("/jobs?limit=200").status_code == 403
+
+
+def test_http_my_permissions(http, db, shop) -> None:
+    other = Shop(db, "b-towing")
+    billing = sign_in(db, shop.billing).get("/me/permissions").json()["permissions"]
+    assert "jobs.view_all" in billing and "pricing.invoice.issue" in billing
+    assert "jobs.dispatch" not in billing and "jobs.edit" not in billing
+    driver = sign_in(db, shop.driver_ctx[0])
+    assert set(driver.get("/me/permissions").json()["permissions"]) == {
+        "jobs.view",
+        "jobs.update_status",
+    }
+    # Another company's path never answers for this member.
+    assert driver.other_company(other.company.id).get("/me/permissions").status_code in (403, 404)
