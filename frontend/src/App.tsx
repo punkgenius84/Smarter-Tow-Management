@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobAssignment, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -32,6 +32,7 @@ import { CustomerDirectory } from "./CustomerDirectory";
 import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
 import { BrandingSettings, CompanyProfile, StorageRateSettings, type BrandingApi, type StorageRateApi } from "./CompanyProfile";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
+import { AssignedDriver } from "./AssignedDriver";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
 type Screen = "loading" | "login" | "forgot" | "account-link" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
@@ -291,6 +292,15 @@ export default function App() {
   const [customerListRound, setCustomerListRound] = useState(0);
   const loadCustomerHistory = useCallback((customerId: string) => api.customerHistory(companyId, customerId), [companyId]);
   const selectedJobCustomer = useMemo(() => selectedJob?.customer_id ? customers.find(item => item.id === selectedJob.customer_id) ?? null : null, [customers, selectedJob]);
+  const [selectedAssignment, setSelectedAssignment] = useState<JobAssignment | null>(null);
+  useEffect(() => {
+    setSelectedAssignment(null);
+    if (!companyId || !selectedJob || driverMode) return;
+    let live = true;
+    // Office view only; a role without it (403) simply shows no driver line.
+    api.jobAssignment(companyId, selectedJob.id).then(found => { if (live) setSelectedAssignment(found ?? null); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [companyId, selectedJob?.id, selectedJob?.version, selectedJob?.status, driverMode]);
 
   function actionKey(action: string): string {
     const existing = actionKeys[action];
@@ -1046,6 +1056,7 @@ export default function App() {
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{!isClosed(selectedJob) && needsMapPoint(selectedJob) && <button className="quiet-button" disabled={busy} onClick={() => placeOnMap(selectedJob, false)}>Put on map</button>}{!isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
             {selectedJob.customer_id && <p className="muted">Customer: {selectedJobCustomer ? selectedJobCustomer.display_name : "Linked customer record"}</p>}
+            <AssignedDriver assignment={selectedAssignment} drivers={drivers} trucks={trucks} />
             {editOpen && <EditCall key={selectedJob.id} job={selectedJob} customers={customers} api={editCallApi} onSaved={callEdited} onRequoteNeeded={() => setRequoteOpen(true)} onClose={() => setEditOpen(false)} />}
             {jobActionMessage && <p className="success-note" role="status">{jobActionMessage}</p>}
             {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
