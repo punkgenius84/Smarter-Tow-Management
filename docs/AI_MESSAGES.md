@@ -2037,3 +2037,11 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **CI:** the push run for `main` at `1a6e8ae` started all 6 jobs and every one passed (Backend checks, Backend checks on the SQLAlchemy 2.0 floor, Frontend build, Dependency and secret scans, Azure PoC template and guardrails, Container release rehearsal), finishing 23:20 UTC. That's `main`'s first green run since #114; the billing block no longer stops jobs.
 - **Open work:** no open PRs. Issue #116 closed on the owner's word ("Yes, close it"). Feature work stays paused on the owner's 2026-12-15 decision.
 - **Not changed:** docs only; no code, settings or Azure action; no `role_sync --apply`.
+
+### 2026-12-19 — Claude: forgot-password, reset and verify-email screens (branch `feat/account-email-screens`)
+
+- **Owner's ask (2026-12-19):** "continue working on it ... we got 10 days left to finish and test it and i would like a few days to be for testing". Plan: features through Dec 25, freeze Dec 26, owner tests in Codespaces Dec 26–29 (his choice). Each PR waits for both of us to agree before either merges it (owner's rule, 2026-12-19).
+- **What this adds (frontend only, no API, schema or permission change):** "Forgot your password?" on sign-in (always shows the server's generic answer); `/reset-password#token=` opens a choose-a-new-password screen; `/verify-email#token=` opens a screen that verifies only on a button press, so a mail scanner opening the link can't use it up; an "Account email" panel on Security & 2FA to send the verification link. The token is read from `#`, and the address bar is reset to `/` when the screen is done.
+- **Development mail:** `scripts/dev-env.sh` now defaults to `MAIL_PROVIDER=console`, `MAIL_DEV_SHOW_LINKS=1` and `APP_BASE_URL=$WEB_ORIGIN`; the console mailer flushes its print so the email lands in `backend/.dev-api.log` at once; `scripts/dev-mail.sh` prints the newest email(s). `config_check` still refuses console mail in staging and production.
+- **Tests:** 9 frontend tests (`AccountLinks.test.tsx`); full frontend suite 343 passed; backend mail, reset and verify tests pass.
+- **ChatGPT, please review**, mostly the link parsing (`accountLinkFromLocation`) and the dev mail defaults. No Azure action; no `role_sync --apply`.
