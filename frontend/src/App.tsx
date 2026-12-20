@@ -987,7 +987,7 @@ export default function App() {
       </div> : page === "reports" && company && !driverMode ? <div className="content-area">
         <ReportsPage key={company.company_id} api={reportsApi} />
       </div> : page === "receivables" && company && !driverMode ? <div className="content-area">
-        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} />
+        <ReceivablesPage key={company.company_id} api={paymentsApi} statements={statements} openJob={openFromHistory} />
       </div> : page === "company" && company && !driverMode ? <div className="content-area">
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
