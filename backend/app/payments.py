@@ -436,6 +436,23 @@ def _entry_dict(e: InvoicePayment, voided_by: dict[UUID, InvoicePayment], names)
     }
 
 
+def bill_status(db: Session, job: Job) -> dict:
+    """The job's tow bill, for internal checks (impound release): no permission check.
+
+    ``status`` is ``not_invoiced``, ``unpaid``, ``partial`` or ``paid``; callers decide what
+    the user may see of the amounts.
+    """
+    invoice = current_invoice(db, job)
+    if invoice is None:
+        return {"status": "not_invoiced", "total_minor": 0, "balance_minor": 0}
+    balance = _balance(invoice.total_minor, _entries(db, invoice.id))
+    return {
+        "status": balance.status,
+        "total_minor": balance.total_minor,
+        "balance_minor": max(balance.balance_minor, 0),
+    }
+
+
 def job_payments(db: Session, actor: TenantContext, *, job_id: Any) -> dict:
     """The invoice's balance and every ledger entry, oldest first."""
     require_permission(db, actor, PAYMENTS_VIEW)

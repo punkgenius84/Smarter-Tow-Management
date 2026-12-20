@@ -153,7 +153,8 @@ def test_release_is_blocked_while_a_hold_is_active(db, shop) -> None:
     with pytest.raises(ImpoundConflict, match="already been lifted"):
         lift_hold(db, shop.owner, impound_id=record.id, hold_id=hold.id, reason="again")
     released = release_vehicle(db, shop.owner, impound_id=record.id, released_to_name="Pat Rivera",
-                               released_to_role="owner", id_checked=True)
+                               released_to_role="owner", id_checked=True,
+                               unpaid_acknowledged=True)
     assert released.details["released_to_name"] == "Pat Rivera"
     detail = impound_detail(db, shop.disp, impound_id=record.id)
     assert detail["released_at"] is not None
@@ -179,7 +180,7 @@ def test_release_needs_id_check_and_happens_once(db, shop) -> None:
         release_vehicle(db, shop.disp, impound_id=record.id, released_to_name="Pat",
                         released_to_role="owner", id_checked=True)
     release_vehicle(db, shop.owner, impound_id=record.id, released_to_name="Pat",
-                    released_to_role="agent", id_checked=True)
+                    released_to_role="agent", id_checked=True, unpaid_acknowledged=True)
     with pytest.raises(ImpoundConflict, match="already been released"):
         release_vehicle(db, shop.owner, impound_id=record.id, released_to_name="Pat",
                         released_to_role="owner", id_checked=True)
@@ -300,8 +301,13 @@ def test_http_intake_hold_release_flow(http, db, shop) -> None:
     assert blocked.status_code == 409, blocked.text
     assert owner.post(f"/impounds/{impound_id}/holds/{hold_id}/lift",
                       {"reason": "Paid in cash"}).status_code == 200
+    unacknowledged = owner.post(f"/impounds/{impound_id}/release", {
+        "released_to_name": "Pat Rivera", "released_to_role": "owner", "id_checked": True,
+    })
+    assert unacknowledged.status_code == 409 and "isn't invoiced yet" in unacknowledged.text
     done = owner.post(f"/impounds/{impound_id}/release", {
         "released_to_name": "Pat Rivera", "released_to_role": "owner", "id_checked": True,
+        "unpaid_acknowledged": True,
     })
     assert done.status_code == 200, done.text
     body = done.json()

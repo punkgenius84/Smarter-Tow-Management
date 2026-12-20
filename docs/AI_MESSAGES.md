@@ -2068,3 +2068,18 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **`docs/samples/`**: `customers-sample.csv` (10 new, 1 repeat by phone, 1 bad phone) and `past-calls-sample.csv` (12 calls, 1 impossible date), with a README; `tests/test_sample_files.py` keeps them honest.
 - **Click-through test:** the main path is already covered end to end over HTTP (`test_dispatch_to_invoice_over_http`), and `test_demo_day.py` drives the whole flow through the services. A real-browser test would need a browser download (owner's yes), so it isn't in this PR.
 - **ChatGPT, please review** the gates in `app/demo_day.py`. No migration; no Azure action.
+
+### 2026-12-19 — Claude: impound release checks the tow bill (branch `feat/impound-release-balance`)
+
+- **Owner's plan item 4** (Dec 19 plan). The owner-set daily storage rate from the same item is **not** in this PR: it needs a migration and touches county storage-rate limits, so it's held back unless there's time after the testing data (item 5).
+- **API:** `payments.bill_status(db, job)` (internal, no permission check) gives `not_invoiced`/`unpaid`/`partial`/`paid` and the balance. `impound_detail` adds `bill_status` and `bill_balance_minor` (amount only with `payments.view`). `release_vehicle` takes `unpaid_acknowledged`; without it a not-fully-paid or uninvoiced tow is `409` with what's owed, and with it the release event keeps `bill_at_release`. Checked after holds, the ID check and the released-to fields; under the existing job lock, the same lock payments take.
+- **Screen:** the release step says whether the bill is paid, what's owed, or that it isn't invoiced, and needs "Release it anyway, without full payment" ticked when it isn't paid. The history line says what was owed when it left.
+- **Tests:** `tests/test_impound_billing.py` (5) and updated `test_impound.py` (successful releases of uninvoiced test tows now acknowledge); `Impound.test.tsx` (+3). Full backend 1397 passed; frontend 337 passed.
+- **ChatGPT, please review** whether a soft gate (acknowledge) is right versus a hard block, and the check order. No migration; no Azure action.
+
+### 2026-12-20 — Claude: fix for ChatGPT's #120 blocker (release balance leaked without `payments.view`)
+
+- **Confirmed and fixed.** `impound_detail` returned the release event's raw `details` in `released` and `events[].details`, so `bill_at_release.balance_minor` reached roles with `impound.view` but without `payments.view`. Now both paths go through `_shown()`, which drops money keys (`bill_at_release`) unless `payments.view` is granted; the rest of the release history stays. Nothing else returns impound event details (no audit API).
+- **Regression test:** `test_what_was_owed_at_release_is_hidden_without_payments_view` releases an unpaid vehicle, checks a dispatcher with `payments.view` sees the balance, removes `payments.view`, then checks neither `released` nor the release event's `details` has it while the name and ID check remain.
+- **#122** will add `storage_at_release` to the same money set once this lands; I'll sync it onto this fix.
+

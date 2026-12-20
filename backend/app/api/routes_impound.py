@@ -87,6 +87,8 @@ class ImpoundDetailOut(Out):
     parties: list[PartyOut]
     can_manage: bool
     can_release: bool
+    bill_status: str
+    bill_balance_minor: int | None
 
 
 class JobImpoundOut(Out):
@@ -124,6 +126,7 @@ class ReleaseIn(In):
     released_to_role: str
     id_checked: bool
     note: str | None = None
+    unpaid_acknowledged: bool = False
 
 
 class PartyIn(In):

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type ImpoundDetail, type Job, type JobParty } from "./api";
-import { ImpoundLot, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
+import { billNotice, ImpoundLot, ImpoundRecord, JobImpound, PartiesPanel, vehicleLabel, type ImpoundApi } from "./Impound";
 import { byLabel, change, click, render, settle } from "./testDom";
 
 const VEHICLE = {
@@ -59,6 +59,16 @@ describe("vehicleLabel", () => {
   });
 });
 
+describe("billNotice", () => {
+  it("describes each bill state", () => {
+    expect(billNotice("paid", 0)).toEqual({ text: "The tow bill is paid in full.", unpaid: false });
+    expect(billNotice("not_invoiced", 0)).toEqual({ text: "The tow isn't invoiced yet.", unpaid: true });
+    expect(billNotice("unpaid", 14110).text).toBe("$141.10 is still owed on the tow bill.");
+    expect(billNotice("partial", null)).toEqual({ text: "The tow bill isn't paid in full.", unpaid: true });
+    expect(billNotice(undefined, undefined)).toEqual({ text: "", unpaid: false });
+  });
+});
+
 describe("ImpoundRecord", () => {
   it("shows where the vehicle is and blocks release while a hold is active", async () => {
     const api = impoundApi({ load: vi.fn(async () => detail({ holds: [HOLD] })) });
@@ -87,8 +97,32 @@ describe("ImpoundRecord", () => {
     expect(release.disabled).toBe(false);
     click(release);
     await settle();
-    expect(api.release).toHaveBeenCalledWith("i1", { released_to_name: "Pat Rivera", released_to_role: "owner", id_checked: true, note: null });
+    expect(api.release).toHaveBeenCalledWith("i1", { released_to_name: "Pat Rivera", released_to_role: "owner", id_checked: true, note: null, unpaid_acknowledged: false });
     expect(view.textContent).toContain("after 2 days");
+  });
+
+  it("shows what's owed and asks before releasing an unpaid vehicle", async () => {
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "partial", bill_balance_minor: 10000 })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.textContent).toContain("$100.00 is still owed on the tow bill.");
+    const release = button(view, "Release vehicle");
+    change(byLabel(view, "Released to"), "Pat Rivera");
+    click(byLabel(view, "I checked their photo ID"));
+    expect(release.disabled).toBe(true);
+    click(byLabel(view, "Release it anyway"));
+    expect(release.disabled).toBe(false);
+    click(release);
+    await settle();
+    expect(api.release).toHaveBeenCalledWith("i1", expect.objectContaining({ unpaid_acknowledged: true }));
+  });
+
+  it("releases a paid vehicle without the extra question", async () => {
+    const api = impoundApi({ load: vi.fn(async () => detail({ bill_status: "paid", bill_balance_minor: 0 })) });
+    const view = render(<ImpoundRecord impoundId="i1" api={api} />);
+    await settle();
+    expect(view.textContent).toContain("The tow bill is paid in full.");
+    expect(() => byLabel(view, "Release it anyway")).toThrow();
   });
 
   it("places a hold with optional details", async () => {

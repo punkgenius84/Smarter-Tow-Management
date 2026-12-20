@@ -3,6 +3,7 @@ import {
   ApiError, type HoldInput, type ImpoundDetail, type ImpoundRow, type ImpoundVehicle, type IntakeInput, type Job,
   type JobParty, type PartyInput, type ReleaseInput
 } from "./api";
+import { formatMoney } from "./money";
 
 export type ImpoundApi = {
   list: (state: "in_custody" | "released" | "all") => Promise<ImpoundRow[]>;
@@ -48,13 +49,31 @@ export function vehicleLabel(v: ImpoundVehicle): string {
 const when = (iso: string) => new Date(iso).toLocaleString();
 const daysText = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
 
+/** What was owed when a vehicle left unpaid, as the release recorded it. */
+function unpaidAtRelease(value: unknown): string {
+  if (!value || typeof value !== "object") return "";
+  const bill = value as { status?: string; balance_minor?: number };
+  if (bill.status === "not_invoiced") return ", released before it was invoiced";
+  return typeof bill.balance_minor === "number" ? `, released with ${formatMoney(bill.balance_minor, "USD")} still owed` : ", released unpaid";
+}
+
+/** The release screen's line about the tow bill, and whether releasing needs a confirmation. */
+export function billNotice(status: string | undefined, balance: number | null | undefined): { text: string; unpaid: boolean } {
+  if (status === "paid") return { text: "The tow bill is paid in full.", unpaid: false };
+  if (status === "not_invoiced") return { text: "The tow isn't invoiced yet.", unpaid: true };
+  if (status === "unpaid" || status === "partial") {
+    return { text: typeof balance === "number" ? `${formatMoney(balance, "USD")} is still owed on the tow bill.` : "The tow bill isn't paid in full.", unpaid: true };
+  }
+  return { text: "", unpaid: false };
+}
+
 function eventText(kind: string, d: Record<string, unknown>): string {
   const s = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
   switch (kind) {
     case "moved": return `Moved from ${s("from")} to ${s("to")}${s("note") ? `: ${s("note")}` : ""}`;
     case "hold_placed": return `${HOLD_LABELS[s("hold_kind")] ?? "Hold"} placed: ${s("reason")}${s("requested_by") ? ` (asked by ${s("requested_by")})` : ""}`;
     case "hold_lifted": return `${HOLD_LABELS[s("hold_kind")] ?? "Hold"} lifted: ${s("reason")}`;
-    case "released": return `Released to ${s("released_to_name")} (${ROLE_LABELS[s("released_to_role")] ?? s("released_to_role")}), photo ID checked${s("note") ? `: ${s("note")}` : ""}`;
+    case "released": return `Released to ${s("released_to_name")} (${ROLE_LABELS[s("released_to_role")] ?? s("released_to_role")}), photo ID checked${unpaidAtRelease(d.bill_at_release)}${s("note") ? `: ${s("note")}` : ""}`;
     default: return s("note");
   }
 }
@@ -70,7 +89,7 @@ export function ImpoundRecord({ impoundId, api, onChanged }: { impoundId: string
   const [hold, setHold] = useState({ kind: "law_enforcement", reason: "", requested_by: "", reference: "" });
   const [liftReasons, setLiftReasons] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
-  const [release, setRelease] = useState({ name: "", role: "owner", idChecked: false, note: "" });
+  const [release, setRelease] = useState({ name: "", role: "owner", idChecked: false, note: "", unpaidOk: false });
 
   const reload = useCallback(() => {
     api.load(impoundId).then(setData).catch(err => setLoadError(problem(err, "This impound record could not be loaded.")));
@@ -95,6 +114,7 @@ export function ImpoundRecord({ impoundId, api, onChanged }: { impoundId: string
   if (!data) return <p className="muted" role="status">Loading impound record…</p>;
   const active = data.holds.filter(h => h.active);
   const open = !data.released_at;
+  const bill = billNotice(data.bill_status, data.bill_balance_minor);
 
   return <section className="impound-record" aria-label="Impound record">
     <div className="impound-head">
@@ -133,12 +153,14 @@ export function ImpoundRecord({ impoundId, api, onChanged }: { impoundId: string
 
     {open && data.can_release && <div className="workflow-step"><h4>Release</h4>
       {active.length ? <p className="warning" role="note">{active.length === 1 ? "1 hold is" : `${active.length} holds are`} still active. Lift {active.length === 1 ? "it" : "them"} before releasing the vehicle.</p>
-        : <form className="form-grid" onSubmit={(event: FormEvent) => { event.preventDefault(); void run(() => api.release(impoundId, { released_to_name: release.name, released_to_role: release.role, id_checked: release.idChecked, note: blank(release.note) }), "Vehicle released.", () => setRelease({ name: "", role: "owner", idChecked: false, note: "" })); }}>
+        : <form className="form-grid" onSubmit={(event: FormEvent) => { event.preventDefault(); void run(() => api.release(impoundId, { released_to_name: release.name, released_to_role: release.role, id_checked: release.idChecked, note: blank(release.note), unpaid_acknowledged: bill.unpaid ? release.unpaidOk : false }), "Vehicle released.", () => setRelease({ name: "", role: "owner", idChecked: false, note: "", unpaidOk: false })); }}>
+          {bill.text && <p className={bill.unpaid ? "warning span-two" : "muted span-two"} role="note">{bill.text}{bill.unpaid ? " Record the payment on the job first, or confirm below." : ""}</p>}
           <label>Released to<input value={release.name} onChange={event => setRelease({ ...release, name: event.target.value })} maxLength={160} placeholder="Name on their ID" /></label>
           <label>They are the<select value={release.role} onChange={event => setRelease({ ...release, role: event.target.value })}>{["owner", "agent", "lienholder", "insurer", "other"].map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select></label>
           <label>Note (optional)<input value={release.note} onChange={event => setRelease({ ...release, note: event.target.value })} maxLength={500} /></label>
           <label className="check-row span-two"><input type="checkbox" checked={release.idChecked} onChange={event => setRelease({ ...release, idChecked: event.target.checked })} />I checked their photo ID (the ID number isn't stored)</label>
-          <button className="primary" disabled={busy || !release.name.trim() || !release.idChecked}>Release vehicle</button>
+          {bill.unpaid && <label className="check-row span-two"><input type="checkbox" checked={release.unpaidOk} onChange={event => setRelease({ ...release, unpaidOk: event.target.checked })} />Release it anyway, without full payment</label>}
+          <button className="primary" disabled={busy || !release.name.trim() || !release.idChecked || (bill.unpaid && !release.unpaidOk)}>Release vehicle</button>
         </form>}
     </div>}
 

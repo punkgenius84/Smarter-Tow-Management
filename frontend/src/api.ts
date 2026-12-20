@@ -134,10 +134,12 @@ export type ImpoundDetail = {
   condition_notes: string | null; keys_present: boolean | null; intake_by: string; intake_at: string; days_held: number;
   released_at: string | null; released: Record<string, unknown> | null; holds: ImpoundHold[]; events: ImpoundEventRow[];
   parties: JobParty[]; can_manage: boolean; can_release: boolean;
+  /** The tow bill: not_invoiced, unpaid, partial or paid; the amount only with payments.view. */
+  bill_status?: string; bill_balance_minor?: number | null;
 };
 export type IntakeInput = { location: string; condition_notes?: string | null; keys_present?: boolean | null };
 export type HoldInput = { kind: string; reason: string; requested_by?: string | null; reference?: string | null };
-export type ReleaseInput = { released_to_name: string; released_to_role: string; id_checked: boolean; note?: string | null };
+export type ReleaseInput = { released_to_name: string; released_to_role: string; id_checked: boolean; note?: string | null; unpaid_acknowledged?: boolean };
 export type ChecklistItem = { item: string; label: string };
 export type InspectableTruck = {
   id: string; unit_number: string; truck_class: string; body_type: string; status: string;
