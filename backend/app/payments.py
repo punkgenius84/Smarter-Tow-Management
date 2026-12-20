@@ -540,9 +540,11 @@ def receivables(db: Session, actor: TenantContext, *, as_of: date | None = None)
         bucket = _bucket(days)
         totals[bucket] += balance.balance_minor
         job = jobs[inv.job_id]
+        bill_to = job.billing_customer_id or job.customer_id
         rows.append({
             "job_id": job.id, "job_number": job.number, "invoice_id": inv.id,
-            "customer": customers.get(job.billing_customer_id or job.customer_id or UUID(int=0)),
+            "customer_id": bill_to,
+            "customer": customers.get(bill_to or UUID(int=0)),
             "issued_on": issued_on, "days_outstanding": days, "bucket": bucket,
             "total_minor": balance.total_minor, "paid_minor": balance.net_paid_minor,
             "balance_minor": balance.balance_minor, "status": balance.status,
