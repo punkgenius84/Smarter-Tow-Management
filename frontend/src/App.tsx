@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -20,6 +20,7 @@ import { JobNoticesPanel, type NoticesApi } from "./Notices";
 import { JobPaymentsPanel, ReceivablesPage, type PaymentsApi } from "./Payments";
 import { TruckInspection, type InspectionApi } from "./TruckInspection";
 import { ReportsPage, type ReportsApi } from "./Reports";
+import { EmailVerificationPanel, ForgotPassword, ResetPassword, VerifyEmailLink } from "./AccountLinks";
 import { AcceptInvite, Team, type TeamApi } from "./Team";
 import { directionsUrl, JobEvidence, type EvidenceApi } from "./JobEvidence";
 import { LocationSharing, type LocationReport } from "./LocationSharing";
@@ -33,7 +34,7 @@ import { BrandingSettings, CompanyProfile, type BrandingApi } from "./CompanyPro
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
 
-type Screen = "loading" | "login" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
+type Screen = "loading" | "login" | "forgot" | "account-link" | "verify" | "enroll" | "recovery" | "workspace" | "invite";
 type Page = "dispatch" | "customers" | "rates" | "fleet" | "impound" | "receivables" | "reports" | "team" | "company" | "security" | "driver";
 type Enrollment = { secret: string; otpauth_uri: string };
 
@@ -128,6 +129,8 @@ export default function App() {
   // An invite link (`/#invite=<token>`) opens the join screen instead of sign-in.
   const [inviteToken, setInviteToken] = useState<string | null>(() => inviteTokenFromHash(window.location.hash));
   const [loginNotice, setLoginNotice] = useState("");
+  // A password reset or email verification link opens its own screen before anything else.
+  const [accountLink, setAccountLink] = useState<AccountLink | null>(() => accountLinkFromLocation(window.location.pathname, window.location.hash));
 
   const company = useMemo(() => companies.find(item => item.company_id === companyId) ?? null, [companies, companyId]);
   // Driver mode is forced when the user can't see the company's job list (a driver-only
@@ -194,6 +197,17 @@ export default function App() {
     setLoginNotice(email ? `You're in. Sign in as ${email} with the password you just chose.` : "");
     setInviteToken(null);
   }, []);
+  const finishAccountLink = useCallback((notice: string) => {
+    // Take the token out of the address bar and history once the screen is done with it.
+    window.history.replaceState(null, "", "/");
+    setLoginNotice(notice);
+    setAccountLink(null);
+    setError("");
+    // Back through the session check: to sign in, or straight to the workspace if this
+    // browser is still signed in (a password reset signs every session out).
+    setScreen("loading");
+  }, []);
+  const requestEmailVerification = useCallback(() => api.requestEmailVerification(csrf), [csrf]);
   const fleetApi = useMemo<FleetApi>(() => ({
     trucks: () => api.trucks(companyId),
     drivers: () => api.drivers(companyId),
@@ -409,6 +423,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (accountLink) { setScreen("account-link"); return; }
     if (inviteToken) { setScreen("invite"); return; }
     let live = true;
     api.me().then(async profile => {
@@ -423,7 +438,7 @@ export default function App() {
       setScreen("workspace");
     }).catch(() => { if (live) setScreen("login"); });
     return () => { live = false; };
-  }, [inviteToken]);
+  }, [inviteToken, accountLink]);
 
   useEffect(() => {
     if (screen !== "workspace" || !companyId || !csrf || page === "security") return;
@@ -810,6 +825,18 @@ export default function App() {
     <AcceptInvite token={inviteToken} preAuth={loadPreAuth} preview={api.previewInvite} accept={api.acceptInvite} done={finishInvite} />
   </section></main>;
 
+  if (screen === "account-link" && accountLink) return <main className="auth-screen"><section className="auth-card">
+    <Brand />
+    {accountLink.kind === "reset"
+      ? <ResetPassword token={accountLink.token} preAuth={loadPreAuth} complete={api.completePasswordReset} done={finishAccountLink} />
+      : <VerifyEmailLink token={accountLink.token} preAuth={loadPreAuth} verify={api.verifyEmail} done={finishAccountLink} />}
+  </section></main>;
+
+  if (screen === "forgot") return <main className="auth-screen"><section className="auth-card">
+    <Brand />
+    <ForgotPassword preAuth={loadPreAuth} request={api.requestPasswordReset} back={() => { setError(""); setScreen("login"); }} />
+  </section></main>;
+
   if (screen === "login") return <main className="auth-screen"><section className="auth-card">
     <Brand /><p className="eyebrow">SECURE WORKSPACE</p><h1>Welcome back.</h1>
     <p className="muted">Sign in to your towing operations workspace.</p>
@@ -820,6 +847,7 @@ export default function App() {
       {error && <p className="error" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
       <button className="primary full" disabled={busy || retryAfter > 0}>{busy ? "Signing in…" : "Sign in"}</button>
     </form>
+    <button type="button" className="text-button" onClick={() => { setError(""); setLoginNotice(""); setScreen("forgot"); }}>Forgot your password?</button>
     <p className="fine-print">Access is provided by your company administrator. Self-service sign-up is not enabled.</p>
   </section></main>;
 
@@ -903,6 +931,7 @@ export default function App() {
       <main className="workspace-main">
       <div className="page-heading"><h1>{pageTitle}</h1></div>
       {page === "security" ? <div className="content-area">
+        {user && <EmailVerificationPanel email={user.email} verified={user.email_verified === true} request={requestEmailVerification} />}
         <section className="panel security-panel">
           <div className="section-title"><div><p className="eyebrow">ACCOUNT PROTECTION</p><h2>Authenticator app</h2><p className="muted">Company administrators must enable two-factor authentication before managing company operations.</p></div></div>
           <p className="security-status">Status: <strong>{mfaStatus === null ? "Checking…" : mfaStatus.enrolled ? "Enabled" : "Not enabled"}</strong>{mfaStatus?.enrolled ? ` · ${mfaStatus.recovery_codes_left} unused recovery codes` : ""}</p>
