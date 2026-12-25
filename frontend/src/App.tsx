@@ -262,7 +262,10 @@ export default function App() {
     voidEntry: (entryId, reason, key) => api.voidPayment(companyId, csrf, entryId, reason, key),
     receivables: () => api.receivables(companyId)
   }), [companyId, csrf]);
-  const reportsApi = useMemo<ReportsApi>(() => ({ summary: (start, end) => api.reportSummary(companyId, start, end) }), [companyId]);
+  const reportsApi = useMemo<ReportsApi>(() => ({
+    summary: (start, end) => api.reportSummary(companyId, start, end),
+    quickbooks: (start, end) => api.quickbooksExport(companyId, csrf, start, end)
+  }), [companyId, csrf]);
   const statements = useMemo(() => branding && branding.company_id === companyId
     ? { branding, load: (customerId: string) => api.customerStatement(companyId, customerId) }
     : undefined, [branding, companyId]);

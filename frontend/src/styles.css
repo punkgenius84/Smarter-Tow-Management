@@ -130,13 +130,14 @@
 .customer-import{max-width:900px;margin:18px auto 0;display:grid;gap:12px}.customer-import>label,.import-mapping label{display:grid;gap:8px;color:var(--label);font-size:12px;font-weight:700}.import-mapping{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}.import-mapping select{border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text);padding:10px 12px}.import-preview{display:grid;gap:10px;font-size:13px}.import-paging{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.import-paging label{display:grid;gap:6px;color:var(--label);font-size:12px;font-weight:700}.import-paging select{border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text);padding:8px 10px}
 .imported-calls{margin-top:14px}.imported-calls h4{margin:0 0 4px}
 
-.reports{display:grid;gap:14px}.report-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.report-controls label{display:grid;gap:4px;font-size:12px}.report-totals{grid-template-columns:repeat(5,minmax(0,1fr))}.reports h3{margin:6px 0 0}.reports table{width:100%;border-collapse:collapse;font-size:13px}.reports th,.reports td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}.reports th{color:var(--muted);font-size:11px;font-weight:700}
+.reports{display:grid;gap:14px}.report-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}.report-controls label{display:grid;gap:4px;font-size:12px}.report-totals{grid-template-columns:repeat(5,minmax(0,1fr))}.reports h3{margin:6px 0 0}.reports table{width:100%;border-collapse:collapse;font-size:13px}.reports th,.reports td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}.reports th{color:var(--muted);font-size:11px;font-weight:700}.quickbooks-export{display:grid;gap:6px;justify-items:start}
 @media(max-width:720px){.report-totals{grid-template-columns:1fr 1fr}.reports table{display:block;overflow-x:auto}}
 @media print {
   body.printing-report * { visibility: hidden; }
   body.printing-report .reports, body.printing-report .reports * { visibility: visible; color: var(--print-ink); background: var(--print-paper); border-color: var(--print-ink); }
   body.printing-report .reports { position: absolute; inset: 0; }
   body.printing-report .report-controls button { display: none; }
+  body.printing-report .quickbooks-export { display: none; }
 }
 .statement-lines td,.statement-lines th{font-size:10pt}.statement-aging{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px}
 .storage-line{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--field);color:var(--text);font-weight:700}.storage-rate-settings{margin-top:16px}
