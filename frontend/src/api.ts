@@ -41,6 +41,27 @@ async function request<T>(path: string, options: {
   return payload as T;
 }
 
+export type DownloadedFile = { filename: string; blob: Blob };
+
+/** A POST that answers with a file (for example a zip) instead of JSON. */
+async function download(path: string, body: unknown, csrf: string, fallbackName: string): Promise<DownloadedFile> {
+  const response = await fetch(`/api/v1${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+    const requestId = response.headers.get("X-Request-ID") ?? undefined;
+    const detail = String(payload.detail ?? `Request failed (${response.status})`);
+    throw new ApiError(response.status >= 500 && requestId ? `${detail} Reference: ${requestId}.` : detail, response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0, requestId);
+  }
+  const named = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+  return { filename: named ?? fallbackName, blob: await response.blob() };
+}
+
 export type User = { user_id: string; email: string; email_verified?: boolean; csrf_token: string };
 export type Company = { company_id: string; membership_id: string; name: string; timezone: string };
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
@@ -558,6 +579,8 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
   reportSummary: (companyId: string, start: string, end: string) =>
     request<CompanyReport>(`/companies/${companyId}/reports/summary?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+  quickbooksExport: (companyId: string, csrf: string, start: string, end: string) =>
+    download(`/companies/${companyId}/reports/quickbooks-export`, { start, end }, csrf, `smarter-tow-quickbooks-${start}-to-${end}.zip`),
   customerStatement: (companyId: string, customerId: string) =>
     request<CustomerStatement>(`/companies/${companyId}/customers/${customerId}/statement`),
   receivables: (companyId: string, asOf?: string) =>
