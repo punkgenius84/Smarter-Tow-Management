@@ -77,6 +77,34 @@ or feels slow (how to report is at the bottom). Use made-up data only.
 - [ ] **Your call list:** what's missing, in the way, or not how your yard works? Write it
       all down; this is the most useful part.
 
+## Any day: the website tow-request form
+
+Big Jay's website can't reach the codespace, so these steps send made-up requests from the
+codespace itself, the same way the website will.
+
+- [ ] **Make a key:** as the owner, on **Company**, find **Website tow-request form** and press
+      **Make website key**. Copy the key (it starts with `stmwi_`); it's shown once. Put an
+      email under "Email each new request to" and save.
+- [ ] **Send two requests:** in the second terminal run
+      `bash scripts/dev-web-request.sh stmwi_...` with your key. Both lines say `201`.
+- [ ] **Tow request:** on **Dispatching**, **Web tow requests** shows Test Driver with the
+      phone, pickup ("GPS pin from their phone"), drop-off and what happened, and the page
+      beeps when a new one lands (send again with a new key or wait 15 minutes; the same
+      phone and pickup inside 15 minutes counts as one request).
+- [ ] **Take as call:** press **Take as call**. The New call form opens filled in. Pick who
+      authorized the tow, create it: a normal call appears and the request leaves the list.
+- [ ] **Quote callback:** Test Shopper (auto repair) is under **Quote callbacks**, not in the
+      tow list. Press **Done**, pick "Called back with a quote".
+- [ ] **Dismiss:** send again with a new phone, then press **Dismiss** on it with a reason.
+- [ ] **Spam:** `bash scripts/dev-web-request.sh stmwi_... spam` answers `422` with a message
+      about links, and nothing new shows on the board.
+- [ ] **Alert email:** `bash scripts/dev-mail.sh` shows the newest email the app would have
+      sent (in the codespace nothing is really sent).
+- [ ] **Replace the key:** press **Replace key**, make a new one, and send with the old key:
+      it answers `401`.
+- [ ] **Other roles:** the dispatcher sees both lists and can take or dismiss; the driver
+      sees neither, and only the owner sees the key box.
+
 ## How to report a problem
 
 On GitHub: **Issues → New issue → Test feedback**, one problem per issue. Or just send it to
