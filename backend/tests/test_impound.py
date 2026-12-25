@@ -167,6 +167,25 @@ def test_release_is_blocked_while_a_hold_is_active(db, shop) -> None:
     assert len(list_impounds(db, shop.disp, state="released")) == 1
 
 
+def test_lot_list_filters_before_its_row_cap(db, shop, monkeypatch) -> None:
+    """Released records never take the cap's room, so every vehicle on the lot is listed."""
+    import app.impound as impound
+
+    on_lot = intake(shop)
+    gone = [intake(shop) for _ in range(3)]
+    for record in gone:
+        release_vehicle(db, shop.owner, impound_id=record.id, released_to_name="Pat Rivera",
+                        released_to_role="owner", id_checked=True, unpaid_acknowledged=True)
+    monkeypatch.setattr(impound, "LIST_LIMIT", 1)
+    assert [r["id"] for r in list_impounds(db, shop.disp)] == [on_lot.id]
+    released = list_impounds(db, shop.disp, state="released")
+    assert len(released) == 1 and released[0]["id"] in {r.id for r in gone}
+    assert len(list_impounds(db, shop.disp, state="all")) == 1
+    monkeypatch.setattr(impound, "LIST_LIMIT", 500)
+    assert len(list_impounds(db, shop.disp, state="released")) == 3
+    assert len(list_impounds(db, shop.disp, state="all")) == 4
+
+
 def test_release_needs_id_check_and_happens_once(db, shop) -> None:
     record = intake(shop)
     for checked in (False, None, "yes"):

@@ -26,6 +26,7 @@ from app.notifications import NoticeSender
 from app.observability import configure_logging, install_request_context
 from app.password_reset import router as password_reset_router
 from app.readiness import router as operations_router
+from app.request_limits import install_request_limits
 from app.security_headers import install_security_headers
 
 configure_logging()
@@ -77,6 +78,9 @@ app.include_router(team_router)
 app.include_router(invites_router)
 install_error_handlers(app)
 install_request_context(app)
+# Body size caps sit outside the routes and request context, so an oversized body is
+# refused before it is read; the security headers below still wrap the 413.
+install_request_limits(app)
 # Installed last, so it is the outermost layer and also covers the 500 and 503 bodies that
 # the request-context middleware writes.
 install_security_headers(app)

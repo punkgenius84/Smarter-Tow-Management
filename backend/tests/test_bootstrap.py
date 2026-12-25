@@ -195,6 +195,7 @@ def test_two_simultaneous_runs_cannot_both_succeed(scratch) -> None:
         ({"timezone": "Mars/Olympus_Mons"}, "time zone"),
         ({"company_name": "   "}, "Company name"),
         ({"owner_name": ""}, "Owner name"),
+        ({"owner_name": "<b>Pat</b>"}, "Names can't contain"),
     ],
 )
 def test_bad_input_is_refused_before_writing(scratch, override, message) -> None:

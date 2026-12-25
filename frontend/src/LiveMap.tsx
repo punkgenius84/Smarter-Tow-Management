@@ -18,6 +18,14 @@ export function ageLabel(iso: string, now = Date.now()): string {
   return minutes < 1 ? "just now" : `${minutes} min ago`;
 }
 
+/** A tooltip body that shows ``text`` as plain text. Leaflet renders a string as HTML, and
+ * these labels hold names and addresses that users typed, so they go in as a text node. */
+export function tooltipContent(text: string): HTMLElement {
+  const el = document.createElement("span");
+  el.textContent = text;
+  return el;
+}
+
 export type JobPin = { key: string; jobNumber: number; kind: "pickup" | "destination"; address: string; status: string; lat: number; lng: number };
 
 const CLOSED = new Set(["completed", "cancelled", "unable_to_service"]);
@@ -86,14 +94,14 @@ export function LiveMap({ load, jobs = [] }: { load: () => Promise<LiveLocation[
       for (const row of rows) {
         bounds.push([row.latitude, row.longitude]);
         L.circleMarker([row.latitude, row.longitude], { radius: 9, color: themeColor("--accent", "#42c4b5"), fillOpacity: 0.85 })
-          .bindTooltip(`${row.display_name} · job #${row.job_number} (${row.job_status.replaceAll("_", " ")}) · ${ageLabel(row.received_at)}`)
+          .bindTooltip(tooltipContent(`${row.display_name} · job #${row.job_number} (${row.job_status.replaceAll("_", " ")}) · ${ageLabel(row.received_at)}`))
           .addTo(layer.current!);
       }
       for (const pin of pins) {
         bounds.push([pin.lat, pin.lng]);
         const color = pin.kind === "pickup" ? themeColor("--warning", "#f97316") : themeColor("--silver", "#c3c6cb");
         L.circleMarker([pin.lat, pin.lng], { radius: 7, color, fillOpacity: 0.6 })
-          .bindTooltip(`Call #${pin.jobNumber} ${pin.kind === "pickup" ? "pickup" : "drop-off"} (${pin.status.replaceAll("_", " ")}): ${pin.address}`)
+          .bindTooltip(tooltipContent(`Call #${pin.jobNumber} ${pin.kind === "pickup" ? "pickup" : "drop-off"} (${pin.status.replaceAll("_", " ")}): ${pin.address}`))
           .addTo(layer.current!);
       }
       if (bounds.length > 1) map.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 14 });

@@ -52,6 +52,7 @@ from app.models import (
     User,
     normalize_email,
 )
+from app.person_names import NAME_CHARACTERS_MESSAGE, has_disallowed_characters
 from app.tenant import TenantContext, scope_to_company
 
 MEMBERS_MANAGE = "company.members.manage"
@@ -111,6 +112,13 @@ def _text(value: str, name: str, max_len: int) -> str:
     return cleaned
 
 
+def _person_name(value: str) -> str:
+    cleaned = _text(value, "Name", 160)
+    if has_disallowed_characters(cleaned):
+        raise InviteError(NAME_CHARACTERS_MESSAGE)
+    return cleaned
+
+
 def _audit(db: Session, company_id: UUID, actor_user_id: UUID | None, action: str, target_id,
            **details) -> None:
     db.add(AuditEvent(company_id=company_id, actor_user_id=actor_user_id, action=action,
@@ -130,7 +138,7 @@ def create_invite(
     address = normalize_email(email or "")
     if len(address) > 254 or not _EMAIL.match(address):
         raise InviteError("That doesn't look like an email address.")
-    name = _text(display_name, "Name", 160)
+    name = _person_name(display_name)
     if not isinstance(ttl_hours, int) or not 1 <= ttl_hours <= MAX_TTL_HOURS:
         raise InviteError(f"Invites can last between 1 and {MAX_TTL_HOURS} hours.")
     try:
@@ -255,7 +263,7 @@ def accept_invite(
             raise InviteError(f"The password must be at most {MAX_PASSWORD_BYTES} bytes.")
         if password.strip().lower() == invite.email:
             raise InviteError("The password can't be your email address.")
-        name = _text(display_name or invite.display_name, "Name", 160)
+        name = _person_name(display_name or invite.display_name)
         user = User(
             email=invite.email, display_name=name, password_hash=password_hash.hash(password)
         )
