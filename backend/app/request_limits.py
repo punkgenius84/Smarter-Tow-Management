@@ -42,6 +42,8 @@ ROUTE_LIMITS: tuple[tuple[frozenset[str], re.Pattern[str], int], ...] = (
         5 * MIB,
     ),
     (frozenset(), re.compile(r"^/api/v1/(auth|invites)(/|$)"), SMALL_FORM_LIMIT),
+    # The website tow-request form: a few short fields.
+    (frozenset(), re.compile(r"^/api/v1/public(/|$)"), 16 * KIB),
 )
 
 TOO_LARGE_DETAIL = "The request is too large."

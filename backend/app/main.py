@@ -15,6 +15,9 @@ from app.api.routes_pricing import router as pricing_router
 from app.api.routes_reports import router as reports_router
 from app.api.routes_team import public_router as invites_router
 from app.api.routes_team import router as team_router
+from app.api.routes_web_requests import install_web_intake_cors, install_web_request_errors
+from app.api.routes_web_requests import public_router as web_requests_public_router
+from app.api.routes_web_requests import router as web_requests_router
 from app.auth import router as auth_router
 from app.config_check import is_strict, require_valid
 from app.db import SessionLocal, engine
@@ -90,11 +93,17 @@ app.include_router(attachments_router)
 app.include_router(pricing_router)
 app.include_router(team_router)
 app.include_router(invites_router)
+app.include_router(web_requests_router)
+app.include_router(web_requests_public_router)
 install_error_handlers(app)
+install_web_request_errors(app)
 install_request_context(app)
 # Body size caps sit outside the routes and request context, so an oversized body is
 # refused before it is read; the security headers below still wrap the 413.
 install_request_limits(app)
+# CORS for the website tow-request form only (its own allow-list; every other route stays
+# same-origin). Outside the body cap so a preflight is answered without reading a body.
+install_web_intake_cors(app)
 # Installed last, so it is the outermost layer and also covers the 500 and 503 bodies that
 # the request-context middleware writes.
 install_security_headers(app)

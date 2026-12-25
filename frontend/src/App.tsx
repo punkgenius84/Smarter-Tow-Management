@@ -4,7 +4,7 @@ import { needsTowAuthority, TOW_AUTHORITIES, towAuthorityField } from "./towAuth
 import { EditCall, EditCallApi, isClosed } from "./EditCall";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobAssignment, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User } from "./api";
+import { api, ApiError, accountLinkFromLocation, type AccountLink, inviteTokenFromHash, Branding, Company, Contact, Customer, Driver, Job, JobAssignment, JobEvent, InvoiceRequest, DriverReportKind, MfaStatus, nextDriverStatus, OdometerStage, ScheduleRevision, Snapshot, Truck, User, type WebRequest } from "./api";
 import { findExistingCustomers } from "./customers";
 import { customerActionName, estimateActionName, noteActionName } from "./retryKeys";
 import { emptyPaperCall, paperBadge, paperCallFields, type PaperCallDraft } from "./paperCall";
@@ -31,6 +31,7 @@ import { formatMoney } from "./money";
 import { CustomerDirectory } from "./CustomerDirectory";
 import { CallImport, CustomerImport, type CallImportApi, type ImportApi } from "./CustomerImport";
 import { BrandingSettings, CompanyProfile, StorageRateSettings, type BrandingApi, type StorageRateApi } from "./CompanyProfile";
+import { WebIntakeSettings, WebRequestsPanel, webRequestPrefill, type WebIntakeApi, type WebRequestsApi } from "./WebRequests";
 import { RoutePicker, type RoutesApi } from "./RoutePicker";
 import { AssignedDriver } from "./AssignedDriver";
 import { CustomerIntakeFields, NEW_CUSTOMER, type IntakeDraft } from "./CustomerIntakeFields";
@@ -100,6 +101,9 @@ export default function App() {
   const [trucks, setTrucks] = useState<Truck[]>([]);
   const [driverMode, setDriverMode] = useState(false);
   const [newCallOpen, setNewCallOpen] = useState(false);
+  // The website request being taken as a call, if the New call form was opened from one.
+  const [webRequest, setWebRequest] = useState<WebRequest | null>(null);
+  const [webRequestsRound, setWebRequestsRound] = useState(0);
   const [callTab, setCallTab] = useState<CallTab>("active");
   const [serviceType, setServiceType] = useState("");
   const [towAuthority, setTowAuthority] = useState("");
@@ -621,7 +625,10 @@ export default function App() {
       }
       const idempotencyKey = actionKey(`create-job:${companyId}`);
       const created = await api.createJob(companyId, csrf, {
-        source: "phone", service_type: serviceType, pickup_address: pickup.trim(),
+        source: webRequest ? "web" : "phone", service_type: serviceType, pickup_address: pickup.trim(),
+        // The website's GPS pin, only while the pickup is still the address they sent with it.
+        ...(webRequest?.pickup_lat && webRequest.pickup_lng && pickup.trim() === webRequest.pickup_address
+          ? { pickup_lat: webRequest.pickup_lat, pickup_lng: webRequest.pickup_lng } : {}),
         ...(customerId ? { customer_id: customerId } : {}),
         ...(destination.trim() ? { destination_address: destination.trim() } : {}),
         ...(pickupNotes.trim() ? { pickup_notes: pickupNotes.trim() } : {}),
@@ -629,6 +636,14 @@ export default function App() {
         ...(Object.keys(vehicle).length ? { vehicle } : {}),
         ...paper.fields
       }, idempotencyKey);
+      if (webRequest) {
+        try {
+          await api.acceptWebRequest(companyId, csrf, webRequest.id, created.id);
+        } catch (err) {
+          setJobActionMessage(`Call #${created.number} was created, but the website request couldn't be marked as taken (${err instanceof Error ? err.message : "error"}). Dismiss it from Web tow requests.`);
+        }
+        setWebRequest(null); setWebRequestsRound(round => round + 1);
+      }
       setNewCallOpen(false); setServiceType(""); setTowAuthority(""); setPickup(""); setDestination(""); setPickupNotes(""); setVehicleClass(""); setVehicleWeight(""); setLowClearance("");
       setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false); setCustomerContacts([]);
       setPaperCall(emptyPaperCall);
@@ -821,6 +836,35 @@ export default function App() {
     load: () => api.storageRate(companyId),
     save: dailyRate => api.setStorageRate(companyId, csrf, dailyRate)
   }), [companyId, csrf]);
+  const webRequestsApi = useMemo<WebRequestsApi>(() => ({
+    list: queue => api.webRequests(companyId, "new", queue),
+    dismiss: (id, reason) => api.dismissWebRequest(companyId, csrf, id, reason)
+  }), [companyId, csrf]);
+  const webIntakeApi = useMemo<WebIntakeApi>(() => ({
+    load: () => api.webIntake(companyId),
+    createKey: () => api.createWebIntakeKey(companyId, csrf),
+    removeKey: () => api.removeWebIntakeKey(companyId, csrf),
+    setAlertEmail: email => api.setWebIntakeAlertEmail(companyId, csrf, email)
+  }), [companyId, csrf]);
+
+  function takeWebRequest(request: WebRequest) {
+    const fill = webRequestPrefill(request);
+    setCustomerSelection(NEW_CUSTOMER); setCustomerType("individual");
+    setCustomerName(fill.name); setCustomerPhone(fill.phone); setCustomerEmail(fill.email); setSmsConsent(false);
+    setPickup(fill.pickup); setDestination(fill.destination); setPickupNotes(fill.pickupNotes);
+    setServiceType(fill.serviceType); setTowAuthority("");
+    setVehicleClass(""); setVehicleWeight(""); setLowClearance(""); setPaperCall(emptyPaperCall);
+    setWebRequest(request); setError(""); setNewCallOpen(true);
+  }
+  function openNewCall() { setWebRequest(null); setNewCallOpen(true); }
+  function closeNewCall() {
+    if (webRequest) {
+      // Don't leave one customer's details sitting in the next New call.
+      setServiceType(""); setTowAuthority(""); setPickup(""); setDestination(""); setPickupNotes("");
+      setCustomerSelection(""); setCustomerName(""); setCustomerPhone(""); setCustomerEmail(""); setSmsConsent(false);
+    }
+    setWebRequest(null); setNewCallOpen(false);
+  }
 
   async function advance(job: Job) {
     const next = nextDriverStatus(job);
@@ -1016,6 +1060,7 @@ export default function App() {
         <CompanyProfile key={company.company_id} company={company} rename={renameCompany} />
         {branding && branding.company_id === company.company_id && <BrandingSettings key={`${company.company_id}:branding`} branding={branding} api={brandingApi} onChange={setBranding} />}
         <StorageRateSettings key={`${company.company_id}:storage-rate`} api={storageRateApi} />
+        <WebIntakeSettings key={`${company.company_id}:web-intake`} api={webIntakeApi} />
       </div> : page === "customers" && company && !driverMode ? <div className="content-area">
         <CustomerDirectory key={`${company.company_id}:${customerListRound}`} search={searchCustomers} contacts={loadCustomerContacts} history={loadCustomerHistory} openJob={openFromHistory} statements={statements} />
         <CustomerImport key={`${company.company_id}:import`} api={importApi} onImported={result => { if (result.created) setCustomerListRound(round => round + 1); }} />
@@ -1024,7 +1069,7 @@ export default function App() {
       {!company && <section className="panel empty-state"><h2>No company workspace yet</h2><p>Your account has no active company membership. Ask the platform administrator to finish company setup.</p></section>}
       {company && <div className="content-area">
         <div className="page-toolbar">
-          {!driverMode && can("jobs.create") && <button className="primary" onClick={() => setNewCallOpen(true)}>+ New call</button>}
+          {!driverMode && can("jobs.create") && <button className="primary" onClick={openNewCall}>+ New call</button>}
           <p className="fine-print">{company.name} · times in {company.timezone}</p>
         </div>
         {error && !(selectedJob && !driverMode && !newCallOpen) && <p className="error banner" role="alert">{error}{retryAfter > 0 ? ` Try again in ${retryAfter} seconds.` : ""}</p>}
@@ -1046,8 +1091,9 @@ export default function App() {
             </article>;
           })}
         </section> : <>
-          {newCallOpen && <div className="modal-backdrop"><div id="new-call-dialog" tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby="new-call-title" onKeyDown={event => { if (event.key === "Escape") setNewCallOpen(false); }}><form className="new-call-form" onSubmit={createCall}>
-            <div className="section-title"><h2 id="new-call-title">New call</h2><button type="button" className="quiet-button" onClick={() => setNewCallOpen(false)}>Close</button></div>
+          {newCallOpen && <div className="modal-backdrop"><div id="new-call-dialog" tabIndex={-1} className="modal" role="dialog" aria-modal="true" aria-labelledby="new-call-title" onKeyDown={event => { if (event.key === "Escape") closeNewCall(); }}><form className="new-call-form" onSubmit={createCall}>
+            <div className="section-title"><h2 id="new-call-title">{webRequest ? "Take website request as a call" : "New call"}</h2><button type="button" className="quiet-button" onClick={closeNewCall}>Close</button></div>
+            {webRequest && <p className="fine-print">Filled in from {webRequest.customer_name}'s website request. Check each detail with the customer on the phone before you create the call.</p>}
             <div className="form-grid">
               <CustomerIntakeFields customers={customers} contacts={customerContacts} draft={intakeDraft} onChange={updateIntake} />
               <PaperCallFields draft={paperCall} onChange={patch => setPaperCall(current => ({ ...current, ...patch }))} />
@@ -1066,6 +1112,7 @@ export default function App() {
             {error && <p className="error" role="alert">{error}</p>}
             <button className="primary" disabled={busy || retryAfter > 0 || !serviceType || !pickup.trim() || (needsTowAuthority(serviceType) && !towAuthority)}>{busy ? "Creating…" : "Create call"}</button>
           </form></div></div>}
+          {can("jobs.create") && <WebRequestsPanel key={`${companyId}:web-dispatch`} api={webRequestsApi} queue="dispatch" onTake={takeWebRequest} refreshKey={webRequestsRound} />}
           {selectedJob && <section className="panel job-actions">
             <div className="section-title"><div><p className="eyebrow">JOB WORKFLOW</p><h2>Job #{selectedJob.number} · {selectedJob.service_type.replaceAll("_", " ")}</h2></div><div className="header-actions">{can("jobs.edit") && !isClosed(selectedJob) && needsMapPoint(selectedJob) && <button className="quiet-button" disabled={busy} onClick={() => placeOnMap(selectedJob, false)}>Put on map</button>}{can("jobs.edit") && !isClosed(selectedJob) && !editOpen && <button className="secondary" onClick={() => { setEditOpen(true); setJobActionMessage(""); }}>Edit call</button>}<button className="quiet-button" onClick={() => setSelectedJobId("")}>Close</button></div></div>
             <p className="muted">{selectedJob.pickup_address}{selectedJob.destination_address ? ` → ${selectedJob.destination_address}` : ""}</p>
@@ -1158,6 +1205,7 @@ export default function App() {
             </section>
             <LiveMap key={`${companyId}:map`} load={loadLiveLocations} jobs={jobs} />
           </div>
+          {can("jobs.create") && <WebRequestsPanel key={`${companyId}:web-quote`} api={webRequestsApi} queue="quote" onTake={takeWebRequest} refreshKey={webRequestsRound} />}
           <section className="panel fleet-summary" id="drivers"><div className="section-title"><div><p className="eyebrow">RESOURCES</p><h2>Drivers & trucks</h2></div></div>
             <div className="resource-columns"><div><h3>Drivers</h3>{drivers.length ? drivers.map(driver => <p key={driver.id}>Driver · <span className="muted">{driver.duty_status.replaceAll("_", " ")}</span></p>) : <p className="muted">No driver records available to this role.</p>}</div>
               <div><h3>Trucks</h3>{trucks.length ? trucks.map(truck => <p key={truck.id}>Unit {truck.unit_number} · <span className="muted">{truck.truck_class} / {truck.status.replaceAll("_", " ")}</span></p>) : <p className="muted">No truck records available to this role.</p>}</div>
