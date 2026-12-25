@@ -20,6 +20,7 @@ from app.config_check import is_strict, require_valid
 from app.db import SessionLocal, engine
 from app.db_roles import assert_safe_runtime_role
 from app.email_verify import router as email_verify_router
+from app.locations import LocationPurger
 from app.mail import get_mailer
 from app.mfa_routes import router as mfa_router
 from app.notifications import NoticeSender
@@ -45,11 +46,23 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     sender = NoticeSender(SessionLocal, mailer) if mailer.enabled else None
     if sender:
         sender.start()
+    # Driver locations are kept LOCATION_RETENTION_DAYS; this deletes older rows on a schedule.
+    purger = LocationPurger(SessionLocal)
+    purger.start()
     try:
         yield
     finally:
+        purger.stop()
         if sender:
             sender.stop()
+
+
+def api_docs_urls(strict: bool) -> dict[str, str | None]:
+    """Interactive API docs and the OpenAPI schema are for development only; staging and
+    production don't serve them."""
+    if strict:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
 
 
 app = FastAPI(
@@ -57,6 +70,7 @@ app = FastAPI(
     version="0.1.0",
     description="API foundation for Smarter Tow Management.",
     lifespan=lifespan,
+    **api_docs_urls(is_strict()),
 )
 
 app.include_router(operations_router)

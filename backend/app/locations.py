@@ -9,12 +9,17 @@ Privacy rules, enforced here rather than trusted to the app:
 - The app shares only after the driver turns sharing on and the browser grants permission.
   Browsers can't track a closed or backgrounded page reliably, and the app doesn't claim to.
 - Dispatch (``fleet.view``) sees each driver's **latest** position from the last 30 minutes.
-- Rows are deleted after ``LOCATION_RETENTION_DAYS`` (``python -m app.locations purge``).
+- Rows are deleted after ``LOCATION_RETENTION_DAYS``. The web app runs that purge on a
+  schedule (``LocationPurger``, every ``PURGE_INTERVAL``); ``python -m app.locations purge``
+  runs it once by hand.
 """
 
 from __future__ import annotations
 
+import logging
 import sys
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -36,6 +41,10 @@ FLEET_VIEW = "fleet.view"
 MIN_INTERVAL_SECONDS = 10
 MAX_CLOCK_SKEW = timedelta(minutes=10)
 LIVE_WINDOW = timedelta(minutes=30)
+PURGE_INTERVAL = timedelta(hours=6)
+PURGE_FIRST_DELAY = timedelta(minutes=1)
+
+logger = logging.getLogger("stm.locations")
 
 
 class NotOnActiveJob(JobError):
@@ -171,6 +180,52 @@ def purge_old(db: Session, *, now: datetime | None = None,
     cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
     result = db.execute(delete(DriverLocation).where(DriverLocation.received_at < cutoff))
     return result.rowcount or 0
+
+
+def purge_pass(session_factory: Callable[[], Session], *, now: datetime | None = None) -> int:
+    """One scheduled purge: delete expired rows in their own session and commit."""
+    with session_factory() as db:
+        removed = purge_old(db, now=now)
+        db.commit()
+    logger.info("Location purge removed old rows", extra={"rows_removed": removed})
+    return removed
+
+
+class LocationPurger:
+    """Background thread that deletes expired location rows on a schedule.
+
+    Every web process runs one; the delete is idempotent, so several replicas are safe. A
+    failed pass is logged at ERROR ("Location purge failed") and the next pass retries.
+    """
+
+    def __init__(
+        self,
+        session_factory: Callable[[], Session],
+        *,
+        interval: float = PURGE_INTERVAL.total_seconds(),
+        first_delay: float = PURGE_FIRST_DELAY.total_seconds(),
+    ) -> None:
+        self._factory = session_factory
+        self._interval = interval
+        self._first_delay = first_delay
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="location-purger", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+    def _run(self) -> None:
+        wait = self._first_delay
+        while not self._stop.wait(wait):
+            try:
+                purge_pass(self._factory)
+            except Exception:  # keep the loop alive; the next pass retries
+                logger.exception("Location purge failed")
+            wait = self._interval
 
 
 def main(argv: list[str] | None = None) -> int:

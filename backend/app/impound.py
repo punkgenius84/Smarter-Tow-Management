@@ -409,10 +409,13 @@ def release_vehicle(
     )
     bill = bill_status(db, job) if job is not None else {"status": "not_invoiced"}
     if bill["status"] != "paid" and unpaid_acknowledged is not True:
-        owed = (
-            "isn't invoiced yet" if bill["status"] == "not_invoiced"
-            else f"still has ${bill['balance_minor'] / 100:,.2f} owed"
-        )
+        # The amount is shown only to people who may see money (payments.view).
+        if bill["status"] == "not_invoiced":
+            owed = "isn't invoiced yet"
+        elif PAYMENTS_VIEW in effective_permissions(db, actor):
+            owed = f"still has ${bill['balance_minor'] / 100:,.2f} owed"
+        else:
+            owed = "isn't paid in full"
         raise ImpoundConflict(
             f"The tow bill for this vehicle {owed}. Confirm you're releasing it anyway, "
             "or record the payment first."

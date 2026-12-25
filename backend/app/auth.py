@@ -76,9 +76,23 @@ if APP_ENV in STRICT_ENVIRONMENTS and (
     )
 
 
+def reject_control_characters(value: str) -> str:
+    """Refuse text with control characters (including NUL), which no email address has and
+    which the database can't store, so bad input gets a 422 rather than a server error.
+    Surrounding whitespace (a pasted newline) is left for the caller's usual trim."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value.strip()):
+        raise ValueError("Email addresses can't contain control characters.")
+    return value
+
+
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("email")
+    @classmethod
+    def email_characters(cls, value: str) -> str:
+        return reject_control_characters(value)
 
     @field_validator("password")
     @classmethod
