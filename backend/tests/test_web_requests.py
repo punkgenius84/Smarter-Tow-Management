@@ -273,6 +273,18 @@ def test_per_company_budget(db: Session, shop, site, monkeypatch) -> None:
     assert len(_queued(db, shop)) == 2
 
 
+def test_per_company_budget_counts_refused_and_honeypot_attempts(
+    db, shop, site, monkeypatch
+) -> None:
+    monkeypatch.setattr(web_requests, "PER_COMPANY_PER_10_MIN", 2)
+    key = _key(db, shop)
+    assert _post(site, key, {**FORM, "phone": "not a phone"}).status_code == 422
+    assert _post(site, key, {**FORM, "website": "bot"}).status_code == 201
+    over = _post(site, key, {**FORM, "phone": "352-555-0166"})
+    assert over.status_code == 429
+    assert _queued(db, shop) == []
+
+
 def test_per_client_budget_counts_bad_keys(db: Session, shop, site, monkeypatch) -> None:
     monkeypatch.setattr(web_requests, "PER_CLIENT_PER_10_MIN", 3)
     key = _key(db, shop)
