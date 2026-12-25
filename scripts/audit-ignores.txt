@@ -1,0 +1,8 @@
+# Temporary pip-audit ignores, read by scripts/pip-audit-ignores.py in CI.
+#
+# One entry per line: <advisory id> <expires YYYY-MM-DD> <reason>
+# An entry stops applying on its expiry date, so the scan fails again until the package is
+# upgraded or a person reviews and renews the entry. Expiry may be at most 90 days ahead.
+# Only add an advisory with no fixed release available, and remove it once one ships.
+
+CVE-2026-137940 2027-01-24 pillow 13.0.0: no fixed release published as of 2026-12-25
