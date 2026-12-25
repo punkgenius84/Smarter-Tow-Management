@@ -484,3 +484,14 @@ def test_failed_login_leaves_an_alertable_access_line_without_the_email(db: Sess
     ]
     assert access and access[-1]["status"] == 401 and access[-1]["method"] == "POST"
     assert "nobody.here" not in stream.getvalue()
+
+
+def test_login_refuses_control_characters_in_the_email_without_a_server_error(db: Session) -> None:
+    user, _company = seed_user(db)
+    client = client_for(db)
+    for email in ("driver\x00@example.test", "driver@example.test\x00", "dri\x07ver@example.test"):
+        response = login(client, email)
+        assert response.status_code == 422, response.text
+    pasted = login(client, user.email + "\n")  # surrounding whitespace is still trimmed
+    assert pasted.status_code == 200, pasted.text
+    app.dependency_overrides.clear()
