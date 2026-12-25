@@ -57,6 +57,7 @@ IMPOUND_RELEASE = "impound.release"
 
 INTAKE_STATUSES = frozenset({JobStatus.AT_DEST.value, JobStatus.COMPLETED.value})
 LIST_STATES = ("in_custody", "released", "all")
+LIST_LIMIT = 500
 VEHICLE_FIELDS = (
     "vin", "model_year", "make", "model", "color", "plate", "plate_state", "drivable",
     "keys_present", "condition_notes",
@@ -409,10 +410,13 @@ def release_vehicle(
     )
     bill = bill_status(db, job) if job is not None else {"status": "not_invoiced"}
     if bill["status"] != "paid" and unpaid_acknowledged is not True:
-        owed = (
-            "isn't invoiced yet" if bill["status"] == "not_invoiced"
-            else f"still has ${bill['balance_minor'] / 100:,.2f} owed"
-        )
+        # The amount is shown only to people who may see money (payments.view).
+        if bill["status"] == "not_invoiced":
+            owed = "isn't invoiced yet"
+        elif PAYMENTS_VIEW in effective_permissions(db, actor):
+            owed = f"still has ${bill['balance_minor'] / 100:,.2f} owed"
+        else:
+            owed = "isn't paid in full"
         raise ImpoundConflict(
             f"The tow bill for this vehicle {owed}. Confirm you're releasing it anyway, "
             "or record the payment first."
@@ -437,12 +441,28 @@ def list_impounds(db: Session, actor: TenantContext, *, state: str = "in_custody
     require_permission(db, actor, IMPOUND_VIEW)
     if state not in LIST_STATES:
         raise ImpoundError(f"state must be one of: {', '.join(LIST_STATES)}.")
-    rows = db.execute(
+    statement = (
         select(ImpoundRecord, Job.number)
         .join(Job, (Job.id == ImpoundRecord.job_id) & (Job.company_id == ImpoundRecord.company_id))
         .where(ImpoundRecord.company_id == actor.company_id)
-        .order_by(ImpoundRecord.intake_at.desc())
-        .limit(500)
+    )
+    # Filter by state in the query, before the row cap, so released records can't push
+    # vehicles still on the lot out of the list.
+    released = (
+        select(ImpoundEvent.id)
+        .where(
+            ImpoundEvent.company_id == ImpoundRecord.company_id,
+            ImpoundEvent.impound_id == ImpoundRecord.id,
+            ImpoundEvent.kind == ImpoundEventKind.RELEASED.value,
+        )
+        .exists()
+    )
+    if state == "in_custody":
+        statement = statement.where(~released)
+    elif state == "released":
+        statement = statement.where(released)
+    rows = db.execute(
+        statement.order_by(ImpoundRecord.intake_at.desc(), ImpoundRecord.id).limit(LIST_LIMIT)
     ).all()
     if not rows:
         return []

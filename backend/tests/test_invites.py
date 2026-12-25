@@ -209,3 +209,17 @@ def test_http_revoke(http, db, shop) -> None:
                                       "role": "dispatcher"}).json()
     assert owner.post(f"/invites/{created['id']}/revoke").status_code == 204
     assert owner.get("/invites").json() == []
+
+
+def test_names_with_markup_characters_are_refused(db, shop) -> None:
+    for name in ("<script>x</script>", "Dee >", "Dee\x00"):
+        with pytest.raises(InviteError, match="Names can't contain"):
+            create_invite(db, shop.owner, email="markup@example.test", display_name=name,
+                          role_key="driver")
+    created = invite(db, shop, email="chooser@example.test")
+    with pytest.raises(InviteError, match="Names can't contain"):
+        accept_invite(db, token=created.token, password=NEW_PASSWORD,
+                      display_name='<img src=x onerror="alert(1)">')
+    result = accept_invite(db, token=created.token, password=NEW_PASSWORD,
+                           display_name="Dee O'Neil-Smith")
+    assert db.get(User, result.user_id).display_name == "Dee O'Neil-Smith"

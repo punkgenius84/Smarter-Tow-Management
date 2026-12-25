@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { ApiError, type CompanyReport } from "./api";
 import { formatMoney } from "./money";
+import { QuickBooksExport, type QuickBooksDownload } from "./QuickBooksExport";
 
-export type ReportsApi = { summary: (start: string, end: string) => Promise<CompanyReport> };
+export type ReportsApi = { summary: (start: string, end: string) => Promise<CompanyReport>; quickbooks?: QuickBooksDownload };
 
 const usd = (minor: number) => formatMoney(minor, "USD");
 const showDay = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -67,6 +68,7 @@ export function ReportsPage({ api, today = new Date() }: { api: ReportsApi; toda
       <label>To<input type="date" value={end} min={start || undefined} onChange={event => { setRange("custom"); setEnd(event.target.value); }} /></label>
       <button type="button" className="secondary" onClick={printReport}>Print</button>
     </div>
+    {report && api.quickbooks && <QuickBooksExport download={api.quickbooks} start={start} end={end} />}
     {error && <p className="error" role="alert">{error}</p>}
     {!report && !error && <p className="muted" role="status">Loading the report…</p>}
     {report && <>

@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.impound import ImpoundConflict, impound_detail, release_vehicle, take_into_impound
 from tests.test_api import http, sign_in  # noqa: F401 - fixtures
-from tests.test_assignments import Shop, catalog  # noqa: F401
+from tests.test_assignments import Shop, catalog, ctx, member  # noqa: F401
 from tests.test_job_invoicing import completed_tow, issue, shop, tow_schedule  # noqa: F401
 from tests.test_payments import TOTAL, pay
 
@@ -90,6 +90,18 @@ def test_what_was_owed_at_release_is_hidden_without_payments_view(db, shop, tow_
     (released_event,) = [e for e in detail["events"] if e["kind"] == "released"]
     assert "bill_at_release" not in released_event["details"]
     assert released_event["details"]["id_checked"] is True
+
+
+def test_the_refusal_names_the_amount_only_with_payments_view(db, shop, tow_schedule) -> None:
+    _, record = impounded(db, shop)
+    yard = ctx(db, member(db, shop.company, "yard@a-towing.test", "impound_release"))
+    with pytest.raises(ImpoundConflict) as refused:
+        release_vehicle(db, yard, impound_id=record.id, released_to_name="Pat Rivera",
+                        released_to_role="owner", id_checked=True)
+    assert "isn't paid in full" in str(refused.value)
+    assert "$" not in str(refused.value)
+    with pytest.raises(ImpoundConflict, match=r"still has \$141\.10 owed"):
+        release(db, shop, record)
 
 
 def test_http_release_with_a_balance(http, db, shop, tow_schedule) -> None:

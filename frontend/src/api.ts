@@ -41,6 +41,27 @@ async function request<T>(path: string, options: {
   return payload as T;
 }
 
+export type DownloadedFile = { filename: string; blob: Blob };
+
+/** A POST that answers with a file (for example a zip) instead of JSON. */
+async function download(path: string, body: unknown, csrf: string, fallbackName: string): Promise<DownloadedFile> {
+  const response = await fetch(`/api/v1${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const retryAfter = Number(response.headers.get("Retry-After") ?? 0);
+    const requestId = response.headers.get("X-Request-ID") ?? undefined;
+    const detail = String(payload.detail ?? `Request failed (${response.status})`);
+    throw new ApiError(response.status >= 500 && requestId ? `${detail} Reference: ${requestId}.` : detail, response.status, typeof payload.code === "string" ? payload.code : undefined, Number.isFinite(retryAfter) ? Math.max(0, Math.ceil(retryAfter)) : 0, requestId);
+  }
+  const named = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
+  return { filename: named ?? fallbackName, blob: await response.blob() };
+}
+
 export type User = { user_id: string; email: string; email_verified?: boolean; csrf_token: string };
 export type Company = { company_id: string; membership_id: string; name: string; timezone: string };
 export type MfaStatus = { enrolled: boolean; recovery_codes_left: number; session_verified: boolean };
@@ -55,6 +76,15 @@ export type Job = {
 };
 export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
 export type StorageRate = { daily_rate_minor: number | null };
+/** A tow request from the company's website form. Unconfirmed until a dispatcher calls back. */
+export type WebRequest = {
+  id: string; status: "new" | "accepted" | "dismissed"; lead: "service" | "quote" | "shop";
+  customer_name: string; phone: string; email: string | null;
+  pickup_address: string; pickup_lat: string | null; pickup_lng: string | null; destination_address: string | null;
+  service: string | null; service_label: string | null; vehicle: string | null; problem: string | null; when_needed: string | null;
+  site_origin: string | null; received_at: string; reviewed_at: string | null; job_id: string | null; dismiss_reason: string | null;
+};
+export type WebIntake = { enabled: boolean; key_hint: string | null; alert_email: string | null; updated_at: string | null };
 export type Branding = { company_id: string; name: string; phone: string | null; email: string | null; address: string | null; website: string | null; logo_sha256: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
@@ -397,6 +427,19 @@ export const api = {
   storageRate: (companyId: string) => request<StorageRate>(`/companies/${companyId}/storage-rate`),
   setStorageRate: (companyId: string, csrf: string, dailyRate: string | null) =>
     request<StorageRate>(`/companies/${companyId}/storage-rate`, { method: "PUT", body: { daily_rate: dailyRate }, csrf }),
+  webRequests: (companyId: string, status: WebRequest["status"] = "new", queue?: "dispatch" | "quote") =>
+    request<WebRequest[]>(`/companies/${companyId}/web-requests?status=${status}${queue ? `&queue=${queue}` : ""}`),
+  dismissWebRequest: (companyId: string, csrf: string, requestId: string, reason: string) =>
+    request<WebRequest>(`/companies/${companyId}/web-requests/${requestId}/dismiss`, { method: "POST", body: { reason }, csrf }),
+  acceptWebRequest: (companyId: string, csrf: string, requestId: string, jobId: string) =>
+    request<WebRequest>(`/companies/${companyId}/web-requests/${requestId}/accept`, { method: "POST", body: { job_id: jobId }, csrf }),
+  webIntake: (companyId: string) => request<WebIntake>(`/companies/${companyId}/web-intake`),
+  createWebIntakeKey: (companyId: string, csrf: string) =>
+    request<WebIntake & { key: string }>(`/companies/${companyId}/web-intake/key`, { method: "POST", csrf }),
+  removeWebIntakeKey: (companyId: string, csrf: string) =>
+    request<WebIntake>(`/companies/${companyId}/web-intake/key/remove`, { method: "POST", csrf }),
+  setWebIntakeAlertEmail: (companyId: string, csrf: string, email: string | null) =>
+    request<WebIntake>(`/companies/${companyId}/web-intake/alert-email`, { method: "PUT", body: { email }, csrf }),
   renameCompany: (companyId: string, csrf: string, name: string) =>
     request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
@@ -558,6 +601,8 @@ export const api = {
     request<JobPayments>(`/companies/${companyId}/payments/${entryId}/void`, { method: "POST", body: { reason, idempotency_key }, csrf }),
   reportSummary: (companyId: string, start: string, end: string) =>
     request<CompanyReport>(`/companies/${companyId}/reports/summary?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`),
+  quickbooksExport: (companyId: string, csrf: string, start: string, end: string) =>
+    download(`/companies/${companyId}/reports/quickbooks-export`, { start, end }, csrf, `smarter-tow-quickbooks-${start}-to-${end}.zip`),
   customerStatement: (companyId: string, customerId: string) =>
     request<CustomerStatement>(`/companies/${companyId}/customers/${customerId}/statement`),
   receivables: (companyId: string, asOf?: string) =>

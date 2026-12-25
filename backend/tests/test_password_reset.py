@@ -560,3 +560,14 @@ def test_two_parallel_uses_of_one_link_only_one_wins(pg_engine) -> None:
         with pg_engine.begin() as conn:
             conn.execute(delete(AccountToken).where(AccountToken.user_id == user_id))
             conn.execute(delete(User).where(User.id == user_id))
+
+
+def test_control_characters_in_the_email_get_a_422_not_a_server_error(db, outbox) -> None:
+    client = client_for(db)
+    response = client.post(
+        "/api/v1/auth/password-reset/request",
+        headers=headers(client),
+        json={"email": "someone\x00@example.test"},
+    )
+    assert response.status_code == 422
+    assert outbox.outbox == []

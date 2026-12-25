@@ -298,3 +298,26 @@ def test_role_checks_work_for_unix_socket_and_proxy_urls() -> None:
     assert problems(env) == []
     env["DATABASE_URL"] = "postgresql+psycopg://stm_migrator:pw@127.0.0.1:6432/stm"
     assert "DATABASE_URL must connect as the STM_APP_ROLE role." in problems(env)
+
+
+@pytest.mark.parametrize("mode", ["staging", "production"])
+def test_strict_environments_serve_no_api_docs(mode) -> None:
+    probe = (
+        "from fastapi.testclient import TestClient\n"
+        "from app.main import app\n"
+        "client = TestClient(app)\n"
+        "print(app.docs_url, app.redoc_url, app.openapi_url)\n"
+        "print(*(client.get(p).status_code for p in ('/docs', '/redoc', '/openapi.json')))\n"
+    )
+    result = _run(["-c", probe], {**STRICT_OK, "APP_ENV": mode})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.strip().splitlines()
+    assert lines[-2] == "None None None"
+    assert lines[-1] == "404 404 404"
+
+
+def test_development_keeps_the_api_docs() -> None:
+    from app.main import api_docs_urls
+
+    assert api_docs_urls(False)["openapi_url"] == "/openapi.json"
+    assert set(api_docs_urls(True).values()) == {None}

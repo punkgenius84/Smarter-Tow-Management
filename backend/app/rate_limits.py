@@ -5,6 +5,11 @@ never holds emails, IPs or user ids in the clear. Every update runs on **its own
 connection**: a request that fails or rolls back still leaves its attempt counted, so an
 attacker can't escape a limit by making requests error out.
 
+Those connections come from a **separate, small pool** (``limiter_engine``), not the pool
+that request sessions use. A request already holds one request-pool connection when it
+counts itself; if the limiter drew from the same pool, a burst of parallel requests could
+take every connection and then all wait for one more, stalling the whole app.
+
 Two shapes:
 
 - ``hit``: count every request in a fixed window (request budgets). A rejected request is
@@ -18,10 +23,14 @@ Login has its own richer throttle in ``app.auth`` (account/IP pairs, progressive
 
 from __future__ import annotations
 
+import os
+import threading
+import weakref
 from datetime import timedelta
 
-from sqlalchemy import case, func, text, update
+from sqlalchemy import case, create_engine, func, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.auth import _rate_limit_key
@@ -46,9 +55,37 @@ def limit_key(*parts: object) -> str:
     return _rate_limit_key(":".join(str(p) for p in parts))
 
 
-def _engine(db: Session):
+# Limiter connections are held for one short statement or two, so a few go a long way.
+LIMITER_POOL_SIZE = 4
+LIMITER_MAX_OVERFLOW = 4
+LIMITER_POOL_TIMEOUT = 10
+
+_limiter_engines: weakref.WeakKeyDictionary[Engine, Engine] = weakref.WeakKeyDictionary()
+_limiter_lock = threading.Lock()
+
+
+def limiter_engine(base: Engine) -> Engine:
+    """The limiter's own engine for ``base``'s database: same URL, a separate pool.
+    Built once per base engine, reused, and disposed when ``base`` goes away."""
+    with _limiter_lock:
+        dedicated = _limiter_engines.get(base)
+        if dedicated is None:
+            dedicated = create_engine(
+                base.url,
+                pool_size=LIMITER_POOL_SIZE,
+                max_overflow=LIMITER_MAX_OVERFLOW,
+                pool_timeout=LIMITER_POOL_TIMEOUT,
+                pool_pre_ping=True,
+                connect_args={"connect_timeout": int(os.getenv("DB_CONNECT_TIMEOUT", "5"))},
+            )
+            _limiter_engines[base] = dedicated
+            weakref.finalize(base, dedicated.dispose)
+        return dedicated
+
+
+def _engine(db: Session) -> Engine:
     bind = db.get_bind()
-    return getattr(bind, "engine", bind)
+    return limiter_engine(getattr(bind, "engine", bind))
 
 
 def _seconds_left(window_started, window_seconds: int, now) -> int:

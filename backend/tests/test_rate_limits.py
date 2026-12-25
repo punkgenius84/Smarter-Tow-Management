@@ -5,10 +5,11 @@ failing request can't roll its attempt back), so these tests reset windows direc
 
 from __future__ import annotations
 
+import os
 import uuid
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import create_engine, select, text, update
 from sqlalchemy.orm import Session
 
 from app import rate_limits
@@ -328,3 +329,37 @@ def test_stale_limiter_rows_are_purged(http, db, shop) -> None:
     )
     # The purge ran inside the test's own (outer, rolled-back) transaction: look there.
     assert db.scalar(select(AuthRateLimit.key_hash).where(AuthRateLimit.key_hash == key)) is None
+
+
+# ------------------------------------------------------------------ the limiter's own pool
+
+
+def test_the_limiter_uses_its_own_pool_not_the_request_pool(db) -> None:
+    base = _engine(db)
+    dedicated = rate_limits.limiter_engine(base)
+    assert dedicated is not base
+    assert dedicated.pool is not base.pool
+    assert rate_limits.limiter_engine(base) is dedicated  # built once, then reused
+    assert dedicated.url == base.url
+
+
+def test_a_full_request_pool_does_not_block_the_limiter() -> None:
+    """Every request-pool connection is checked out (as in a burst of parallel requests,
+    each holding its own); the limiter still answers at once from its own pool."""
+    small = create_engine(os.environ["DATABASE_URL"], pool_size=2, max_overflow=0, pool_timeout=1)
+    sessions = [Session(bind=small) for _ in range(2)]
+    try:
+        for s in sessions:
+            s.execute(text("select 1"))  # each session now holds a pool connection
+        key = _fresh_key()
+        rate_limits.hit(sessions[0], key, limit=5, window_seconds=60)
+        rate_limits.hit(sessions[1], key, limit=5, window_seconds=60)
+        with rate_limits.limiter_engine(small).connect() as conn:
+            attempts = conn.execute(
+                select(AuthRateLimit.attempts).where(AuthRateLimit.key_hash == key)
+            ).scalar_one()
+        assert attempts == 2
+    finally:
+        for s in sessions:
+            s.close()
+        small.dispose()

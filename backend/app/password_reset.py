@@ -57,6 +57,11 @@ class ResetRequest(BaseModel):
     model_config = {"extra": "forbid"}
     email: str = Field(min_length=3, max_length=254)
 
+    @field_validator("email")
+    @classmethod
+    def email_characters(cls, value: str) -> str:
+        return auth.reject_control_characters(value)
+
 
 class ResetCompletion(BaseModel):
     model_config = {"extra": "forbid"}

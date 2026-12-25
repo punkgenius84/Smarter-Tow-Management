@@ -13,7 +13,7 @@ Connect external systems without making the core dispatch, pricing, and job work
 | VIN decoding / vehicle data | Authorized VIN data providers; approved reuse of Tow-App data | Source rights, coverage, field provenance, cost, usage terms |
 | Maps and routing | Google Maps Platform, Mapbox, alternatives | API terms, billing, geocoding/routing limits |
 | Payments | Stripe, Square, or towing-industry processor | Fees, supported payment methods, PCI responsibilities |
-| Accounting | QuickBooks and other accounting platforms | API access, mapping, reconciliation, OAuth/security |
+| Accounting | QuickBooks and other accounting platforms (a QuickBooks Online **import file** is built, 2026-12-25; no live connection) | API access, mapping, reconciliation, OAuth/security |
 | Motor clubs / dispatch networks | AAA, Agero, Allstate, HONK, Urgently, Good Sam, Coach-Net, FleetNet | Contract, API/EDI/email approval, onboarding and certification |
 | Telematics / GPS | Samsara, Azuga, Verizon Connect, Webfleet, others | Hardware, API access, location rights, cost, coverage |
 | Email / SMS | Transactional email and SMS providers | Consent, opt-out, deliverability, retention, cost |

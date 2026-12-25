@@ -195,3 +195,39 @@ def test_parallel_reports_serialize_and_store_one_point(pg_engine) -> None:
             s.execute(delete(Company).where(Company.id == cid))
             s.commit()
         engine.dispose()
+
+
+def test_the_scheduled_purge_deletes_old_rows_and_keeps_running(db, shop) -> None:
+    import threading
+
+    from sqlalchemy.orm import Session
+
+    from app.locations import LocationPurger, purge_pass
+
+    active_job(db, shop)
+    report(db, shop.driver_ctx[0])
+
+    def factory():
+        return Session(bind=db.connection(), join_transaction_mode="create_savepoint")
+
+    assert purge_pass(factory, now=T0 + timedelta(days=1)) == 0  # not old yet
+    assert purge_pass(factory, now=T0 + timedelta(days=31)) >= 1
+
+    # The background loop survives a failed pass and keeps going until stopped.
+    passes = threading.Event()
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database briefly unavailable")
+        if len(calls) >= 3:
+            passes.set()
+        return Session(bind=db.connection(), join_transaction_mode="create_savepoint")
+
+    purger = LocationPurger(flaky, interval=0.01, first_delay=0)
+    purger.start()
+    try:
+        assert passes.wait(5)
+    finally:
+        purger.stop()
