@@ -14,6 +14,7 @@ from app import (
     notice_models,  # noqa: F401
     payment_models,  # noqa: F401
     pricing_models,  # noqa: F401
+    web_request_models,  # noqa: F401
 )
 from app.config_check import ConfigError, is_strict
 from app.db import Base

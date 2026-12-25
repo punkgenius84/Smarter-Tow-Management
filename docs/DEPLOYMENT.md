@@ -62,6 +62,7 @@ Rollback is redeploying the previous image tag and config (RUNBOOKS §7.4). Neve
 | `STM_DB_ADMIN_URL`, `STM_MIGRATOR_PASSWORD`, `STM_APP_PASSWORD` | `db_roles bootstrap` only | never given to the web process |
 | `STM_MIGRATOR_ROLE`, `STM_APP_ROLE` | `db_roles`, preflight | defaults `stm_migrator`, `stm_app`; must differ |
 | `TRUSTED_ORIGINS` | web (CSRF origin check) | required; `https://` only; bare origins; no wildcards |
+| `WEB_INTAKE_ALLOWED_ORIGINS` | web (website tow-request form) | optional; comma-separated `https://` origins of the company websites allowed to post from a browser; empty means server-side callers only (see `docs/WEB_REQUESTS.md`) |
 | `MAIL_PROVIDER` | web (password and PIN recovery email) | `disabled` (default) or `resend`; `console`/`memory` refused |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | web, when `MAIL_PROVIDER=resend` | secret key from the host's secret store; sender on the verified domain |
 | `APP_BASE_URL` | web, when `MAIL_PROVIDER=resend` | the web app's `https://` origin; must be one of `TRUSTED_ORIGINS` |

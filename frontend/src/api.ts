@@ -76,6 +76,15 @@ export type Job = {
 };
 export type LocateResult = { job: Job; located: string[]; not_found: string[]; geocoder_label: string | null };
 export type StorageRate = { daily_rate_minor: number | null };
+/** A tow request from the company's website form. Unconfirmed until a dispatcher calls back. */
+export type WebRequest = {
+  id: string; status: "new" | "accepted" | "dismissed"; lead: "service" | "quote" | "shop";
+  customer_name: string; phone: string; email: string | null;
+  pickup_address: string; pickup_lat: string | null; pickup_lng: string | null; destination_address: string | null;
+  service: string | null; service_label: string | null; vehicle: string | null; problem: string | null; when_needed: string | null;
+  site_origin: string | null; received_at: string; reviewed_at: string | null; job_id: string | null; dismiss_reason: string | null;
+};
+export type WebIntake = { enabled: boolean; key_hint: string | null; alert_email: string | null; updated_at: string | null };
 export type Branding = { company_id: string; name: string; phone: string | null; email: string | null; address: string | null; website: string | null; logo_sha256: string | null };
 export type JobVehicle = {
   id: string; job_id: string; vin: string | null; model_year: number | null; make: string | null; model: string | null;
@@ -418,6 +427,19 @@ export const api = {
   storageRate: (companyId: string) => request<StorageRate>(`/companies/${companyId}/storage-rate`),
   setStorageRate: (companyId: string, csrf: string, dailyRate: string | null) =>
     request<StorageRate>(`/companies/${companyId}/storage-rate`, { method: "PUT", body: { daily_rate: dailyRate }, csrf }),
+  webRequests: (companyId: string, status: WebRequest["status"] = "new", queue?: "dispatch" | "quote") =>
+    request<WebRequest[]>(`/companies/${companyId}/web-requests?status=${status}${queue ? `&queue=${queue}` : ""}`),
+  dismissWebRequest: (companyId: string, csrf: string, requestId: string, reason: string) =>
+    request<WebRequest>(`/companies/${companyId}/web-requests/${requestId}/dismiss`, { method: "POST", body: { reason }, csrf }),
+  acceptWebRequest: (companyId: string, csrf: string, requestId: string, jobId: string) =>
+    request<WebRequest>(`/companies/${companyId}/web-requests/${requestId}/accept`, { method: "POST", body: { job_id: jobId }, csrf }),
+  webIntake: (companyId: string) => request<WebIntake>(`/companies/${companyId}/web-intake`),
+  createWebIntakeKey: (companyId: string, csrf: string) =>
+    request<WebIntake & { key: string }>(`/companies/${companyId}/web-intake/key`, { method: "POST", csrf }),
+  removeWebIntakeKey: (companyId: string, csrf: string) =>
+    request<WebIntake>(`/companies/${companyId}/web-intake/key/remove`, { method: "POST", csrf }),
+  setWebIntakeAlertEmail: (companyId: string, csrf: string, email: string | null) =>
+    request<WebIntake>(`/companies/${companyId}/web-intake/alert-email`, { method: "PUT", body: { email }, csrf }),
   renameCompany: (companyId: string, csrf: string, name: string) =>
     request<{ company_id: string; name: string; timezone: string }>(`/companies/${companyId}/profile`, { method: "PATCH", body: { name }, csrf }),
   mfaStatus: (csrf: string) => request<MfaStatus>("/auth/mfa", { csrf }),
