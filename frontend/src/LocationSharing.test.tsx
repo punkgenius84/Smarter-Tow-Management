@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { LocationSharing, type GeoLike } from "./LocationSharing";
-import { ageLabel, jobPins, LiveMap } from "./LiveMap";
+import { ageLabel, jobPins, LiveMap, tooltipContent } from "./LiveMap";
 import { click, render, settle } from "./testDom";
 
-const leaflet = vi.hoisted(() => ({ maps: [] as { container: HTMLElement; removed: boolean }[] }));
+const leaflet = vi.hoisted(() => ({ maps: [] as { container: HTMLElement; removed: boolean }[], tooltips: [] as unknown[] }));
 vi.mock("leaflet", () => {
-  const chain = (): Record<string, unknown> => ({ addTo: () => chain(), setView: () => chain(), bindTooltip: () => chain(), clearLayers: () => undefined, fitBounds: () => undefined, remove: () => undefined });
+  const chain = (): Record<string, unknown> => ({ addTo: () => chain(), setView: () => chain(), bindTooltip: (content: unknown) => { leaflet.tooltips.push(content); return chain(); }, clearLayers: () => undefined, fitBounds: () => undefined, remove: () => undefined });
   const map = (container: HTMLElement) => {
     const record = { container, removed: false };
     leaflet.maps.push(record);
@@ -114,6 +114,29 @@ describe("LiveMap after an empty spell", () => {
     expect(leaflet.maps[1].container).toBe(view.querySelector(".live-map"));
     expect(leaflet.maps[1].container).not.toBe(leaflet.maps[0].container);
     vi.useRealTimers();
+  });
+});
+
+describe("map labels", () => {
+  it("puts names and addresses in as text, never as markup", async () => {
+    const label = tooltipContent('<img src=x onerror="alert(1)">');
+    expect(label.querySelector("img")).toBeNull();
+    expect(label.textContent).toBe('<img src=x onerror="alert(1)">');
+
+    leaflet.tooltips.length = 0;
+    const name = "<b>Dee</b>";
+    const point = { driver_id: "d1", display_name: name, job_id: "j1", job_number: 12, job_status: "en_route", latitude: 29.1, longitude: -82.1, accuracy_m: 8, recorded_at: new Date().toISOString(), received_at: new Date().toISOString() };
+    const jobs = [{ number: 7, version: 1, source: "phone", service_type: "tow", urgency: null, pickup_notes: null, destination_notes: null, created_at: "", id: "a", status: "new", pickup_address: "<i>1 Main St</i>", pickup_lat: "29.1", pickup_lng: "-82.1", destination_address: null }];
+    render(<LiveMap load={vi.fn(async () => [point])} jobs={jobs} />);
+    await settle(); await settle(); await settle();
+    expect(leaflet.tooltips.length).toBeGreaterThanOrEqual(2);
+    for (const tip of leaflet.tooltips) {
+      expect(tip).toBeInstanceOf(HTMLElement);
+      expect((tip as HTMLElement).children).toHaveLength(0);
+    }
+    const texts = leaflet.tooltips.map(tip => (tip as HTMLElement).textContent ?? "");
+    expect(texts.some(text => text.includes(name))).toBe(true);
+    expect(texts.some(text => text.includes("<i>1 Main St</i>"))).toBe(true);
   });
 });
 

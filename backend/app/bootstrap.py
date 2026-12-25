@@ -52,6 +52,7 @@ from app.models import (
     normalize_email,
 )
 from app.operator_identity import operator_identity
+from app.person_names import NAME_CHARACTERS_MESSAGE, has_disallowed_characters
 
 OWNER_ROLE = "owner"
 MIN_PASSWORD_CHARS = 12
@@ -109,6 +110,8 @@ def _validate(
     if len(email) > 254 or not _EMAIL.match(email):
         raise BootstrapError("Owner email doesn't look like an email address.")
     display = _text(owner_name, "Owner name", 160)
+    if has_disallowed_characters(display):
+        raise BootstrapError(NAME_CHARACTERS_MESSAGE)
     if not isinstance(password, str) or len(password) < MIN_PASSWORD_CHARS:
         raise BootstrapError(f"The password must be at least {MIN_PASSWORD_CHARS} characters.")
     if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
