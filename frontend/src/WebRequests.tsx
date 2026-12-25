@@ -32,7 +32,7 @@ export type WebRequestPrefill = {
 };
 
 const LEAD_LABELS: Record<WebRequest["lead"], string | null> = {
-  service: null, quote: "Price check only", shop: "Shop lead, not a tow"
+  service: null, quote: "Just pricing it", shop: "Shop work"
 };
 
 /** What the New call form starts with when a dispatcher takes a website request. */
@@ -217,7 +217,7 @@ export function WebIntakeSettings({ api }: { api: WebIntakeApi }) {
     {settings && <p>{settings.enabled ? <>On. Key starts with <code>{settings.key_hint}</code>.</> : "Off. Make a key to turn it on."}</p>}
     {newKey && <div className="success-note" role="status">
       <p><strong>Copy this key now.</strong> It won't be shown again. Paste it into your website's secret settings, not into the page itself.</p>
-      <input readOnly value={newKey} aria-label="New website key" onFocus={event => event.currentTarget.select()} className="no-caps" />
+      <label>New website key<input readOnly value={newKey} onFocus={event => event.currentTarget.select()} className="no-caps" /></label>
       <button type="button" className="secondary" onClick={() => { void navigator.clipboard?.writeText(newKey).then(() => setNotice("Key copied.")); }}>Copy key</button>
     </div>}
     <div className="header-actions">
