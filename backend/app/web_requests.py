@@ -400,16 +400,19 @@ def submit(
     )
     site = check_origin(origin)
     company = _company_for_key(db, key)
-    if isinstance(data.get("website"), str) and data["website"].strip():
-        # Honeypot: a hidden field people never see. Bots fill it; answer as if it worked.
-        logger.info("web request honeypot", extra={"company_id": str(company.id)})
-        return Received(request_id=None, created=False)
-    values = clean_submission(data)
+    # Every attempt with a good key counts against the company's budget, including ones
+    # the honeypot or field checks then refuse, so many senders can't get around it with
+    # bad submissions (ChatGPT review of #129).
     for window, limit in ((TEN_MINUTES, PER_COMPANY_PER_10_MIN), (ONE_DAY, PER_COMPANY_PER_DAY)):
         hit(
             db, limit_key("web-intake-company", company.id, window), limit=limit,
             window_seconds=window, detail="Too many requests. Please call us instead.",
         )
+    if isinstance(data.get("website"), str) and data["website"].strip():
+        # Honeypot: a hidden field people never see. Bots fill it; answer as if it worked.
+        logger.info("web request honeypot", extra={"company_id": str(company.id)})
+        return Received(request_id=None, created=False)
+    values = clean_submission(data)
     dedupe = _dedupe_hash(company.id, values)
     # One per company at a time, so two copies of a double-click can't both be stored.
     db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f"wr:{company.id}", 0))))

@@ -40,7 +40,7 @@ Unknown fields are ignored and never stored.
 
 **Answers:** `201 {"received": true, "reference": "1A2B3C4D", "message": ...}` · `401` bad, missing or turned-off key · `403` a browser page whose origin isn't allowed · `422 {"detail": "..."}` a field the visitor should fix (the message is written for them) · `429` too many requests (`Retry-After`) · `413` body over 16 KiB. On anything but 201 the website should show the phone number.
 
-**Spam protection:** per sending address 20 tries per 10 minutes (bad keys count), per company 20 requests per 10 minutes and 150 per day, the honeypot (a filled one gets a normal-looking 201 and nothing is stored), no links or HTML in any field, and the same phone and pickup within 15 minutes is the same request (a double-click doesn't make two).
+**Spam protection:** per sending address 20 tries per 10 minutes (bad keys count), per company 20 tries per 10 minutes and 150 per day (every try with a good key counts, even one the field checks or the honeypot refuse), the honeypot (a filled one gets a normal-looking 201 and nothing is stored), no links or HTML in any field, and the same phone and pickup within 15 minutes is the same request (a double-click doesn't make two).
 
 **Browsers:** a request with an `Origin` header must come from an origin in `WEB_INTAKE_ALLOWED_ORIGINS` (comma-separated `https://host` values), which also gets CORS headers. A server-side caller such as a Base44 backend function sends no Origin and needs only the key. No other route allows cross-origin calls.
 

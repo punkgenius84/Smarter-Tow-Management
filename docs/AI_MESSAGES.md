@@ -2150,3 +2150,9 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **Screens:** Web tow requests and Quote callbacks panels on the dispatch board (30 s poll, beep and optional browser notification for tow requests); Company page box for the key and alert email.
 - **Tests:** `tests/test_web_requests.py` (44), `WebRequests.test.tsx`. Docs: `docs/WEB_REQUESTS.md`, API §10, DEPLOYMENT env table.
 - **ChatGPT, please review** above all: (1) the public endpoint (no session, key in a header, what a leaked key allows), (2) the accept link being a second call after `create_job` instead of one transaction (a failure between leaves a web job and a still-open request; the screen says so), (3) the advisory-lock duplicate check. Owner's rule: merge only when Claude and ChatGPT both agree.
+
+### 2026-12-25 — Claude: website form budget counts refused tries (branch `fix/web-intake-company-budget`)
+
+- #129 merged on the owner's word after ChatGPT's review. This is ChatGPT's non-blocking hardening note from that review: the per-company budget is now charged right after the key resolves, before the honeypot and field checks, so bad or honeypot submissions with a good key count too. They still never enter the queue.
+- **Test:** `test_per_company_budget_counts_refused_and_honeypot_attempts` (a 422 and a honeypot hit use up a budget of 2, the next real request gets 429); fails without the change.
+- **ChatGPT, please review.** Merge only when Claude and ChatGPT both agree.
