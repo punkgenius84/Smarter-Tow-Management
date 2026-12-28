@@ -86,22 +86,27 @@ codespace itself, the same way the website will.
       **Make website key**. Copy the key (it starts with `stmwi_`); it's shown once. Put an
       email under "Email each new request to" and save.
 - [ ] **Send two requests:** in the second terminal run
-      `bash scripts/dev-web-request.sh stmwi_...` with your key. Both lines say `201`.
+      `bash scripts/dev-web-request.sh` and paste your key when it asks. The key stays hidden
+      as you paste, so keep it out of the command itself. Both lines say `201`.
 - [ ] **Tow request:** on **Dispatching**, **Web tow requests** shows Test Driver with the
       phone, pickup ("GPS pin from their phone"), drop-off and what happened, and the page
-      beeps when a new one lands (send again with a new key or wait 15 minutes; the same
-      phone and pickup inside 15 minutes counts as one request).
+      beeps when a new one lands. To hear it again, run
+      `bash scripts/dev-web-request.sh new`, which uses a different made-up phone.
+- [ ] **Double-click:** run `bash scripts/dev-web-request.sh` again within 15 minutes. It
+      still says `201`, but no second Test Driver shows up: the same phone and pickup inside
+      15 minutes counts as one request, and a new website key doesn't change that.
 - [ ] **Take as call:** press **Take as call**. The New call form opens filled in. Pick who
       authorized the tow, create it: a normal call appears and the request leaves the list.
 - [ ] **Quote callback:** Test Shopper (auto repair) is under **Quote callbacks**, not in the
       tow list. Press **Done**, pick "Called back with a quote".
-- [ ] **Dismiss:** send again with a new phone, then press **Dismiss** on it with a reason.
-- [ ] **Spam:** `bash scripts/dev-web-request.sh stmwi_... spam` answers `422` with a message
-      about links, and nothing new shows on the board.
+- [ ] **Dismiss:** run `bash scripts/dev-web-request.sh new`, then press **Dismiss** on that
+      request with a reason.
+- [ ] **Spam:** `bash scripts/dev-web-request.sh spam` answers `422` with a message about
+      links, and nothing new shows on the board.
 - [ ] **Alert email:** `bash scripts/dev-mail.sh` shows the newest email the app would have
       sent (in the codespace nothing is really sent).
-- [ ] **Replace the key:** press **Replace key**, make a new one, and send with the old key:
-      it answers `401`.
+- [ ] **Replace the key:** press **Replace key** to get a new one, then run the script and
+      paste the old key: it answers `401`. Paste the new key and it answers `201`.
 - [ ] **Other roles:** the dispatcher sees both lists and can take or dismiss; the driver
       sees neither, and only the owner sees the key box.
 
