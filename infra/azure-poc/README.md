@@ -1,4 +1,4 @@
-# Azure PoC infrastructure (not deployed)
+# Azure PoC infrastructure (synthetic data only, not production)
 
 Bicep, preflight and teardown for the free-trial proof of concept. Read `docs/AZURE_POC.md` first: it has the resource plan, cost, guardrails, run book and stop conditions.
 

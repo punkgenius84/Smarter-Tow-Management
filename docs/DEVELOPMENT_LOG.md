@@ -282,6 +282,14 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 
 - PR #86 merged as `771d1be`: Phase 2 now creates only `stm-api`, `stm-db-bootstrap` and `stm-db-migrate`, and the preflight redacts the subscription ID. Nothing from Phase 2 has been created. Every Azure action stays with the owner; teardown by 2026-12-29.
 
+## 2026-12-07 to 2026-12-08 — Azure PoC Phase 2 ran (added 2026-12-27 from issue #83)
+
+- From the owner's pasted output on issue #83; no assistant ran an Azure command.
+- 2026-12-07: the preflight passed from `771d1be` with exactly three creates (`stm-api`, `stm-db-bootstrap`, `stm-db-migrate`), and `stm-poc-phase2-centralus-a83b6f` succeeded with image `stm-api:771d1be`.
+- 2026-12-08: both database jobs succeeded and `db-admin-url` was soft-deleted. Health and readiness answered from the allowed IP, Cloud Shell got 403, and `smoke_test.py` passed 10 of 10. Request IDs showed up in Log Analytics. A made-up company, `PoC Test Towing`, was created with `app.bootstrap` inside `stm-api`.
+- **Result:** P1 to P5 recorded as met. P8 (client IP) can't be confirmed from the logs, which leave the address out on purpose. P6 (restore drill) is optional and wasn't done. P7 (teardown) is still open.
+- The PoC never hosted the web app. The owner chose to test in Codespaces, to keep the PoC until 2026-12-29 and to decide then.
+
 ## 2026-12-14 — GUI build-out and Milestones 4, 5 and 7 merged
 
 - The owner asked Claude to merge #87–#91 after ChatGPT's review: Codespaces dev stack with a synthetic demo seed, fleet and first-rate-schedule setup screens, single-use team invites, driver photos and customer signatures with navigation handoff, and live GPS sharing with a dispatcher map. `main` became `2611aa1`.
@@ -299,3 +307,30 @@ Closed without merging: #23 (superseded docs handoff) and #32 (superseded by #31
 - Then opened, stacked on #104: #107 (edit a call), #108 (customer history), #109 (route miles), #110 (map pins), #111 (company branding), #112 (customer import) and #113 (past-call import). After ChatGPT's review the migrations were re-chained into one line with #101 first: `0022_account_email`, `0023_notices` (#99), `0024_driver_phone` (#105), `0025_company_branding` (#111), `0026_imported_calls` (#113). CI now runs on stacked PRs too.
 - #114 (tests only: audit checks no longer depend on row order) merged as `97adc50` at the owner's request.
 - 79 merged or superseded branches were listed for cleanup. The proxy here refuses branch deletion, so the owner runs `scripts/cleanup-merged-branches.sh` (dry run by default) from `preview/wayne-test`.
+
+## 2026-12-15 — The stacked PRs #98 to #113 merged
+
+- All sixteen merged on the owner's word, one at a time, ending at `d56aa7b`: demo team, security review, account email, notice records, the new app shell, status controls, driver and call editing, customer history, route miles, map pins, company branding, and customer and past-call import. Migrations `0022` to `0026`.
+- GitHub Actions stopped starting jobs that evening because of an account billing block, so each head was tested locally instead: 1392 backend and 334 frontend tests passed on the last one. Feature work was then paused by the owner.
+
+## 2026-12-19 to 2026-12-20 — Repository public, work resumed, #115 and #117 to #125 merged
+
+- #115 brought the coordination docs and the secret-scan baseline up to date. The owner made the repository public, which ended the billing block; `main` has been green since `1a6e8ae`.
+- The owner resumed feature work and set the merge rule: merge once both Claude and ChatGPT agree, and either may do it.
+- Merged: forgot-password and verify-email screens (#117), reports (#118), account statements (#119), the bill check at impound release (#120), a made-up demo day and sample import files (#121), the daily impound storage rate (#122, migration `0027`), assigned driver with a Call button (#123), billing access to calls and controls hidden by permission (#124), and the Manager and Impound release roles (#125).
+- ChatGPT's findings on #120, #122, #123, #124 and #125 were fixed with regression tests before each merge.
+
+## 2026-12-25 — Hardening, QuickBooks export and website tow requests merged
+
+- #126 and #127: safer map tooltips and names, a size cap on every request body, a separate connection pool for rate limits, the impound list filtered before its cap, control characters refused in sign-in emails, API docs off in staging and production, the unpaid amount hidden without `payments.view`, and scheduled deletion of location points older than 30 days.
+- #128: a dated ignore list for the Python dependency scan. `CVE-2026-137940` (Pillow 13.0.0, no fixed release at the time) is skipped until **2027-01-24**, when the scan fails again unless it's upgraded or renewed. jsdom moved to 29.1.1 (tests only).
+- #130: a QuickBooks Online export file of invoices plus a payments list. A file only; there's no live connection.
+- #129 and #131: website tow requests. A public endpoint fills a review queue, the owner makes the website key, and an optional alert email goes out. Migration `0028_web_requests`. ChatGPT's review of #131 found no blocker and suggested a separate test for the daily limit, which isn't written yet.
+- `main` is `4c7ce3c`; all six CI jobs passed.
+
+## 2026-12-27 — Status documents caught up; test-week script fixed
+
+- README, roadmap, coordination, this log, the message board, the Azure runbook's status and the security review were checked against `main`, the merged PRs, GitHub Actions and issue #83, after ChatGPT's status report the same day.
+- On `preview/wayne-test` only (`2fd59f7`): the checklist no longer says a new website key gets past the 15 minute duplicate check (the check is company, phone and pickup), and `scripts/dev-web-request.sh` asks for the key at a hidden prompt instead of taking it in the command.
+- The owner's walkthrough results, and whether the Azure PoC was kept or deleted, aren't recorded yet.
+- No product code, migration or Azure change.

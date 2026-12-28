@@ -83,7 +83,28 @@ For each pull request:
 
 The reviewer should check correctness, maintainability, authorization, tenant scoping, migration safety, tests, and documentation. Passing CI is necessary but not sufficient for approval.
 
-## Current state (2026-12-19)
+## Current state (2026-12-27)
+
+- **Main:** `4c7ce3c` (PR #131's merge, 2026-12-25). All six CI jobs passed on it (run [51840055075](https://github.com/punkgenius84/Smarter-Tow-Management/actions/runs/51840055075)). Every `main` run since `1a6e8ae` on 2026-12-19 has passed; the repository went public that day, which ended the Actions billing block described below.
+- **Open pull requests:** none before the docs PR that adds this section. **Open issues:** #67, #69, #73, #83.
+- **Merge rule (owner, 2026-12-19):** a pull request merges once both Claude and ChatGPT have checked it and agree it's good. Either may do the merge. GitHub doesn't enforce this or the six checks (branch protection and rulesets were off on 2026-12-27), so check both by hand on the exact head before merging. Turning protection on is the owner's call, after the test days.
+- **In progress:** the owner's walkthrough on `preview/wayne-test`, planned for 2026-12-26 to 2026-12-29. Keep that branch working. It's `main` plus test-week guides and dev-only scripts, it never merges, and CI doesn't run on it. Record each real problem as an issue.
+- **Azure PoC (#83):** the owner keeps or deletes it by 2026-12-29. Every Azure action is the owner's; no assistant runs one.
+- **After the test days, on the owner's word:** delete merged branches (dry run first) and turn on branch protection.
+
+### Merged since #114
+
+| Merged (UTC) | PRs | What |
+|---|---|---|
+| 2026-12-15 | #98 to #113 | The stacked GUI and account work; merge commits are in the 2026-12-15 table below, and #106 (docs) is `f130b6e` |
+| 2026-12-19 | #115 `0703dad` | Docs and secret-scan baseline |
+| 2026-12-20 | #117 `b67f7f9`, #118 `36de8ce`, #119 `375c793` | Forgot-password and verify-email screens; reports; account statements |
+| 2026-12-20 | #120 `d1977a1`, #121 `d3d2d87`, #122 `5962adb` | Bill check at impound release; made-up demo day; daily storage rate (`0027`) |
+| 2026-12-20 | #123 `51fef55`, #124 `dffab9a`, #125 `e9e4667` | Assigned driver and Call button; billing can open calls, controls hidden by permission; Manager and Impound release roles |
+| 2026-12-25 | #128 `105dd61`, #126 `a1fa509`, #127 `a3f1ef9` | Dated dependency-scan ignore and jsdom 29; input, size-limit, API-docs and location-retention hardening |
+| 2026-12-25 | #130 `fbb9ca1`, #129 `36a0c7c`, #131 `4c7ce3c` | QuickBooks export file; website tow requests (`0028`); website form budget fix |
+
+## Earlier state (2026-12-19; superseded by the section above)
 
 - **Main:** `d56aa7b` (PR #113's merge, 2026-12-15). **No open pull requests.** The whole stack #98–#113 merged on 2026-12-15 in ChatGPT's order (#98, #100, #101, #106, #99, #103, #102, #104, #105, #107, #108–#113), one at a time on the owner's word ("yes yes merge", then "keep merging test each one"). #114 merged earlier that day.
 - **CI on `main`:** every run since about 19:20 UTC on 2026-12-15 shows failure, but no job started: GitHub refused each one with "recent account payments have failed or your spending limit needs to be increased" (zero steps, no runner). It is an account billing block, not a code failure, and `main` has **no** green CI run since #114. Until the owner clears it, each head was tested locally instead: database roles and migrations (up, check, down, up), ruff, lock freshness, the full backend suite (1392 passed on the tested #113 head, whose tree equals `main`'s) and the frontend tests and build (334 passed) on `main`'s own lockfile.

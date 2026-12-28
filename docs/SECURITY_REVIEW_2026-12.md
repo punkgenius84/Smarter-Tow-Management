@@ -4,11 +4,36 @@
 the owner, with ChatGPT asked to cross-review. This is an internal review, not the
 independent review that [SECURITY.md](SECURITY.md) §10 still asks for before production.
 
-**Summary:** the controls that SECURITY.md requires and that exist in code hold up. This PR
+**Summary as of 2026-12-15 (PR #100; the review hasn't been rerun since):** the controls that SECURITY.md requires and that exist in code hold up. This PR
 fixes four things: runtime and development dependencies with known vulnerabilities, API
 responses that could be cached or framed, no dependency or secret scanning in CI, and no
 repeatable backup restore check. What remains open needs a hosting choice, an email
 provider (PIN recovery and password reset, next PRs) or an owner decision; it is listed in §7.
+
+## Since this review (updated 2026-12-27, `main` @ `4c7ce3c`)
+
+The summary above and the numbered sections below are the review as written on 2026-12-15 and haven't been rerun. The email items the summary calls "next PRs" have since been built (see the table). In that text, "this PR" means #100 and the counts are from that day. This section lists what has merged since that changes an answer. It isn't a new review.
+
+**Closed since then**
+
+| Was open | Now |
+| --- | --- |
+| Password reset, PIN recovery and PIN-change notices by email (§2, §5 and §7) | Built: #101, #103 and #117. Mail is off until a host configures it. |
+| Location retention (part of §4) | Points older than 30 days are deleted every 6 hours while the web app runs (#127). An alert on a failed pass still needs a host. |
+
+**Hardened since then:** a size cap on every request body, a separate connection pool for rate limits, stricter names and sign-in emails, and API docs off in staging and production (#126, #127). Money amounts at impound release are hidden from people without `payments.view` (#120, #122, #127).
+
+**New since then, so not covered by the review below.** Each was looked at in its own pull request, not as part of this review, and the independent review should include them:
+
+- **A public endpoint with no sign-in:** website tow requests (#129, #131). A company key in a header, per-address and per-company limits, a honeypot, a 16 KiB body cap and an origin check; it can only add to a review queue. See `WEB_REQUESTS.md`.
+- **Outbound calls:** email through Resend (#101), routes (#109) and address lookup (#110). §8 below says there are none. Resend, routing and the Census lookup use fixed `https` addresses; only an operator setting (`GEOCODER_URL`, `https` only) can change the Nominatim host. Address lookup and routing send a call's addresses to the chosen provider, which the privacy notice needs to say.
+- **File imports:** CSV and Excel customer and call imports (#112, #113), which parse files a user uploads.
+- **Permissions:** billing can read every call (#124), and there are Manager and Impound release roles (#125).
+- **An export file:** the QuickBooks download (#130) takes invoice and payment data out of the app; each export is audited.
+
+**Scans:** the CI scan job passed on `4c7ce3c` on 2026-12-25. One Python advisory is skipped by date: `CVE-2026-137940` in Pillow 13.0.0, which had no fixed release, until 2027-01-24 (#128, `scripts/audit-ignores.txt`). The secret-scan baseline was regenerated in #115 after seven made-up test values were checked.
+
+**Still open:** everything in §7 except the email items. That includes alerting, log shipping, HSTS and the web app's own CSP, retention and privacy notices, an independent review, and a restore drill on the real provider.
 
 ## 1. How this was checked
 
