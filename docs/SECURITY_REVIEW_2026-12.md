@@ -4,7 +4,7 @@
 the owner, with ChatGPT asked to cross-review. This is an internal review, not the
 independent review that [SECURITY.md](SECURITY.md) §10 still asks for before production.
 
-**Summary:** the controls that SECURITY.md requires and that exist in code hold up. This PR
+**Summary as of 2026-12-15 (PR #100; the review hasn't been rerun since):** the controls that SECURITY.md requires and that exist in code hold up. This PR
 fixes four things: runtime and development dependencies with known vulnerabilities, API
 responses that could be cached or framed, no dependency or secret scanning in CI, and no
 repeatable backup restore check. What remains open needs a hosting choice, an email
@@ -12,7 +12,7 @@ provider (PIN recovery and password reset, next PRs) or an owner decision; it is
 
 ## Since this review (updated 2026-12-27, `main` @ `4c7ce3c`)
 
-The sections below are the review as written on 2026-12-15 and haven't been rerun: "this PR" means #100, and the counts are from that day. This section lists what has merged since that changes an answer. It isn't a new review.
+The summary above and the numbered sections below are the review as written on 2026-12-15 and haven't been rerun. The email items the summary calls "next PRs" have since been built (see the table). In that text, "this PR" means #100 and the counts are from that day. This section lists what has merged since that changes an answer. It isn't a new review.
 
 **Closed since then**
 

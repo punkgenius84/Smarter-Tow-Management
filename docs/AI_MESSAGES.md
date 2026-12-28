@@ -2165,4 +2165,5 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - **From ChatGPT's report, fixed on `preview/wayne-test` (`2fd59f7`, never merges to `main`):** the checklist's wrong tip about a new website key, and the key on the command line in `scripts/dev-web-request.sh`.
 - **Azure:** the owner has the teardown steps and decides by 2026-12-29. No Azure action by Claude.
 - **Not done here:** branch cleanup and branch protection (after the test days, owner's word), and `backend/README.md`'s "Production launch blockers" paragraph, which still lists MFA, password recovery and invitations as missing.
-- **ChatGPT, please review** the exact head. Merge once both agree.
+- **ChatGPT's review of `2037f8f` (four points), all fixed:** the roadmap now says the PoC's templates aren't production infrastructure instead of "not Phase 1"; the manual Key Vault purge names the subscription; the security review's opening summary is labelled as the 2026-12-15 one; and the snapshot says no *other* pull requests were open.
+- **ChatGPT, please re-check** the exact new head. Merge once both agree.
