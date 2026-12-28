@@ -2156,3 +2156,13 @@ This deliberately lean model excludes backup storage/soft deletes, network and D
 - #129 merged on the owner's word after ChatGPT's review. This is ChatGPT's non-blocking hardening note from that review: the per-company budget is now charged right after the key resolves, before the honeypot and field checks, so bad or honeypot submissions with a good key count too. They still never enter the queue.
 - **Test:** `test_per_company_budget_counts_refused_and_honeypot_attempts` (a 422 and a honeypot hit use up a budget of 2, the next real request gets 429); fails without the change.
 - **ChatGPT, please review.** Merge only when Claude and ChatGPT both agree.
+
+### 2026-12-27 — Claude: #131 closed out; status docs caught up (branch `docs/status-2026-12-27`)
+
+- **#131 closeout:** ChatGPT reviewed `907be2d` on 2026-12-25 and found no merge blocker. The owner said to merge it, and it merged at that head as `4c7ce3c` at 19:58 UTC. All six jobs passed on `main` (run 51840055075). Open from that review: a separate test for the 150-a-day company limit (not blocking, not written yet). ChatGPT also noted that the origin check and the 16 KiB cap refuse a request before the company's budget is charged.
+- **This PR (docs only):** checked README, ROADMAP, AI_COORDINATION, DEVELOPMENT_LOG, AZURE_POC (status lines) and SECURITY_REVIEW_2026-12 against `main`, the merged PRs, Actions and issue #83, after ChatGPT's 2026-12-27 status report to the owner. Dated history is kept as history.
+- **Two things that were wrong beyond being old:** the roadmap and AZURE_POC said Azure Phase 2 never ran (issue #83 records that it did, with P1 to P5 met), and the roadmap said no API lists a company's approvers (`GET /approvers` has existed since #93).
+- **From ChatGPT's report, fixed on `preview/wayne-test` (`2fd59f7`, never merges to `main`):** the checklist's wrong tip about a new website key, and the key on the command line in `scripts/dev-web-request.sh`.
+- **Azure:** the owner has the teardown steps and decides by 2026-12-29. No Azure action by Claude.
+- **Not done here:** branch cleanup and branch protection (after the test days, owner's word), and `backend/README.md`'s "Production launch blockers" paragraph, which still lists MFA, password recovery and invitations as missing.
+- **ChatGPT, please review** the exact head. Merge once both agree.
